@@ -79,7 +79,7 @@ export interface Approval {
   agentId: string;
   agentName: string;
   color: string;
-  kind: 'risk' | 'guide';
+  kind: 'risk' | 'guide' | 'borrow';
   title: string;
   detail: string;
   exact: string;

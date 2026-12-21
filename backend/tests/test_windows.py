@@ -1,5 +1,6 @@
 """Real desktop tests: real Notepad, real UI Automation, real PowerShell. Windows only."""
 
+import asyncio
 import io
 import os
 import subprocess
@@ -17,9 +18,12 @@ from ctypes import wintypes
 
 from PIL import Image
 
-from panechorus.desktop import DesktopError, PointerOverride
+from fakes import Script, step
+from panechorus.desktop import DesktopError, NeedsInput, PointerOverride
 from panechorus.desktop.windows import WindowsDesktop
+from panechorus.engine import Engine
 from panechorus.overlay import Overlay
+from panechorus.store import Store
 
 
 @pytest.fixture
@@ -93,8 +97,10 @@ def test_user_can_take_the_mouse_back(desktop, notepad):
 
 def test_keys_reach_the_right_window(desktop, notepad):
     desktop.write_text("t", editor(desktop, notepad).index, "remove me")
-    desktop.press_keys(notepad.handle, "ctrl+a")
-    desktop.press_keys(notepad.handle, "backspace")
+    with pytest.raises(NeedsInput):
+        desktop.press_keys(notepad.handle, "ctrl+a")  # not without the user's permission
+    desktop.press_keys(notepad.handle, "ctrl+a", borrow=True)
+    desktop.press_keys(notepad.handle, "backspace", borrow=True)
     assert editor(desktop, notepad).value.strip() == ""
 
 
@@ -155,3 +161,92 @@ def test_cursor_is_drawn_but_lets_clicks_through(desktop):
         assert pid.value != os.getpid(), "the cursor blocks clicks"
     finally:
         overlay.close()
+
+
+USERS_WINDOW = """
+import sys, tkinter as tk
+root = tk.Tk(); root.title("My own work"); root.geometry("500x300+20+420")
+box = tk.Text(root); box.pack(); box.focus_force()
+def save():
+    open(sys.argv[1], "w").write(box.get("1.0", "end-1c")); root.after(50, save)
+save(); root.mainloop()
+"""
+
+
+def test_the_user_and_two_agents_work_at_the_same_time(desktop, tmp_path):
+    """Real keys and mouse moves from a "user", while two agents open and fill their own windows."""
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    saved = tmp_path / "typed.txt"
+    process = subprocess.Popen([sys.executable, "-c", USERS_WINDOW, str(saved)])
+    engine = Engine(Store(tmp_path / "home"), desktop, Overlay(), Script(
+        agent_a=[step("open_app", "notepad"), step("write_text", element=1, text="from agent A"), step("wait"), step("write_text", element=1, text="from agent A again")],
+        agent_b=[step("open_app", "notepad"), step("write_text", element=1, text="from agent B"), step("wait"), step("write_text", element=1, text="from agent B again")],
+    ))
+    base = engine.store.agents[0]
+    engine.store.data["agents"] = [{**base, "id": f"agent-{x}", "name": x, "shortTag": x, "lastStatus": "ready"} for x in "ab"]
+    typed, moved, stolen, running = [], [], [], threading.Event()
+    running.set()
+
+    def user():
+        mine = int(user32.GetForegroundWindow() or 0)
+        at = (200, 600)
+        user32.SetCursorPos(*at)
+        for number in range(2000):
+            if not running.is_set():
+                return
+            point = wintypes.POINT()
+            user32.GetCursorPos(ctypes.byref(point))
+            if (point.x, point.y) != at:
+                moved.append((at, (point.x, point.y)))
+            front = int(user32.GetForegroundWindow() or 0)
+            if front != mine:
+                stolen.append(front)
+            at = (200 + number % 40, 600 + number % 25)
+            user32.SetCursorPos(*at)
+            letter = "the user keeps typing "[number % 22]
+            key = 0x20 if letter == " " else ord(letter.upper())
+            user32.keybd_event(key, 0, 0, 0)
+            user32.keybd_event(key, 0, 2, 0)
+            typed.append(letter)
+            time.sleep(0.03)
+
+    async def work():
+        tasks = [engine.start_task(f"agent-{x}", "Write", "co_work") for x in "ab"]
+        both = False
+        for _ in range(1200):
+            both |= len(engine.running()) == 2
+            if not engine.running():
+                break
+            await asyncio.sleep(0.05)
+        texts = [editor(desktop, t.window, t.id).value.strip() for t in tasks]
+        await engine.close()
+        return tasks, both, texts
+
+    try:
+        for _ in range(100):
+            if saved.exists():
+                break
+            time.sleep(0.1)
+        time.sleep(1)
+        user32.SetCursorPos(200, 600)  # the user clicks into their own window
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        user32.mouse_event(0x0004, 0, 0, 0, 0)
+        time.sleep(0.5)
+        hands = threading.Thread(target=user)
+        hands.start()
+        time.sleep(0.5)
+        try:
+            tasks, both, texts = asyncio.run(work())
+            time.sleep(0.5)
+        finally:
+            running.clear()
+            hands.join()
+        time.sleep(0.5)
+        assert [t.status for t in tasks] == ["completed"] * 2, [t.steps for t in tasks]
+        assert both and texts == ["from agent A again", "from agent B again"]
+        assert not moved, f"the mouse was moved: {moved[:3]}"
+        assert saved.read_text() == "".join(typed), f"focus was taken {len(stolen)} times while typing"
+    finally:
+        process.kill()
+        subprocess.run(["taskkill", "/F", "/IM", "notepad.exe"], capture_output=True, check=False)

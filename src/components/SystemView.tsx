@@ -42,7 +42,7 @@ export function SystemView({ state, run }: { state: StudioState; run: Run }) {
         <ul className="list-disc pl-4 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
           <li>Agents cannot use windows that run as administrator, UAC prompts, or the lock screen.</li>
           <li>Agents cannot see or click PaneChorus itself, and cannot fill in password fields.</li>
-          <li>Some apps do not support background control. Then the agent borrows your mouse or keyboard for a moment, but only while you are not using them.</li>
+          <li>Some apps do not support background control. In Co-Work the agent then asks before it uses your mouse or keyboard for a moment. If you say no, it looks for another way.</li>
           <li>What an agent reads is sent to that agent&apos;s provider. With a local model it stays on this PC.</li>
           <li>Tasks, chat and settings are saved in the .panechorus folder in your user folder.</li>
         </ul>

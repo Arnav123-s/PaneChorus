@@ -2,7 +2,7 @@
 
 Several AI agents working on your Windows 10 or 11 PC, each with its own model and its own labelled cursor. You approve anything risky.
 
-- **Co-Work**: agents work at the same time in their own windows, through Windows UI Automation. Your mouse and keyboard stay yours.
+- **Co-Work**: agents work at the same time in their own windows, through Windows UI Automation, while you keep working on the same screen. They do not take your focus, mouse or keyboard. If an app only accepts real input, the agent asks to borrow it for that one step.
 - **Guide**: the agent points at each step on your screen and you do it.
 - **Control**: one agent uses your real mouse. Move the mouse and it pauses.
 - **Group chat**: every answer comes from that agent's own model. Agents can offer tasks; nothing starts until you launch it.

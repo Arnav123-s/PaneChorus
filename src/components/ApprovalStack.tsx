@@ -14,6 +14,7 @@ export function ApprovalStack({ approvals, tasks, run }: { approvals: Approval[]
     <section aria-label="Waiting for you" aria-live="assertive" className="space-y-3">
       {approvals.map((a) => {
         const guide = a.kind === 'guide';
+        const borrow = a.kind === 'borrow';
         return (
           <article
             key={a.id}
@@ -25,7 +26,7 @@ export function ApprovalStack({ approvals, tasks, run }: { approvals: Approval[]
               <div className="min-w-0 flex-1">
                 <p className={`flex items-center gap-1.5 text-xs font-semibold ${guide ? 'text-[#0067C0] dark:text-sky-300' : 'text-amber-700 dark:text-amber-400'}`}>
                   {!guide && <ShieldAlert className="h-4 w-4" />}
-                  {guide ? 'Your turn' : `Approval needed: ${RISK_LABELS[a.riskCategory].toLowerCase()}`}
+                  {guide ? 'Your turn' : borrow ? 'May this agent use your mouse or keyboard for a moment?' : `Approval needed: ${RISK_LABELS[a.riskCategory].toLowerCase()}`}
                 </p>
                 <h2 className="mt-1 text-sm font-semibold break-words">
                   <span style={{ color: a.color }}>{a.agentName}</span> {guide ? 'asks you to:' : 'wants to:'} {a.title}
@@ -46,10 +47,10 @@ export function ApprovalStack({ approvals, tasks, run }: { approvals: Approval[]
               </div>
               <div className="flex gap-2">
                 <Button onClick={() => decide(a.id, false)}>
-                  <X className="h-3.5 w-3.5" /> {guide ? 'End' : 'Deny'}
+                  <X className="h-3.5 w-3.5" /> {guide ? 'End' : borrow ? 'Not now' : 'Deny'}
                 </Button>
                 <Button variant="primary" onClick={() => decide(a.id, true)}>
-                  <Check className="h-3.5 w-3.5" /> {guide ? 'Done, next' : 'Approve'}
+                  <Check className="h-3.5 w-3.5" /> {guide ? 'Done, next' : borrow ? 'Allow once' : 'Approve'}
                 </Button>
               </div>
             </div>

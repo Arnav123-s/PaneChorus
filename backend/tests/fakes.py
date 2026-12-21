@@ -6,7 +6,7 @@ import io
 
 from PIL import Image, ImageDraw
 
-from panechorus.desktop import DesktopError, Element, PointerOverride, Snapshot, Window
+from panechorus.desktop import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window
 from panechorus.providers import Reply
 
 
@@ -18,6 +18,8 @@ class FakeDesktop:
         self.calls: list[tuple] = []
         self.owners: dict[str, int] = {}
         self.override_once = False
+        self.background_clicks = True
+        self.users = 0
 
     def add(self, title: str, process: str, elements: list[tuple[str, str, str]]) -> int:
         handle = 100 + len(self.open)
@@ -26,6 +28,9 @@ class FakeDesktop:
 
     def windows(self):
         return [w["window"] for w in self.open.values()]
+
+    def user_window(self):
+        return self.users
 
     def snapshot(self, handle, owner):
         if handle not in self.open:
@@ -43,21 +48,25 @@ class FakeDesktop:
         self.calls.append(("open_url", url))
         return self.open[self.add(url, "msedge.exe", [])]["window"]
 
-    def click(self, owner, index, real_mouse, override_px):
+    def click(self, owner, index, real_mouse, override_px, borrow=False):
         if self.override_once:
             self.override_once = False
             raise PointerOverride("You moved the mouse, so the agent stopped using it.")
+        if not (self.background_clicks or real_mouse or borrow):
+            raise NeedsInput("This can only be clicked with your real mouse.")
         self.calls.append(("click", self.open[self.owners[owner]]["elements"][index - 1][1], real_mouse))
         return "Clicked."
 
-    def write_text(self, owner, index, text):
+    def write_text(self, owner, index, text, borrow=False):
         elements = self.open[self.owners[owner]]["elements"]
         kind, name, _ = elements[index - 1]
         elements[index - 1] = (kind, name, text)
         self.calls.append(("write_text", text))
         return f"Wrote {len(text)} characters."
 
-    def press_keys(self, handle, keys):
+    def press_keys(self, handle, keys, borrow=False):
+        if not borrow:
+            raise NeedsInput("Pressing keys needs your real keyboard.")
         self.calls.append(("press_keys", keys))
         return f"Pressed {keys}."
 

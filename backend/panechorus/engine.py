@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 from . import providers
 from .actions import ACTIONS, Action, InvalidAction, parse_action, schema_for
-from .desktop import Desktop, DesktopError, Element, PointerOverride, Snapshot, Window
+from .desktop import Desktop, DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window
 from .safety import SAFE, Risk, classify, needs_approval
 from .store import Store
 
@@ -30,7 +30,7 @@ Actions:
 - focus_window: target = a window id such as w2, to work in that window.
 - click: element = number from the element list.
 - write_text: element = number of an Edit or Document. text = the COMPLETE new contents of that field; it replaces what is there.
-- press_keys: target = keys such as ctrl+s or enter. Only when clicking or writing cannot do it.
+- press_keys: target = keys such as ctrl+s or enter. This interrupts the user, so only if the task needs it and clicking or writing cannot do it.
 - run_powershell: target = one PowerShell command. Its output is shown to you on the next step.
 - wait: let the window load.
 - finish: text = a short, honest summary of the result for the user. Use it as soon as the task is done.
@@ -140,6 +140,7 @@ class Task:
     written: set[str] = field(default_factory=set)
     commands: set[str] = field(default_factory=set)  # finished without an error
     blocked: set[str] = field(default_factory=set)  # had no effect just now, so not offered next
+    may_borrow: bool = True  # False once the user kept their mouse and keyboard to themselves
     resume: asyncio.Event = field(default_factory=asyncio.Event)
     runner: asyncio.Task | None = None
 
@@ -339,7 +340,7 @@ class Engine:
         if task.agent["permissions"].get("readScreen"):
             mine = task.window.handle if task.window else 0
             windows = [w for w in await self.in_background(self.desktop.windows)
-                       if w.handle != mine and not self._claimed(w.handle, task)]
+                       if w.handle != mine and not self._claimed(w.handle, task) and not self._users(w.handle, task)]
             lines.append("<screen>")
             names = [f"w{i}={w.title[:70]!r} ({w.process})" for i, w in enumerate(windows, 1)]
             lines.append("Other windows: " + ("; ".join(names) or "none"))
@@ -378,12 +379,16 @@ class Engine:
             impossible.add("click")
         if not any(e.type in ("Edit", "Document", "ComboBox") for e in elements):
             impossible.add("write_text")
-        if task.window is None:
+        if task.window is None or not task.may_borrow:
             impossible.add("press_keys")
         return [name for name in ACTIONS if name not in impossible]
 
     def _claimed(self, handle: int, task: Task) -> bool:
         return any(t is not task and t.window and t.window.handle == handle for t in self.running())
+
+    def _users(self, handle: int, task: Task) -> bool:
+        """In Co-Work, the window the user is working in right now is theirs."""
+        return task.mode == "co_work" and handle == self.desktop.user_window()
 
     async def _step(self, task: Task, action: Action) -> bool:
         """Carry out one action. Returns False when the task is over."""
@@ -438,10 +443,21 @@ class Engine:
 
         step["status"], task.status = "active", "acting"
         self.on_change()
+        borrow = task.mode == "control"
         while True:
             try:
-                step["result"] = await self._execute(task, action)
+                step["result"] = await self._execute(task, action, borrow)
                 step["status"] = "completed"
+            except NeedsInput as exc:
+                if task.may_borrow:
+                    step["status"] = task.status = "awaiting_approval"
+                    borrow = await self._ask_user(task, action, step, Risk("none", str(exc)), "borrow")
+                    task.may_borrow = borrow
+                    if borrow:
+                        step["status"], task.status = "active", "acting"
+                        self.on_change()
+                        continue
+                step.update(status="failed", result=f"{exc} The user is using it, so find another way.")
             except PointerOverride as exc:
                 task.overrides += 1
                 task.status, step["result"] = "paused", str(exc)
@@ -478,7 +494,7 @@ class Engine:
                 return Risk("file_delete", "This replaces text that the agent did not write.")
         return risk
 
-    async def _execute(self, task: Task, action: Action) -> str:
+    async def _execute(self, task: Task, action: Action, borrow: bool) -> str:
         policy = self.store.data["policy"]
         kind = action.action
         if kind in ("open_app", "open_url"):
@@ -500,6 +516,8 @@ class Engine:
             chosen = windows[int(match[1]) - 1]
             if self._claimed(chosen.handle, task):
                 raise DesktopError("Another agent is using that window.")
+            if self._users(chosen.handle, task):
+                raise DesktopError("The user is working in that window. Open your own.")
             task.window = chosen
             return f"Now working in {chosen.title!r}."
         if kind == "wait":
@@ -514,14 +532,14 @@ class Engine:
         if kind == "click":
             return await self._on_ui(
                 self.desktop.click, task.id, action.element, task.mode == "control",
-                OVERRIDE_PX[policy["overrideSensitivity"]],
+                OVERRIDE_PX[policy["overrideSensitivity"]], borrow,
             )
         if kind == "write_text":
-            result = await self._on_ui(self.desktop.write_text, task.id, action.element, action.text)
+            result = await self._on_ui(self.desktop.write_text, task.id, action.element, action.text, borrow)
             task.written.add(_plain(action.text))
             return result
         if kind == "press_keys":
-            return await self._on_ui(self.desktop.press_keys, task.window.handle, action.target)
+            return await self._on_ui(self.desktop.press_keys, task.window.handle, action.target, borrow)
         raise DesktopError(f"Unsupported action {kind}.")
 
     async def _newest_window(self) -> Window | None:

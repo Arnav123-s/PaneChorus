@@ -3,6 +3,10 @@
 UI Automation methods must run on one COM-initialised thread; the engine
 guarantees that. That single thread is also the input lock: two agents can
 never type or click at the same instant.
+
+The user works on the same screen, so background work must never take their
+focus, mouse or keyboard. Where only real input works, ``NeedsInput`` is raised
+and the engine asks the user first.
 """
 
 from __future__ import annotations
@@ -14,15 +18,17 @@ import os
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from ctypes import wintypes
 from pathlib import Path
+from typing import Callable, Iterator
 
 import mss
 import uiautomation as auto
 from PIL import Image
 
 from ..safety import TERMINALS
-from . import DesktopError, Element, PointerOverride, Snapshot, Window
+from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -113,6 +119,55 @@ def _title(handle: int) -> str:
     return buffer.value
 
 
+def _pid(handle: int) -> int:
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(wintypes.HWND(handle), ctypes.byref(pid))
+    return pid.value
+
+
+def _front() -> int:
+    return int(user32.GetForegroundWindow() or 0)
+
+
+def _give_focus_back(previous: int) -> None:
+    """Make the user's window active again, without sending any key or mouse event."""
+    user32.IsGUIThread(True)  # joining input queues needs a message queue on this thread
+    me = kernel32.GetCurrentThreadId()
+    other = user32.GetWindowThreadProcessId(wintypes.HWND(_front()), None)
+    joined = other and other != me and user32.AttachThreadInput(me, other, True)
+    try:
+        user32.SetForegroundWindow(wintypes.HWND(previous))
+    finally:
+        if joined:
+            user32.AttachThreadInput(me, other, False)
+
+
+@contextmanager
+def _user_keeps_focus(is_agents: Callable[[int], bool], linger: float = 0.0) -> Iterator[None]:
+    """While an agent works, hand focus straight back whenever one of its windows takes it."""
+    previous = _front()
+    if not previous or is_agents(previous):
+        yield  # the user is not in a window of their own
+        return
+    done = threading.Event()
+
+    def watch() -> None:
+        while not done.is_set():
+            now = _front()
+            if now and now != previous and user32.IsWindow(wintypes.HWND(previous)) and is_agents(now):
+                _give_focus_back(previous)
+            time.sleep(0.004)
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        yield
+        time.sleep(linger)  # dialogs can open a moment later
+    finally:
+        done.set()
+        watcher.join()
+
+
 def _is_own(title: str, pid: int, process: str) -> bool:
     # Agents must never see or click PaneChorus itself, or one could approve its own request.
     if pid == os.getpid() or title.startswith(OWN_TITLE):
@@ -160,6 +215,10 @@ class WindowsDesktop:
 
         user32.EnumWindows(visit, 0)
         return found
+
+    def user_window(self) -> int:
+        """The window the user is working in right now, or 0 if they have not touched the PC for a while."""
+        return _front() if self._idle_ms() < 30_000 else 0
 
     def _window(self, handle: int) -> Window:
         if not user32.IsWindow(wintypes.HWND(handle)):
@@ -253,37 +312,56 @@ class WindowsDesktop:
     def _launch(self, command: list[str], processes: set[str]) -> Window:
         with self._launch_lock:  # so two agents never confuse each other's new window
             before = {w.handle for w in self.windows()}
-            subprocess.Popen(command, creationflags=CREATE_NO_WINDOW, close_fds=True)
-            deadline = time.monotonic() + 12
-            while time.monotonic() < deadline:
-                time.sleep(0.2)
-                fresh = [w for w in self.windows() if w.handle not in before and w.process in processes]
-                if fresh:
-                    time.sleep(0.5)  # let its controls load
-                    return self._window(fresh[0].handle)
+            users = self.user_window()
+            quiet = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)  # do not activate
+
+            def is_new(handle: int) -> bool:
+                return handle not in before and _process_name(handle)[1] in processes
+
+            with _user_keeps_focus(is_new):
+                subprocess.Popen(command, creationflags=CREATE_NO_WINDOW, close_fds=True, startupinfo=quiet)
+                deadline = time.monotonic() + 12
+                while time.monotonic() < deadline:
+                    time.sleep(0.2)
+                    fresh = [w for w in self.windows() if w.handle not in before and w.process in processes]
+                    if fresh:
+                        time.sleep(0.5)  # let its controls load
+                        return self._window(fresh[0].handle)
             reused = [w for w in self.windows() if w.process in processes]
+            if any(w.handle != users for w in reused):
+                return next(w for w in reused if w.handle != users)
             if reused:
-                return reused[0]
+                raise DesktopError("That app only has one window and the user is working in it.")
         raise DesktopError("The app did not open a window in time.")
 
     # -- acting -----------------------------------------------------------
-    def click(self, owner: str, index: int, real_mouse: bool, override_px: int) -> str:
+    def click(self, owner: str, index: int, real_mouse: bool, override_px: int, borrow: bool = False) -> str:
         handle, control = self._control(owner, index)
         if not real_mouse:
-            for pattern_id, method in (
-                (auto.PatternId.InvokePattern, "Invoke"),
-                (auto.PatternId.SelectionItemPattern, "Select"),
-                (auto.PatternId.TogglePattern, "Toggle"),
-                (auto.PatternId.ExpandCollapsePattern, "Expand"),
-            ):
-                try:
-                    pattern = control.GetPattern(pattern_id)
-                    if pattern and getattr(pattern, method)(waitTime=0.2) is not False:
-                        return "Clicked through UI Automation (your mouse was not used)."
-                except Exception:
-                    continue
+            pid = _pid(handle)
+            with _user_keeps_focus(lambda front: _pid(front) == pid, linger=0.3):
+                if self._quiet_click(control):
+                    return "Clicked through UI Automation (your mouse was not used)."
+            if not borrow:
+                raise NeedsInput("This can only be clicked with your real mouse.")
         self._real_click(handle, control, override_px, restore=not real_mouse)
         return "Clicked with the real mouse pointer."
+
+    @staticmethod
+    def _quiet_click(control: auto.Control) -> bool:
+        for pattern_id, method in (
+            (auto.PatternId.InvokePattern, "Invoke"),
+            (auto.PatternId.SelectionItemPattern, "Select"),
+            (auto.PatternId.TogglePattern, "Toggle"),
+            (auto.PatternId.ExpandCollapsePattern, "Expand"),
+        ):
+            try:
+                pattern = control.GetPattern(pattern_id)
+                if pattern and getattr(pattern, method)(waitTime=0.2) is not False:
+                    return True
+            except Exception:
+                continue
+        return False
 
     def _real_click(self, handle: int, control: auto.Control, override_px: int, restore: bool) -> None:
         box = control.BoundingRectangle
@@ -291,6 +369,7 @@ class WindowsDesktop:
             raise DesktopError("That element is not visible.")
         x, y = box.xcenter(), box.ycenter()
         self._wait_until_user_idle()
+        previous = _front()
         self._bring_to_front(handle)
         under = user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(x, y)), GA_ROOT)
         if int(under or 0) != handle:
@@ -311,20 +390,26 @@ class WindowsDesktop:
         time.sleep(0.2)
         if restore:
             user32.SetCursorPos(*start)
+            if previous and previous != handle and _front() == handle:
+                _give_focus_back(previous)
 
-    def write_text(self, owner: str, index: int, text: str) -> str:
+    def write_text(self, owner: str, index: int, text: str, borrow: bool = False) -> str:
         handle, control = self._control(owner, index)
         if control.IsPassword:
             raise DesktopError("Agents are not allowed to fill in password fields.")
         wanted = _normal(text)
         native = control.NativeWindowHandle
+        pid = _pid(handle)
         for attempt in ("value", "message", "keyboard"):
+            if attempt == "keyboard" and not borrow:
+                raise NeedsInput("This field only accepts text from your real keyboard.")
             try:
                 if attempt == "value":
                     pattern = control.GetPattern(auto.PatternId.ValuePattern)
                     if not pattern or pattern.IsReadOnly:
                         continue
-                    pattern.SetValue(text, waitTime=0.2)
+                    with _user_keeps_focus(lambda front: _pid(front) == pid):
+                        pattern.SetValue(text, waitTime=0.2)
                 elif attempt == "message":
                     if not native:
                         continue
@@ -342,7 +427,7 @@ class WindowsDesktop:
                     auto.SendKeys("{Ctrl}a", waitTime=0.05)
                     auto.SendKeys(_escape(text), interval=0.005, waitTime=0.2)
                     if previous and int(previous) != handle:
-                        user32.SetForegroundWindow(previous)
+                        _give_focus_back(int(previous))
             except DesktopError:
                 raise
             except Exception:
@@ -352,7 +437,7 @@ class WindowsDesktop:
                 return f"Wrote {len(text)} characters {how}, and read them back to check."
         raise DesktopError("The text could not be written there. Try another element.")
 
-    def press_keys(self, handle: int, keys: str) -> str:
+    def press_keys(self, handle: int, keys: str, borrow: bool = False) -> str:
         self._com()
         self._window(handle)
         parts = [part.strip().lower() for part in keys.split("+") if part.strip()]
@@ -366,20 +451,26 @@ class WindowsDesktop:
                 sequence += part
             else:
                 raise DesktopError(f"Unknown key '{part}'. Use forms such as ctrl+s or enter.")
+        if not borrow:
+            raise NeedsInput("Pressing keys needs your real keyboard.")
         self._wait_until_user_idle()
         previous = user32.GetForegroundWindow()
         self._bring_to_front(handle)
         auto.SendKeys(sequence, waitTime=0.4)
-        if previous and int(previous) != handle and user32.GetForegroundWindow() == handle:
-            user32.SetForegroundWindow(previous)
+        if previous and int(previous) != handle and _front() == handle:
+            _give_focus_back(int(previous))
         return f"Pressed {keys} in that window."
 
-    def _wait_until_user_idle(self, idle_ms: int = 800, limit: float = 20.0) -> None:
+    @staticmethod
+    def _idle_ms() -> int:
         info = _LastInput(cbSize=ctypes.sizeof(_LastInput))
+        user32.GetLastInputInfo(ctypes.byref(info))
+        return (kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF
+
+    def _wait_until_user_idle(self, idle_ms: int = 800, limit: float = 20.0) -> None:
         deadline = time.monotonic() + limit
         while time.monotonic() < deadline:
-            user32.GetLastInputInfo(ctypes.byref(info))
-            if (kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF >= idle_ms:
+            if self._idle_ms() >= idle_ms:
                 return
             time.sleep(0.1)
         raise DesktopError("You are using the mouse or keyboard, so the agent did not take it.")

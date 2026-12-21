@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import math
 import os
 import re
 import subprocess
@@ -156,8 +157,16 @@ def last_tasks(count: int) -> list[dict]:
     return api("GET", "/state")["tasks"][-count:]
 
 
+def keep_input() -> None:
+    """The user's part: say "Not now" whenever an agent asks to borrow the mouse or keyboard."""
+    for approval in api("GET", "/state")["approvals"]:
+        if approval["kind"] == "borrow":
+            api("POST", f"/approvals/{approval['id']}", {"approve": False})
+
+
 def finished(count: int, seconds: float = 240) -> list[dict]:
     def check():
+        keep_input()
         tasks = last_tasks(count)
         return tasks if len(tasks) == count and all(t["status"] in DONE for t in tasks) else None
 
@@ -172,9 +181,78 @@ def story(tasks: list[dict]) -> str:
     return "\n".join(lines)
 
 
+MY_WINDOW = """
+import sys, tkinter as tk
+root = tk.Tk(); root.title("My own work"); root.geometry("1090x290+15+655")
+box = tk.Text(root, font=("Segoe UI", 17), wrap="word", padx=14, pady=10); box.pack(fill="both", expand=True); box.focus_force()
+def save():
+    open(sys.argv[1], "w").write(box.get("1.0", "end-1c")); root.after(100, save)
+save(); root.mainloop()
+"""
+MY_TEXT = (
+    "this is me typing in my own window with the real keyboard. ",
+    "the agents open and fill their windows next to mine on the same screen. ",
+    "my mouse moves only when i move it. ",
+)
+
+
+class Me:
+    """A person who keeps typing and moving the mouse, and notices every time something gets in the way."""
+
+    def __init__(self, folder: Path) -> None:
+        self.saved = folder / "my-own-work.txt"
+        self.saved.unlink(missing_ok=True)
+        self.process = subprocess.Popen([sys.executable, "-c", MY_WINDOW, str(self.saved)], creationflags=0x08000000)
+        self.typed, self.pushed, self.stolen = [], 0, 0
+        self.stop = threading.Event()
+        self.hands = threading.Thread(target=self._work, daemon=True)
+
+    def start(self) -> None:
+        wait_for(self.saved.exists, 20)
+        time.sleep(1)
+        user32.SetCursorPos(700, 820)
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        user32.mouse_event(0x0004, 0, 0, 0, 0)
+        time.sleep(0.5)
+        self.hands.start()
+
+    def _work(self) -> None:
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        mine, at, tick = user32.GetForegroundWindow(), (700, 820), 0
+        while not self.stop.is_set():
+            for letter in MY_TEXT[(tick // 60) % len(MY_TEXT)]:
+                if self.stop.is_set():
+                    return
+                point = wintypes.POINT()
+                user32.GetCursorPos(ctypes.byref(point))
+                self.pushed += (point.x, point.y) != at
+                self.stolen += user32.GetForegroundWindow() != mine
+                tick += 1
+                at = (round(700 + 220 * math.sin(tick / 14)), round(820 + 60 * math.cos(tick / 9)))
+                user32.SetCursorPos(*at)
+                key = user32.VkKeyScanW(ctypes.c_wchar(letter)) & 0xFF
+                user32.keybd_event(key, 0, 0, 0)
+                user32.keybd_event(key, 0, 2, 0)
+                self.typed.append(letter)
+                time.sleep(0.11)
+
+    def finish(self) -> tuple[bool, str]:
+        self.stop.set()
+        self.hands.join()
+        time.sleep(0.5)
+        typed, arrived = "".join(self.typed), self.saved.read_text()
+        detail = f"Typed {len(typed)} characters, {len(arrived)} arrived in my window. Mouse moved by someone else: {self.pushed} times. Another window was in front: {self.stolen} times."
+        return len(typed) > 100 and typed == arrived and not self.pushed, detail
+
+    def close(self) -> None:
+        self.stop.set()
+        self.process.kill()
+
+
 class Demo:
-    def __init__(self, page: Page, caption: Caption) -> None:
+    def __init__(self, page: Page, caption: Caption, out: Path) -> None:
         self.page = page
+        self.out = out
         self.caption = caption
 
     def say(self, text: str, pause: float = 2.5) -> None:
@@ -205,18 +283,26 @@ class Demo:
 
     def parallel(self) -> None:
         self.go("Live Studio")
-        self.say("2. Co-Work: two agents at the same time, each with its own cursor, in two real Notepad windows.")
+        self.say("2. Co-Work: two agents and me, at the same time on the same screen. Each agent has its own cursor.")
+        me = Me(self.out)
         self.give("Qwen", "Open Notepad and write a shopping list with milk, eggs and bread")
         self.give("Llama", "Open Notepad and write the sentence: Hello from the second agent")
+        me.start()
         both = wait_for(lambda: sum(t["status"] in ("thinking", "acting") for t in last_tasks(2)) == 2, 20)
-        tasks = finished(2)
+        try:
+            tasks = finished(2)
+            kept, detail = me.finish()
+        finally:
+            me.close()
+        report("I keep typing and using my mouse while two agents work", kept, detail)
         texts = [t for t in notepad_texts() if t.strip()]
         joined = "\n---\n".join(texts)
         good = bool(both) and all(t["status"] == "completed" for t in tasks)
         good &= any(all(word in t.lower() for word in ("milk", "eggs", "bread")) for t in texts)
         good &= any("hello from the second agent" in t.lower() for t in texts)
         report("Two agents write in two Notepads at the same time", good, f"{story(tasks)}\nNotepad really contains:\n{joined}")
-        self.say("Both texts are really in Notepad. The mouse and keyboard were never taken.", 5)
+        if good and kept:
+            self.say("Both agents finished. Every letter I typed stayed in my window, and nobody moved my mouse.", 6)
 
     def approval(self) -> None:
         target = Path.home() / "Desktop" / "old-notes.txt"
@@ -367,7 +453,7 @@ def main() -> None:
             )
             page = wait_for(lambda: next((p for p in browser.pages if str(PORT) in p.url), None), 20) or browser.pages[0]
             page.set_default_timeout(15_000)
-            demo = Demo(page, caption)
+            demo = Demo(page, caption, out)
             page.get_by_label("Task").wait_for(timeout=30_000)
             for handle, title, kind in top_windows():
                 if title.startswith("PaneChorus") and kind.startswith("Chrome"):

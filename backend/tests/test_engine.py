@@ -209,3 +209,33 @@ async def test_a_risky_command_that_worked_is_not_asked_again(make_engine, deskt
     await until(done(task))
     assert desktop.calls == [("run_powershell", "Remove-Item x")]
     assert task.approvals == 1 and "already ran" in task.steps[1]["result"]
+
+
+@pytest.mark.parametrize("lend", [True, False])
+async def test_co_work_asks_before_borrowing_the_mouse_or_keyboard(make_engine, desktop, until, lend):
+    desktop.background_clicks = False
+    engine = make_engine(agent_ollama=[
+        step("open_app", "notepad"), step("click", element=2), step("press_keys", "ctrl+s"),
+    ])
+    task = engine.start_task("agent-ollama", "Close it", "co_work")
+    await until(lambda: engine.approvals)
+    asked = next(iter(engine.approvals.values()))
+    assert asked["kind"] == "borrow" and "real mouse" in asked["reason"]
+    assert desktop.calls == [("open_app", "notepad")]  # nothing was touched yet
+    engine.decide(asked["id"], lend)
+    if lend:
+        await until(lambda: any(a != asked["id"] for a in engine.approvals))  # every time, not once for all
+        engine.decide(next(iter(engine.approvals)), True)
+    await until(done(task))
+    assert task.status == "completed"  # keeping the mouse does not end the task
+    used = [c[0] for c in desktop.calls[1:]]
+    assert used == (["click", "press_keys"] if lend else [])
+
+
+async def test_the_window_the_user_is_in_stays_theirs(make_engine, desktop, until):
+    desktop.users = desktop.add("My letter", "notepad.exe", [("Document", "Text editor", "Dear")])
+    engine = make_engine(agent_ollama=[step("focus_window", "w1")])
+    task = engine.start_task("agent-ollama", "Look", "co_work")
+    await until(done(task))
+    assert "My letter" not in engine.ask.prompts[0][1]
+    assert task.window is None and task.steps[0]["status"] == "failed"

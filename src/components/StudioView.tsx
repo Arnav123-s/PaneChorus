@@ -6,7 +6,7 @@ import type { AgentTask, DesktopMode, StudioState } from '../types';
 import { Avatar, Button, Card, IconButton, INPUT, Segmented } from './ui';
 
 const MODE_HINTS: Record<DesktopMode, string> = {
-  co_work: 'Agents work in the background in their own windows. Your mouse and keyboard stay yours.',
+  co_work: 'Agents work next to you in their own windows. Your mouse and keyboard stay yours, unless you lend them for a step.',
   guide: 'The agent points at each step on your screen and you do it yourself.',
   control: 'One agent uses your real mouse. Move the mouse to take over at any time.',
 };
