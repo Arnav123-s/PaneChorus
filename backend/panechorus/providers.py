@@ -11,6 +11,7 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -19,6 +20,7 @@ from .secrets_store import get_key
 
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai"
 REQUEST_TIMEOUT = 300
+LOCAL_MAX_TOKENS = 2000
 
 # Models that accept Anthropic's server-side refusal fallback.
 _ANTHROPIC_FALLBACK_MODELS = {
@@ -85,6 +87,9 @@ async def _openai_compatible(agent: dict, system: str, prompt: str, schema: dict
             "json_schema": {"name": "reply", "strict": True, "schema": schema},
         },
     }
+    if urlsplit(_endpoint(agent)).hostname in ("127.0.0.1", "localhost", "::1"):
+        # Small local models sometimes never stop. Hosted reasoning models need the room, and some reject these.
+        body.update(temperature=0, max_tokens=LOCAL_MAX_TOKENS)
     url = f"{_endpoint(agent)}/chat/completions"
     timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
     try:
@@ -108,9 +113,12 @@ async def _openai_compatible(agent: dict, system: str, prompt: str, schema: dict
     if status >= 400:
         raise ProviderError(f"{agent['name']} returned HTTP {status}: {_error_text(payload)}")
     try:
-        text = payload["choices"][0]["message"]["content"] or ""
+        choice = payload["choices"][0]
+        text = choice["message"]["content"] or ""
     except (KeyError, IndexError, TypeError) as exc:
         raise ProviderError(f"{agent['name']} returned an unexpected response.") from exc
+    if choice.get("finish_reason") == "length":
+        raise InvalidAction("The answer was too long and was cut off.")
     usage = payload.get("usage") or {}
     return Reply(extract_json(text), int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
 

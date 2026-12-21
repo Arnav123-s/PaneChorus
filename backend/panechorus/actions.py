@@ -41,6 +41,12 @@ ACTION_SCHEMA: dict[str, Any] = {
 }
 
 
+def schema_for(actions: list[str]) -> dict[str, Any]:
+    """The schema limited to what is possible right now, so a model cannot pick a dead end."""
+    properties = {**ACTION_SCHEMA["properties"], "action": {"type": "string", "enum": actions}}
+    return {**ACTION_SCHEMA, "properties": properties}
+
+
 class InvalidAction(ValueError):
     """The model answered with something that is not a usable action."""
 

@@ -41,7 +41,7 @@ jobs:
             --add-data "$pwd\dist;ui" --collect-all uiautomation --hidden-import keyring.backends.Windows `
             --distpath release backend\app.py
       - uses: actions/upload-artifact@v4
-        with: { name: PaneChorus-windows, path: release/PaneChorus.exe }
+        with: { name: PaneChorus-windows, path: release/PaneChorus.exe, retention-days: 14 }
 
       - name: Cache models
         uses: actions/cache@v4
@@ -62,4 +62,4 @@ jobs:
           python demo\run_demo.py --app release\PaneChorus.exe --out demo-output
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: demo-video, path: demo-output }
+        with: { name: demo-video, path: demo-output, retention-days: 14 }

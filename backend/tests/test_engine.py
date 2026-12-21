@@ -178,3 +178,24 @@ async def test_team_and_review(make_engine, desktop, until):
     assert not any(c[0] == "run_powershell" for c in desktop.calls)  # a review never approves
     engine.stop_all()
     await until(lambda: not engine.running())
+
+
+async def test_models_are_steered_away_from_dead_ends(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[
+        step("open_app", "notepad"), step("focus_window", "w1"), step("write_text", element=1, text="Hi"),
+        step("write_text", element=1, text="Hi"),
+    ])
+    offered = []
+    answer = engine.ask
+
+    async def watch(agent, system, prompt, schema, image=None):
+        offered.append(schema["properties"]["action"]["enum"])
+        return await answer(agent, system, prompt, schema, image)
+
+    engine.ask = watch
+    task = engine.start_task("agent-ollama", "Write Hi")
+    await until(done(task))
+    assert "write_text" not in offered[0] and "press_keys" not in offered[0] and "run_powershell" in offered[0]
+    assert "write_text" in offered[1] and "focus_window" not in offered[1]  # its own window is the only one
+    assert [s["status"] for s in task.steps] == ["completed", "failed", "completed", "completed"]
+    assert desktop.calls.count(("write_text", "Hi")) == 1  # the same text is not written twice

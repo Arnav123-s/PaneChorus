@@ -92,6 +92,7 @@ async def test_openai_compatible_request_and_errors(monkeypatch):
         agent = {"id": "a", "name": "A", "provider": "openai_compatible", "model": "m", "endpoint": str(server.make_url("/v1")), "supportsVision": False}
         reply = await providers.ask(agent, "sys", "hello", ACTION_SCHEMA, b"img")
         assert reply.data == {"action": "wait"} and reply.tokens == 10
+        assert seen[0][1]["max_tokens"] and seen[0][1]["temperature"] == 0  # keeps small local models in check
         assert seen[0][0] == "Bearer k" and seen[0][1]["messages"][1]["content"] == "hello"  # no picture without vision
         with pytest.raises(ProviderError, match="does not have the model"):
             await providers.ask({**agent, "endpoint": str(server.make_url("/bad"))}, "s", "p", ACTION_SCHEMA)

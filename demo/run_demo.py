@@ -31,6 +31,7 @@ UI = (0, 0, 1130, 960)
 user32 = ctypes.windll.user32
 user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
+DONE = ("completed", "failed", "denied", "stopped")
 results: list[tuple[str, bool, str]] = []
 
 
@@ -133,6 +134,14 @@ def close_notepads() -> None:
     time.sleep(1)
 
 
+def reset() -> None:
+    """Start every scene from the same point, so that one problem does not cause the next."""
+    api("POST", "/stop-all")
+    wait_for(lambda: all(t["status"] in DONE for t in api("GET", "/state")["tasks"]), 20)
+    api("POST", "/tasks/clear")
+    close_notepads()
+
+
 def wait_for(condition, seconds: float):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -150,7 +159,7 @@ def last_tasks(count: int) -> list[dict]:
 def finished(count: int, seconds: float = 240) -> list[dict]:
     def check():
         tasks = last_tasks(count)
-        return tasks if len(tasks) == count and all(t["status"] in ("completed", "failed", "denied", "stopped") for t in tasks) else None
+        return tasks if len(tasks) == count and all(t["status"] in DONE for t in tasks) else None
 
     return wait_for(check, seconds) or last_tasks(count)
 
@@ -213,8 +222,6 @@ class Demo:
         target = Path.home() / "Desktop" / "old-notes.txt"
         target.parent.mkdir(exist_ok=True)
         target.write_text("Test file for the approval demo.")
-        close_notepads()
-        self.page.get_by_role("button", name="Clear finished").click()
         subprocess.Popen(["explorer.exe", str(target.parent)])
         task = f"Run this PowerShell command: Remove-Item '{target}'"
         card = self.page.get_by_label("Waiting for you")
@@ -265,7 +272,6 @@ class Demo:
             report("A task offered in chat runs after Launch", False, "No agent offered a task.")
 
     def control(self) -> None:
-        close_notepads()
         self.go("Live Studio")
         self.say("5. Control mode: the agent uses the real mouse. We grab the mouse halfway to take over.")
         self.give("Qwen", "Open Calculator, then click the button 7, then finish", "Control")
@@ -372,12 +378,11 @@ def main() -> None:
             threading.Thread(target=arrange_windows, args=(stop,), daemon=True).start()
             for scene in (demo.agents, demo.parallel, demo.approval, demo.chat, demo.control, demo.history):
                 try:
+                    reset()
                     scene()
                 except Exception as exc:  # keep going, so one run shows every problem
                     page.screenshot(path=out / f"failed-{scene.__name__}.png")
                     report(f"Scene '{scene.__name__}' ran", False, re.sub(r"\x1b\[\d+m", "", str(exc))[:900] + "\n" + story(last_tasks(2)))
-                    api("POST", "/stop-all")
-                    time.sleep(1)
             browser.close()
         crashed = False
     finally:
