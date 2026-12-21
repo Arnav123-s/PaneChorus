@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: demo-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false # let a recording finish; the newest push waits its turn
 
 jobs:
   demo:
