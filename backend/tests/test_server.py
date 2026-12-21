@@ -1,3 +1,5 @@
+import asyncio
+import json
 import sys
 
 import pytest
@@ -5,7 +7,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from fakes import step
-from panechorus import providers, secrets_store
+from panechorus import mcp_bridge, providers, secrets_store
 from panechorus.actions import ACTION_SCHEMA, InvalidAction
 from panechorus.providers import ProviderError
 from panechorus.server import PORTS, create_app
@@ -23,7 +25,7 @@ async def client(make_engine, monkeypatch):
     monkeypatch.setattr(providers, "check", check)
     monkeypatch.setattr(secrets_store, "set_key", saved.__setitem__)
     engine = make_engine(agent_ollama=[step("run_powershell", "Stop-Service x")])
-    app = create_app(engine, "secret", set(), None)
+    app = create_app(engine, "secret", set(), None, "bridge")
     async with TestClient(TestServer(app)) as test_client:
         app[PORTS].add(test_client.port)
         test_client.engine, test_client.saved = engine, saved
@@ -166,3 +168,50 @@ async def test_claude_without_a_key_says_so(monkeypatch, tmp_path):
         await providers.ask(agent, "sys", "hello", ACTION_SCHEMA)
     status, message = await providers.check(agent)
     assert status == "unconfigured" and "API key" in message
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses a small shell script as the CLI")
+@pytest.mark.parametrize("provider, output, flag, tokens", [
+    ("gemini_cli", '{"response": "```json\\n{\\"action\\": \\"wait\\"}\\n```", "stats": {"models": {"m": {"tokens": {"total": 9}}}}}', "--approval-mode plan", 9),
+    ("copilot_cli", '{"action": "wait"}', "--deny-tool=shell --deny-tool=write", 0),
+])
+async def test_more_clis_can_only_answer(monkeypatch, tmp_path, provider, output, flag, tokens):
+    (tmp_path / "answer").write_text(output)
+    script = tmp_path / providers.CLI_PROGRAMS[provider]
+    script.write_text('#!/bin/sh\nd="$(dirname "$0")"\necho "$@ allow=$COPILOT_ALLOW_ALL" > "$d/args"\ncat > "$d/stdin"\ncat "$d/answer"\n')
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    monkeypatch.setenv("COPILOT_ALLOW_ALL", "true")
+    reply = await providers.ask({"id": "c", "name": "C", "provider": provider, "model": "default"}, "sys", "my task", ACTION_SCHEMA)
+    assert reply.data == {"action": "wait"} and reply.tokens == tokens
+    args = (tmp_path / "args").read_text()
+    assert flag in args and args.strip().endswith("allow=") and "my task" in (tmp_path / "stdin").read_text()
+
+
+async def test_other_ai_apps_can_hand_over_tasks_but_not_approve(client, monkeypatch, tmp_path, until):
+    engine = client.engine
+    link = tmp_path / "link"
+    link.mkdir()
+    monkeypatch.setenv("PANECHORUS_HOME", str(link))
+    call = lambda name, **given: asyncio.to_thread(  # noqa: E731
+        mcp_bridge.answer, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": given}})
+    text = lambda reply: reply["result"]["content"][0]["text"]  # noqa: E731
+
+    assert "not running" in text(await call("list_agents"))
+    mcp_bridge.connection_file().write_text(json.dumps({"port": client.port, "token": "bridge"}))
+    assert "switched off" in text(await call("list_agents"))  # off until the user allows it
+    engine.store.data["settings"]["allowOtherApps"] = True
+    assert "agent-ollama" in text(await call("list_agents"))
+    assert "Only the user" in text(await call("start_task", agent="agent-ollama", task="x", mode="control"))
+
+    started = json.loads(text(await call("start_task", agent="agent-ollama", task="x")))
+    await until(lambda: engine.approvals)
+    checked = json.loads(text(await call("check_task", id=started["id"])))
+    assert checked["status"] == "awaiting_approval" and "user" in checked["note"]
+    bridge = {"Authorization": "Bearer bridge"}
+    assert (await client.post(f"/api/approvals/{next(iter(engine.approvals))}", json={"approve": True}, headers=bridge)).status == 401
+    assert (await client.get("/api/state", headers=bridge)).status == 401
+    assert (await client.get("/api/bridge/agents", headers=AUTH)).status == 401
+    await call("stop_task", id=started["id"])
+    await until(lambda: not engine.running())
+    assert engine.store.data["sessions"][0]["source"] == "other_app"

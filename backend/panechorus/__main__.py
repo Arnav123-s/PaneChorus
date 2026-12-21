@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import secrets
 import socket
@@ -14,6 +15,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from . import mcp_bridge
 from .desktop import get_desktop
 from .engine import Engine
 from .overlay import create_overlay
@@ -66,7 +68,11 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--no-window", action="store_true", help="do not open the app window")
     parser.add_argument("--dev", action="store_true", help="also accept the Vite dev server on port 5173")
+    parser.add_argument("--mcp", action="store_true", help="used by other AI apps to hand tasks to a running PaneChorus")
     options = parser.parse_args()
+    if options.mcp:
+        mcp_bridge.serve()
+        return
 
     if sys.platform == "win32":
         make_dpi_aware()
@@ -82,10 +88,17 @@ def main() -> None:
 
     engine = Engine(Store(), get_desktop(), create_overlay())
     ports = {options.port} | ({5173} if options.dev else set())
-    app = create_app(engine, token, ports, ui_folder())
+    bridge_token = secrets.token_urlsafe(32)
+    app = create_app(engine, token, ports, ui_folder(), bridge_token)
+    link = mcp_bridge.connection_file(engine.store.directory)
 
     async def ready(_app):
         import asyncio
+
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.unlink(missing_ok=True)
+        with os.fdopen(os.open(link, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+            json.dump({"port": options.port, "token": bridge_token}, file)
 
         loop = asyncio.get_running_loop()
         if sys.platform == "win32":
@@ -99,7 +112,11 @@ def main() -> None:
             print("PaneChorus is running. Keep this window open; close it to quit.", flush=True)
             loop.call_later(0.5, open_window, url)
 
+    async def gone(_app):
+        link.unlink(missing_ok=True)
+
     app.on_startup.append(ready)
+    app.on_cleanup.append(gone)
     web.run_app(app, sock=server, print=None, access_log=None)  # request lines can carry the token
 
 

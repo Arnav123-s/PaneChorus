@@ -13,7 +13,21 @@ const PRESETS: Record<AgentProvider, Partial<Draft>> = {
   anthropic: { model: 'claude-opus-5-6', endpoint: '', envVarName: 'ANTHROPIC_API_KEY', supportsVision: true },
   codex_cli: { model: 'default', endpoint: '', envVarName: '', supportsVision: false },
   claude_cli: { model: 'default', endpoint: '', envVarName: '', supportsVision: false },
+  gemini_cli: { model: 'default', endpoint: '', envVarName: '', supportsVision: false },
+  copilot_cli: { model: 'default', endpoint: '', envVarName: '', supportsVision: false },
 };
+
+/** Services that speak the OpenAI format: name, address, usual key variable. */
+const SERVICES: [string, string, string][] = [
+  ['Ollama', 'http://127.0.0.1:11434/v1', ''],
+  ['LM Studio', 'http://127.0.0.1:1234/v1', ''],
+  ['OpenAI', 'https://api.openai.com/v1', 'OPENAI_API_KEY'],
+  ['OpenRouter', 'https://openrouter.ai/api/v1', 'OPENROUTER_API_KEY'],
+  ['Groq', 'https://api.groq.com/openai/v1', 'GROQ_API_KEY'],
+  ['Mistral', 'https://api.mistral.ai/v1', 'MISTRAL_API_KEY'],
+  ['DeepSeek', 'https://api.deepseek.com/v1', 'DEEPSEEK_API_KEY'],
+  ['xAI', 'https://api.x.ai/v1', 'XAI_API_KEY'],
+];
 
 const EMPTY: Draft = {
   name: '', shortTag: '', accountLabel: '', cursorColor: CURSOR_PALETTE[0], provider: 'openai_compatible', notes: '',
@@ -195,8 +209,15 @@ function AgentForm({ initial, onClose }: { initial: Draft; onClose: () => void }
             <input required value={form.model} onChange={(e) => set({ model: e.target.value })} className={`${INPUT} font-mono`} />
           </Field>
           {form.provider === 'openai_compatible' && (
-            <div className="sm:col-span-2">
-              <Field label="Address" hint="Ollama: http://127.0.0.1:11434/v1. LM Studio: http://127.0.0.1:1234/v1. Changing it removes the saved key.">
+            <div className="sm:col-span-2 space-y-2">
+              <div role="group" aria-label="Fill in the address of" className="flex flex-wrap gap-1.5">
+                {SERVICES.map(([name, endpoint, envVarName]) => (
+                  <Button key={name} aria-pressed={form.endpoint === endpoint} onClick={() => set({ endpoint, envVarName })}>
+                    {name}
+                  </Button>
+                ))}
+              </div>
+              <Field label="Address" hint="Any service that speaks the OpenAI format. Type the model name it uses. Changing the address removes the saved key.">
                 <input required value={form.endpoint} onChange={(e) => set({ endpoint: e.target.value })} className={`${INPUT} font-mono`} />
               </Field>
             </div>

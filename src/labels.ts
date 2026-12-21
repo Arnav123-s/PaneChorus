@@ -28,6 +28,8 @@ export const PROVIDER_LABELS: Record<AgentProvider, string> = {
   anthropic: 'Anthropic Claude',
   codex_cli: 'Codex CLI',
   claude_cli: 'Claude Code CLI',
+  gemini_cli: 'Gemini CLI',
+  copilot_cli: 'GitHub Copilot CLI',
 };
 
 export const MODE_LABELS: Record<DesktopMode, string> = {
@@ -49,6 +51,7 @@ export const SOURCE_LABELS: Record<TaskSource, string> = {
   team: 'Team task',
   proactive: 'Suggestion',
   group_chat: 'Group chat',
+  other_app: 'Another AI app',
 };
 
 const GREEN = 'text-emerald-700 dark:text-emerald-400';

@@ -6,6 +6,7 @@ import asyncio
 import hmac
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from .store import DEFAULT_PERMISSIONS, PROVIDERS
 
 ENGINE = web.AppKey("engine", Engine)
 TOKEN = web.AppKey("token", str)
+BRIDGE_TOKEN = web.AppKey("bridge_token", str)
 PORTS = web.AppKey("ports", set)
 SOCKETS = web.AppKey("sockets", set)
 
@@ -36,7 +38,9 @@ async def guard(request: web.Request, handler):
         raise web.HTTPForbidden(text="Forbidden origin.")
     if request.path.startswith("/api/"):
         given = request.headers.get("Authorization", "").removeprefix("Bearer ") or request.query.get("token", "")
-        if not hmac.compare_digest(given.encode(), request.app[TOKEN].encode()):
+        # Other AI apps get a token of their own, which opens only the few bridge addresses.
+        needed = request.app[BRIDGE_TOKEN if request.path.startswith("/api/bridge/") else TOKEN]
+        if not needed or not hmac.compare_digest(given.encode(), needed.encode()):
             return web.json_response({"error": "Open PaneChorus from its own window."}, status=401)
     try:
         response = await handler(request)
@@ -59,13 +63,19 @@ async def body(request: web.Request) -> dict[str, Any]:
     return data
 
 
+def about() -> dict[str, Any]:
+    """The version, and the command another AI app runs to reach PaneChorus."""
+    start = [] if getattr(sys, "frozen", False) else [str(Path(__file__).resolve().parents[1] / "app.py")]
+    return {"version": __version__, "mcpCommand": [sys.executable, *start, "--mcp"]}
+
+
 def ok() -> web.Response:
     return web.json_response({"ok": True})
 
 
 @routes.get("/api/state")
 async def get_state(request):
-    return web.json_response({**request.app[ENGINE].state(), "version": __version__})
+    return web.json_response({**request.app[ENGINE].state(), **about()})
 
 
 @routes.get("/api/events")
@@ -74,7 +84,7 @@ async def events(request):
     await socket.prepare(request)
     request.app[SOCKETS].add(socket)
     try:
-        await socket.send_json({**request.app[ENGINE].state(), "version": __version__})
+        await socket.send_json({**request.app[ENGINE].state(), **about()})
         async for message in socket:
             if message.type == WSMsgType.ERROR:
                 break
@@ -170,6 +180,56 @@ async def clear_history(request):
     engine.store.data["sessions"] = []
     engine.store.save()
     engine.on_change()
+    return ok()
+
+
+def _bridge(request: web.Request) -> Engine:
+    engine = request.app[ENGINE]
+    if not engine.store.data["settings"]["allowOtherApps"]:
+        raise EngineError("Other AI apps are switched off. The user can allow them in PaneChorus, under System.")
+    return engine
+
+
+@routes.get("/api/bridge/agents")
+async def bridge_agents(request):
+    engine = _bridge(request)
+    busy = {t.agent["id"] for t in engine.running()}
+    return web.json_response([
+        {"id": a["id"], "name": a["name"], "model": a["model"], "goodAt": a["notes"],
+         "ready": a["lastStatus"] == "ready", "busy": a["id"] in busy}
+        for a in engine.store.agents
+    ])
+
+
+@routes.post("/api/bridge/tasks")
+async def bridge_start(request):
+    engine = _bridge(request)
+    data = await body(request)
+    if data.get("mode") not in ("co_work", "guide"):
+        raise EngineError("Choose co_work or guide. Only the user can start Control mode.")
+    task = engine.start_task(str(data.get("agentId") or "auto"), str(data.get("task") or ""), data["mode"], "other_app")
+    return web.json_response({"id": task.id, "agent": task.agent["name"], "status": task.status})
+
+
+@routes.get("/api/bridge/tasks/{id}")
+async def bridge_check(request):
+    task = _bridge(request).tasks.get(request.match_info["id"])
+    if not task:
+        raise EngineError("That task is no longer listed.")
+    for _ in range(100):
+        if task.status not in ("thinking", "acting"):
+            break
+        await asyncio.sleep(0.2)
+    waiting = {"awaiting_approval": "The user has to answer in PaneChorus first.", "paused": "The user moved the mouse. They can press Resume in PaneChorus."}
+    return web.json_response({
+        "status": task.status, "note": waiting.get(task.status, ""), "summary": task.summary,
+        "steps": [{"step": s["title"], "status": s["status"], "result": s["result"][:1000]} for s in task.steps],
+    })
+
+
+@routes.post("/api/bridge/tasks/{id}/stop")
+async def bridge_stop(request):
+    _bridge(request).stop_task(request.match_info["id"])
     return ok()
 
 
@@ -319,9 +379,10 @@ async def save_key(request):
     return ok()
 
 
-def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None) -> web.Application:
+def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bridge_token: str = "") -> web.Application:
     app = web.Application(middlewares=[guard], client_max_size=256 * 1024)
     app[ENGINE], app[TOKEN], app[PORTS], app[SOCKETS] = engine, token, ports, set()
+    app[BRIDGE_TOKEN] = bridge_token
     app.add_routes(routes)
     if ui and (ui / "index.html").exists():
         async def index(_request):
@@ -337,7 +398,7 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None) -> 
         while True:
             await changed.wait()
             changed.clear()
-            payload = json.dumps({**engine.state(), "version": __version__})
+            payload = json.dumps({**engine.state(), **about()})
             for socket in list(app[SOCKETS]):
                 try:
                     await asyncio.wait_for(socket.send_str(payload), 5)

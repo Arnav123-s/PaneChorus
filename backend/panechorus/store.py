@@ -18,7 +18,7 @@ DEFAULT_PERMISSIONS = {
     "requireConfirmRisky": True,
 }
 
-PROVIDERS = ("gemini", "anthropic", "openai_compatible", "codex_cli", "claude_cli")
+PROVIDERS = ("gemini", "anthropic", "openai_compatible", "codex_cli", "claude_cli", "gemini_cli", "copilot_cli")
 
 
 def _agent(**values: Any) -> dict[str, Any]:
@@ -100,6 +100,26 @@ DEFAULT_STATE: dict[str, Any] = {
             model="default",
             notes="Uses the official Claude Code CLI you are signed in to.",
         ),
+        _agent(
+            id="agent-gemini-cli",
+            name="Gemini CLI",
+            shortTag="GeminiCLI",
+            cursorColor="#334155",
+            accountLabel="Google sign-in",
+            provider="gemini_cli",
+            model="default",
+            notes="Uses the official Gemini CLI you are signed in to.",
+        ),
+        _agent(
+            id="agent-copilot",
+            name="Copilot CLI",
+            shortTag="Copilot",
+            cursorColor="#4F46E5",
+            accountLabel="GitHub sign-in",
+            provider="copilot_cli",
+            model="default",
+            notes="Uses the official GitHub Copilot CLI you are signed in to.",
+        ),
     ],
     "policy": {
         "confirmFileDelete": True,
@@ -117,6 +137,7 @@ DEFAULT_STATE: dict[str, Any] = {
         "allowAgentCrossTalk": True,
         "maxStepsPerTask": 20,
         "maxTokensPerTask": 200_000,
+        "allowOtherApps": False,
     },
     "routing": {"visionAgentId": "", "terminalAgentId": "", "safetyReviewAgentId": ""},
     "messages": [],

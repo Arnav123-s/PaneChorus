@@ -26,12 +26,14 @@ Then open **Agents** and set up at least one:
 
 | Provider | What it needs |
 | --- | --- |
-| Local or OpenAI-compatible | [Ollama](https://ollama.com) or LM Studio running, with a model pulled (`ollama pull qwen2.5:7b`), or any compatible service and key |
+| Local or OpenAI-compatible | [Ollama](https://ollama.com) or LM Studio running, with a model pulled (`ollama pull qwen2.5:7b`), or a service such as OpenAI, OpenRouter, Groq, Mistral, DeepSeek or xAI with its key |
 | Google Gemini | API key |
 | Anthropic Claude | API key. Claude Opus 5.6 requires 30-day data retention |
-| Codex CLI, Claude Code CLI | The official CLI, installed and signed in. Check that your plan allows this use |
+| Codex, Claude Code, Gemini or GitHub Copilot CLI | The official CLI, installed and signed in with your subscription. Check that your plan allows this use |
 
 API keys are read from an environment variable or saved in Windows Credential Manager, never in PaneChorus files. Small local models make mistakes; larger models follow multi-step tasks much better.
+
+**From other AI apps:** Claude Desktop, and other apps that can start local MCP servers, can hand tasks to your agents. Switch it on under **System** and copy the settings shown there. It is off by default, and these apps can never approve a risky step.
 
 ## Safety
 

@@ -3,7 +3,7 @@
 export type NavSection = 'studio' | 'chat' | 'agents' | 'system' | 'history' | 'safety';
 export type DesktopMode = 'co_work' | 'guide' | 'control';
 export type RiskCategory = 'none' | 'file_delete' | 'admin_shell' | 'external_message' | 'system_config';
-export type AgentProvider = 'gemini' | 'anthropic' | 'openai_compatible' | 'codex_cli' | 'claude_cli';
+export type AgentProvider = 'gemini' | 'anthropic' | 'openai_compatible' | 'codex_cli' | 'claude_cli' | 'gemini_cli' | 'copilot_cli';
 export type AgentStatus = 'ready' | 'unconfigured' | 'offline' | 'error' | 'unknown';
 export type TaskStatus =
   | 'thinking'
@@ -71,7 +71,7 @@ export interface AgentTask {
   window: string;
 }
 
-export type TaskSource = 'command' | 'team' | 'proactive' | 'group_chat';
+export type TaskSource = 'command' | 'team' | 'proactive' | 'group_chat' | 'other_app';
 
 export interface Approval {
   id: string;
@@ -127,6 +127,7 @@ export interface StudioSettings {
   allowAgentCrossTalk: boolean;
   maxStepsPerTask: number;
   maxTokensPerTask: number;
+  allowOtherApps: boolean;
 }
 
 export interface RoutingConfig {
@@ -155,6 +156,7 @@ export interface SessionRecord {
 
 export interface StudioState {
   version: string;
+  mcpCommand: string[];
   desktopAvailable: boolean;
   agents: AgentProfile[];
   policy: SafetyPolicy;

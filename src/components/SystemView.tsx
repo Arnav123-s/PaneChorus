@@ -2,7 +2,7 @@ import { CheckCircle2, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { send, type Run } from '../api';
 import type { StudioState } from '../types';
-import { Button, Card } from './ui';
+import { Button, Card, Toggle } from './ui';
 
 export function SystemView({ state, run }: { state: StudioState; run: Run }) {
   const [testing, setTesting] = useState(false);
@@ -32,6 +32,31 @@ export function SystemView({ state, run }: { state: StudioState; run: Run }) {
             </li>
           ))}
         </ul>
+      </Card>
+      <Card
+        title="Other AI apps"
+        action={
+          <Toggle
+            label="Let other AI apps hand over tasks"
+            checked={state.settings.allowOtherApps}
+            onChange={(on) => run(send('PUT', '/settings', { settings: { allowOtherApps: on } }))}
+          />
+        }
+      >
+        <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
+          <p>
+            Claude Desktop and other apps that can start local MCP servers can give tasks to your agents. They cannot approve anything:
+            risky steps still wait for you here. Any app on this PC under your Windows account can use this while it is on.
+          </p>
+          {state.settings.allowOtherApps && (
+            <>
+              <p>Add this to the app&apos;s MCP settings, then restart it. In Claude Desktop: Settings, Developer, Edit Config.</p>
+              <pre className="overflow-x-auto rounded-md bg-slate-100 dark:bg-slate-800 px-3 py-2 select-all">
+                {JSON.stringify({ mcpServers: { panechorus: { command: state.mcpCommand[0], args: state.mcpCommand.slice(1) } } }, null, 2)}
+              </pre>
+            </>
+          )}
+        </div>
       </Card>
       <Card title="Stopping agents">
         <p className="text-xs text-slate-600 dark:text-slate-300">

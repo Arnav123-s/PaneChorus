@@ -21,6 +21,7 @@ from .secrets_store import get_key
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai"
 REQUEST_TIMEOUT = 300
 LOCAL_MAX_TOKENS = 2000
+CLI_PROGRAMS = {"codex_cli": "codex", "claude_cli": "claude", "gemini_cli": "gemini", "copilot_cli": "copilot"}
 
 # Models that accept Anthropic's server-side refusal fallback.
 _ANTHROPIC_FALLBACK_MODELS = {
@@ -53,7 +54,7 @@ async def ask(agent: dict, system: str, prompt: str, schema: dict, image: bytes 
         return await _openai_compatible(agent, system, prompt, schema, image)
     if provider == "anthropic":
         return await _anthropic(agent, system, prompt, schema, image)
-    if provider in ("codex_cli", "claude_cli"):
+    if provider in CLI_PROGRAMS:
         return await _cli(agent, system, prompt, schema)
     raise ProviderError(f"Unsupported provider: {provider}")
 
@@ -196,12 +197,18 @@ def _with_schema(system: str, schema: dict) -> str:
 
 def cli_command(agent: dict) -> list[str]:
     """The official CLI, restricted so that it can only answer, not act by itself."""
-    program = "codex" if agent["provider"] == "codex_cli" else "claude"
+    program = CLI_PROGRAMS[agent["provider"]]
     path = shutil.which(program)
     if not path:
         raise ProviderError(f"The '{program}' command is not installed, or not on PATH.")
     if program == "codex":
         command = [path, "exec", "--sandbox", "read-only", "--skip-git-repo-check"]
+    elif program == "gemini":  # plan is its read-only mode; without the empty folder being trusted it refuses to start
+        command = [path, "--approval-mode", "plan", "--skip-trust", "--output-format", "json",
+                   "--extensions", "none", "--allowed-mcp-server-names", "none"]
+    elif program == "copilot":
+        command = [path, "--silent", "--no-color", "--no-ask-user", "--no-custom-instructions", "--disable-builtin-mcps",
+                   "--deny-tool=shell", "--deny-tool=write", "--deny-tool=url"]
     else:
         command = [path, "-p", "--output-format", "json", "--tools", "", "--restricted", "--strict-mcp-config", "--no-session-persistence"]
     if agent["model"] not in ("", "default"):
@@ -214,7 +221,8 @@ def cli_command(agent: dict) -> list[str]:
 async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
     command = cli_command(agent)
     flags = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PANECHORUS_")}
+    unsafe = {"COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL"}  # would let the CLI act by itself
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PANECHORUS_") and k not in unsafe}
     with tempfile.TemporaryDirectory(prefix="panechorus-cli-") as cwd:
         process = await asyncio.create_subprocess_exec(
             *command,
@@ -246,13 +254,18 @@ async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
             int(usage.get("input_tokens") or 0),
             int(usage.get("output_tokens") or 0),
         )
+    if agent["provider"] == "gemini_cli":
+        envelope = extract_json(text)
+        models = ((envelope.get("stats") or {}).get("models") or {}).values()
+        used = sum(int((m.get("tokens") or {}).get("total") or 0) for m in models)
+        return Reply(extract_json(str(envelope.get("response") or "")), used)
     return Reply(extract_json(text))
 
 
 async def check(agent: dict) -> tuple[str, str]:
     """Really test an agent: does the service answer, and does it have this model?"""
     try:
-        if agent["provider"] in ("codex_cli", "claude_cli"):
+        if agent["provider"] in CLI_PROGRAMS:
             command = cli_command(agent)
             return "ready", f"Found {command[0]}. Sign-in is checked on first use."
         if agent["provider"] == "anthropic":
