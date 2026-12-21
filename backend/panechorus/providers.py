@@ -1,0 +1,267 @@
+"""Real model adapters. Each agent talks to its own provider; nothing is role-played."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import os
+import shutil
+import sys
+import tempfile
+from dataclasses import dataclass
+from typing import Any
+
+import aiohttp
+
+from .actions import InvalidAction, extract_json
+from .secrets_store import get_key
+
+GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai"
+REQUEST_TIMEOUT = 300
+
+# Models that accept Anthropic's server-side refusal fallback.
+_ANTHROPIC_FALLBACK_MODELS = {
+    "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5",
+    "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5",
+}
+
+
+class ProviderError(RuntimeError):
+    """A provider problem the user can act on."""
+
+
+@dataclass
+class Reply:
+    data: dict[str, Any]
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+    @property
+    def tokens(self) -> int:
+        return self.input_tokens + self.output_tokens
+
+
+async def ask(agent: dict, system: str, prompt: str, schema: dict, image: bytes | None = None) -> Reply:
+    """Ask one agent's own model for a JSON object matching ``schema``."""
+    provider = agent["provider"]
+    if image is not None and not agent.get("supportsVision"):
+        image = None
+    if provider in ("openai_compatible", "gemini"):
+        return await _openai_compatible(agent, system, prompt, schema, image)
+    if provider == "anthropic":
+        return await _anthropic(agent, system, prompt, schema, image)
+    if provider in ("codex_cli", "claude_cli"):
+        return await _cli(agent, system, prompt, schema)
+    raise ProviderError(f"Unsupported provider: {provider}")
+
+
+def _endpoint(agent: dict) -> str:
+    if agent["provider"] == "gemini":
+        return GEMINI_ENDPOINT
+    endpoint = (agent.get("endpoint") or "").rstrip("/")
+    if not endpoint.startswith(("http://", "https://")):
+        raise ProviderError(f"{agent['name']} needs an http(s) endpoint.")
+    return endpoint
+
+
+def _headers(agent: dict) -> dict[str, str]:
+    key = get_key(agent)
+    if not key and agent["provider"] == "gemini":
+        raise ProviderError(f"{agent['name']} has no API key. Add one in Agents, or set {agent.get('envVarName') or 'GEMINI_API_KEY'}.")
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+async def _openai_compatible(agent: dict, system: str, prompt: str, schema: dict, image: bytes | None) -> Reply:
+    content: Any = prompt
+    if image is not None:
+        url = "data:image/jpeg;base64," + base64.b64encode(image).decode()
+        content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": url}}]
+    body: dict[str, Any] = {
+        "model": agent["model"],
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "reply", "strict": True, "schema": schema},
+        },
+    }
+    url = f"{_endpoint(agent)}/chat/completions"
+    timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout, headers=_headers(agent)) as session:
+            status, payload = await _post(session, url, body)
+            if status == 400 and "response_format" in json.dumps(payload):
+                # Older local servers do not know json_schema; ask in words instead.
+                body.pop("response_format")
+                body["messages"][0]["content"] = _with_schema(system, schema)
+                status, payload = await _post(session, url, body)
+    except aiohttp.ClientConnectorError as exc:
+        raise ProviderError(f"Could not reach {agent['name']} at {_endpoint(agent)}. Is it running?") from exc
+    except asyncio.TimeoutError as exc:
+        raise ProviderError(f"{agent['name']} did not answer within {REQUEST_TIMEOUT} seconds.") from exc
+    if status in (401, 403):
+        raise ProviderError(f"{agent['name']} rejected the API key.")
+    if status == 404:
+        raise ProviderError(f"{agent['name']} does not have the model '{agent['model']}'.")
+    if status == 429:
+        raise ProviderError(f"{agent['name']} hit its rate limit. Try again in a moment.")
+    if status >= 400:
+        raise ProviderError(f"{agent['name']} returned HTTP {status}: {_error_text(payload)}")
+    try:
+        text = payload["choices"][0]["message"]["content"] or ""
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ProviderError(f"{agent['name']} returned an unexpected response.") from exc
+    usage = payload.get("usage") or {}
+    return Reply(extract_json(text), int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
+
+
+async def _post(session: aiohttp.ClientSession, url: str, body: dict) -> tuple[int, Any]:
+    async with session.post(url, json=body) as response:
+        raw = await response.text()
+        try:
+            return response.status, json.loads(raw)
+        except json.JSONDecodeError:
+            return response.status, {"error": raw[:300]}
+
+
+def _error_text(payload: Any) -> str:
+    error = payload.get("error") if isinstance(payload, dict) else payload
+    if isinstance(error, dict):
+        error = error.get("message")
+    return str(error)[:300]
+
+
+async def _anthropic(agent: dict, system: str, prompt: str, schema: dict, image: bytes | None) -> Reply:
+    import anthropic
+
+    key = get_key(agent)
+    content: list[dict[str, Any]] = []
+    if image is not None:
+        data = base64.b64encode(image).decode()
+        content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}})
+    content.append({"type": "text", "text": prompt})
+    request: dict[str, Any] = {
+        "model": agent["model"],
+        "max_tokens": 16000,
+        "system": system,
+        "messages": [{"role": "user", "content": content}],
+        "output_config": {"format": {"type": "json_schema", "schema": schema}},
+    }
+    try:
+        async with anthropic.AsyncAnthropic(api_key=key, timeout=REQUEST_TIMEOUT) as client:
+            if agent["model"] in _ANTHROPIC_FALLBACK_MODELS:
+                response = await client.beta.messages.create(
+                    **request, betas=["server-side-fallback-2026-07-01"], fallbacks="default"
+                )
+            else:
+                response = await client.messages.create(**request)
+    except anthropic.AuthenticationError as exc:
+        raise ProviderError(f"{agent['name']} rejected the API key.") from exc
+    except anthropic.NotFoundError as exc:
+        raise ProviderError(f"{agent['name']} does not have the model '{agent['model']}'.") from exc
+    except anthropic.RateLimitError as exc:
+        raise ProviderError(f"{agent['name']} hit its rate limit. Try again in a moment.") from exc
+    except anthropic.APIStatusError as exc:
+        raise ProviderError(f"{agent['name']} returned HTTP {exc.status_code}: {exc.message[:300]}") from exc
+    except anthropic.APIConnectionError as exc:
+        raise ProviderError(f"Could not reach {agent['name']}.") from exc
+    except anthropic.AnthropicError as exc:  # e.g. no credentials found at all
+        raise ProviderError(f"{agent['name']} has no API key. Add one in Agents, or set ANTHROPIC_API_KEY.") from exc
+    if response.stop_reason == "refusal":
+        raise ProviderError(f"{agent['name']} declined this request.")
+    if response.stop_reason != "end_turn":
+        raise InvalidAction(f"No usable answer ({response.stop_reason}).")
+    text = next((b.text for b in reversed(response.content) if b.type == "text"), "")
+    return Reply(extract_json(text), response.usage.input_tokens, response.usage.output_tokens)
+
+
+def _with_schema(system: str, schema: dict) -> str:
+    return f"{system}\n\nAnswer with one JSON object only, matching this JSON schema:\n{json.dumps(schema)}"
+
+
+def cli_command(agent: dict) -> list[str]:
+    """The official CLI, restricted so that it can only answer, not act by itself."""
+    program = "codex" if agent["provider"] == "codex_cli" else "claude"
+    path = shutil.which(program)
+    if not path:
+        raise ProviderError(f"The '{program}' command is not installed, or not on PATH.")
+    if program == "codex":
+        command = [path, "exec", "--sandbox", "read-only", "--skip-git-repo-check"]
+    else:
+        command = [path, "-p", "--output-format", "json", "--tools", "", "--restricted", "--strict-mcp-config", "--no-session-persistence"]
+    if agent["model"] not in ("", "default"):
+        command += ["--model", agent["model"]]
+    if program == "codex":
+        command.append("-")
+    return command
+
+
+async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
+    command = cli_command(agent)
+    flags = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PANECHORUS_")}
+    with tempfile.TemporaryDirectory(prefix="panechorus-cli-") as cwd:
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=cwd,
+            env=env,
+            **flags,
+        )
+        full_prompt = f"{_with_schema(system, schema)}\n\n{prompt}"
+        try:
+            out, err = await asyncio.wait_for(process.communicate(full_prompt.encode()), REQUEST_TIMEOUT)
+        except asyncio.TimeoutError as exc:
+            raise ProviderError(f"{agent['name']} did not answer within {REQUEST_TIMEOUT} seconds.") from exc
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+    text = out.decode("utf-8", "replace")
+    if process.returncode:
+        detail = (err.decode("utf-8", "replace") or text).strip()[-300:]
+        raise ProviderError(f"{agent['name']} exited with code {process.returncode}: {detail}")
+    if agent["provider"] == "claude_cli":
+        envelope = extract_json(text)
+        usage = envelope.get("usage") or {}
+        return Reply(
+            extract_json(str(envelope.get("result", ""))),
+            int(usage.get("input_tokens") or 0),
+            int(usage.get("output_tokens") or 0),
+        )
+    return Reply(extract_json(text))
+
+
+async def check(agent: dict) -> tuple[str, str]:
+    """Really test an agent: does the service answer, and does it have this model?"""
+    try:
+        if agent["provider"] in ("codex_cli", "claude_cli"):
+            command = cli_command(agent)
+            return "ready", f"Found {command[0]}. Sign-in is checked on first use."
+        if agent["provider"] == "anthropic":
+            import anthropic
+
+            async with anthropic.AsyncAnthropic(api_key=get_key(agent), timeout=15, max_retries=0) as client:
+                await client.models.retrieve(agent["model"])
+            return "ready", f"Key accepted, {agent['model']} is available."
+        timeout = aiohttp.ClientTimeout(total=15)
+        async with aiohttp.ClientSession(timeout=timeout, headers=_headers(agent)) as session:
+            async with session.get(f"{_endpoint(agent)}/models") as response:
+                if response.status in (401, 403):
+                    return "error", "The API key was rejected."
+                if response.status != 200:
+                    return "error", f"The service answered HTTP {response.status}."
+                listed = (await response.json(content_type=None)).get("data") or []
+        names = {str(m.get("id", "")).removeprefix("models/") for m in listed}
+        wanted = agent["model"]
+        if wanted in names or f"{wanted}:latest" in names:
+            return "ready", f"Connected, {wanted} is available."
+        return "error", f"Connected, but '{wanted}' is not available there."
+    except ProviderError as exc:
+        return "unconfigured", str(exc)
+    except (aiohttp.ClientError, asyncio.TimeoutError):
+        return "offline", "Could not connect. Is the service running?"
+    except Exception as exc:  # SDK errors, reported instead of hidden
+        return "error", str(exc)[:200]

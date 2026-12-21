@@ -1,707 +1,262 @@
-import {
-  Check,
-  Copy,
-  Pencil,
-  Plus,
-  Search,
-  Trash2,
-  X,
-} from 'lucide-react';
-import { useState } from 'react';
-import type {
-  AgentAuthMode,
-  AgentConnectionState,
-  AgentPermissions,
-  AgentProfile,
-  AgentProvider,
-  EfficiencySettings,
-  RoutingConfig,
-} from '../types';
-import { AUTH_MODE_LABELS, CURSOR_PALETTE, DEFAULT_PERMISSIONS, PROVIDER_LABELS } from '../data/defaults';
-import { filterAgents, shouldSkipProbe, validateAgentConfig } from '../utils/agentLogic';
+import { Check, Copy, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { send, type Run } from '../api';
+import { AGENT_STATUS, CURSOR_PALETTE, DEFAULT_PERMISSIONS, filterAgents, PROVIDER_LABELS } from '../labels';
+import type { AgentPermissions, AgentProfile, AgentProvider, RoutingConfig, StudioState } from '../types';
+import { Avatar, Button, Card, Field, IconButton, INPUT, Segmented, Toggle } from './ui';
 
-interface AgentsViewProps {
-  agents: AgentProfile[];
-  routing: RoutingConfig;
-  efficiency: EfficiencySettings;
-  onUpdateRouting: (routing: RoutingConfig) => void;
-  onSaveAgent: (agent: AgentProfile) => void;
-  onDeleteAgent: (id: string) => void;
-  onSetDefault: (id: string) => void;
-  onDuplicateAgent: (agent: AgentProfile) => void;
-  onUpdateAgentStatus: (id: string, status: AgentConnectionState, message: string, checkedAt?: string) => void;
-}
+type Draft = Omit<AgentProfile, 'id' | 'isDefault' | 'lastStatus' | 'lastMessage' | 'lastCheckedAt'> & { id?: string };
 
-const DEFAULT_FORM = {
-  name: '',
-  shortTag: '',
-  accountLabel: 'Personal account',
-  cursorColor: CURSOR_PALETTE[0],
-  provider: 'local_ollama' as AgentProvider,
-  model: 'qwen2.5vl:7b',
-  endpoint: 'http://localhost:11434/v1',
-  subscriptionLabel: 'Local GPU / Free',
-  authMode: 'none' as AgentAuthMode,
-  envVarName: '',
-  supportsVision: true,
-  supportsDirectControl: true,
-  supportsVoice: false,
-  notes: '',
-  permissions: { ...DEFAULT_PERMISSIONS } as AgentPermissions,
+const PRESETS: Record<AgentProvider, Partial<Draft>> = {
+  openai_compatible: { model: 'qwen2.5:7b', endpoint: 'http://127.0.0.1:11434/v1', envVarName: '', supportsVision: false },
+  gemini: { model: 'gemini-helium', endpoint: '', envVarName: 'GEMINI_API_KEY', supportsVision: true },
+  anthropic: { model: 'claude-opus-5-6', endpoint: '', envVarName: 'ANTHROPIC_API_KEY', supportsVision: true },
+  codex_cli: { model: 'default', endpoint: '', envVarName: '', supportsVision: false },
+  claude_cli: { model: 'default', endpoint: '', envVarName: '', supportsVision: false },
 };
 
-function statusLabel(status?: AgentConnectionState): { text: string; tone: string } {
-  switch (status) {
-    case 'ready':
-      return { text: 'Ready (warm)', tone: 'text-emerald-700 dark:text-emerald-400' };
-    case 'bridge_required':
-      return { text: 'Needs Windows Bridge', tone: 'text-slate-600 dark:text-slate-300' };
-    case 'unconfigured':
-      return { text: 'Unconfigured', tone: 'text-amber-700 dark:text-amber-400' };
-    case 'offline':
-    case 'error':
-      return { text: 'Unreachable', tone: 'text-rose-700 dark:text-rose-400' };
-    default:
-      return { text: 'Not tested', tone: 'text-slate-500 dark:text-slate-400' };
-  }
-}
+const EMPTY: Draft = {
+  name: '', shortTag: '', accountLabel: '', cursorColor: CURSOR_PALETTE[0], provider: 'openai_compatible', notes: '',
+  model: 'qwen2.5:7b', endpoint: 'http://127.0.0.1:11434/v1', envVarName: '', supportsVision: false, permissions: DEFAULT_PERMISSIONS,
+};
 
-export function AgentsView({
-  agents,
-  routing,
-  efficiency,
-  onUpdateRouting,
-  onSaveAgent,
-  onDeleteAgent,
-  onSetDefault,
-  onDuplicateAgent,
-  onUpdateAgentStatus,
-}: AgentsViewProps) {
+const PERMISSIONS: [keyof AgentPermissions, string][] = [
+  ['readScreen', 'See open windows and read the one it works in'],
+  ['virtualInput', 'Click, type, open apps and run commands'],
+  ['groupDiscuss', 'Speak in group chat'],
+  ['proactiveSuggest', 'Suggest tasks when you ask for ideas'],
+  ['delegateTasks', 'Split a goal between agents'],
+  ['requireConfirmRisky', 'Always ask before risky steps'],
+];
+
+const ROUTES: [keyof RoutingConfig, string, string][] = [
+  ['visionAgentId', 'Everyday tasks', 'Used when you choose Auto.'],
+  ['terminalAgentId', 'Commands and system questions', 'Used by Auto when a task is about files, services or PowerShell.'],
+  ['safetyReviewAgentId', 'Second opinion', 'Comments on risky steps before you decide. It cannot approve them.'],
+];
+
+export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
+  const [kind, setKind] = useState<'all' | 'key' | 'cli'>('all');
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<'all' | 'subscription' | 'local' | 'builtin'>('all');
-  const [testingId, setTestingId] = useState<string | null>(null);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState(DEFAULT_FORM);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [testing, setTesting] = useState('');
+  const [deleting, setDeleting] = useState('');
+  const visible = filterAgents(state.agents, kind, query);
 
-  const visibleAgents = filterAgents(agents, query, category);
-
-  const openAdd = () => {
-    setEditingId(null);
-    setForm({
-      ...DEFAULT_FORM,
-      cursorColor: CURSOR_PALETTE[agents.length % CURSOR_PALETTE.length],
-      permissions: { ...DEFAULT_PERMISSIONS },
-    });
-    setErrors({});
-    setModalOpen(true);
-  };
-
-  const openEdit = (agent: AgentProfile) => {
-    setEditingId(agent.id);
-    setForm({
-      name: agent.name,
-      shortTag: agent.shortTag,
-      accountLabel: agent.accountLabel,
-      cursorColor: agent.cursorColor,
-      provider: agent.provider,
-      model: agent.model,
-      endpoint: agent.endpoint,
-      subscriptionLabel: agent.subscriptionLabel,
-      authMode: agent.authMode,
-      envVarName: agent.envVarName ?? '',
-      supportsVision: agent.supportsVision,
-      supportsDirectControl: agent.supportsDirectControl,
-      supportsVoice: agent.supportsVoice,
-      notes: agent.notes,
-      permissions: { ...agent.permissions },
-    });
-    setErrors({});
-    setModalOpen(true);
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const validation = validateAgentConfig({
-      name: form.name,
-      provider: form.provider,
-      model: form.model,
-      endpoint: form.endpoint,
-      subscriptionLabel: form.subscriptionLabel,
-      authMode: form.authMode,
-      envVarName: form.envVarName,
-    });
-
-    if (!validation.valid) {
-      setErrors(validation.errors);
-      return;
-    }
-
-    const existing = editingId ? agents.find((a) => a.id === editingId) : undefined;
-    const saved: AgentProfile = {
-      id: existing?.id ?? `agent-${Date.now()}`,
-      name: form.name.trim(),
-      shortTag: (form.shortTag.trim() || form.name.trim().split(' ')[0]).slice(0, 14),
-      accountLabel: form.accountLabel.trim() || 'Default account',
-      cursorColor: form.cursorColor || CURSOR_PALETTE[0],
-      provider: form.provider,
-      model: form.model.trim(),
-      endpoint: form.endpoint.trim(),
-      subscriptionLabel: form.subscriptionLabel.trim() || 'Custom plan',
-      authMode: form.authMode,
-      envVarName: form.authMode === 'env_token' ? form.envVarName.trim() : undefined,
-      supportsVision: form.supportsVision,
-      supportsDirectControl: form.supportsDirectControl,
-      supportsVoice: form.supportsVoice,
-      isDefault: existing?.isDefault ?? false,
-      notes: form.notes.trim() || 'Custom desktop agent configured for PaneChorus.',
-      permissions: { ...form.permissions },
-      lastStatus: existing?.lastStatus ?? 'bridge_required',
-      lastMessage: existing?.lastMessage,
-      lastCheckedAt: existing?.lastCheckedAt,
-    };
-
-    onSaveAgent(saved);
-    setModalOpen(false);
-  };
-
-  const handleProbe = async (agent: AgentProfile) => {
-    if (shouldSkipProbe(agent, efficiency)) {
-      onUpdateAgentStatus(
-        agent.id,
-        agent.lastStatus ?? 'ready',
-        `Reused cached status (${efficiency.cacheTtlMinutes}m TTL — no re-probe needed).`,
-        agent.lastCheckedAt,
-      );
-      return;
-    }
-    setTestingId(agent.id);
-    try {
-      const response = await fetch('/api/agent/probe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: agent.provider, endpoint: agent.endpoint }),
-      });
-      const data = await response.json();
-      const nextStatus: AgentConnectionState =
-        data.status === 'ready' ||
-        data.status === 'bridge_required' ||
-        data.status === 'unconfigured' ||
-        data.status === 'offline'
-          ? data.status
-          : 'error';
-      onUpdateAgentStatus(
-        agent.id,
-        nextStatus,
-        String(data.message || 'Check finished.'),
-        new Date().toISOString(),
-      );
-    } catch {
-      onUpdateAgentStatus(agent.id, 'error', 'Unable to reach PaneChorus server to probe endpoint.');
-    } finally {
-      setTestingId(null);
-    }
+  const test = async (id: string) => {
+    setTesting(id);
+    await run(send('POST', `/agents/${id}/test`));
+    setTesting('');
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-            Connected agents & subscriptions
-          </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
-            Switch between built-in Gemini, your existing ChatGPT/Claude/IDE subscriptions, or local Ollama models.
-          </p>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Segmented label="Type" value={kind} onChange={setKind} options={[['all', 'All'], ['key', 'Models and keys'], ['cli', 'Signed-in CLIs']]} />
+        <div className="flex gap-2">
+          <input type="search" aria-label="Search agents" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" className={INPUT} />
+          <Button variant="primary" onClick={() => setDraft(EMPTY)}>
+            <Plus className="h-3.5 w-3.5" /> Add agent
+          </Button>
         </div>
-        <button
-          type="button"
-          onClick={openAdd}
-          className="inline-flex h-10 items-center gap-1.5 px-4 rounded-md bg-[#0067C0] text-white text-xs font-semibold hover:bg-[#0055A0] transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="h-4 w-4" />
-          Add Agent
-        </button>
       </div>
 
-      {/* Filter & Search Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label="Filter agents by type"
-          className="inline-flex items-center p-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 self-start overflow-x-auto max-w-full"
-        >
-          {(
-            [
-              ['all', 'All'],
-              ['subscription', 'Subscriptions'],
-              ['local', 'Local'],
-              ['builtin', 'Built-in'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={category === id}
-              onClick={() => setCategory(id)}
-              className={`px-3 py-1.5 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                category === id
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      <Card className="!p-0 divide-y divide-slate-100 dark:divide-slate-800">
+        {visible.length === 0 && <p className="p-6 text-xs text-center text-slate-500">No agent matches.</p>}
+        {visible.map((agent) => {
+          const status = AGENT_STATUS[agent.lastStatus];
+          return (
+            <div key={agent.id} className="p-4 flex flex-col md:flex-row md:items-center gap-3 md:gap-5 text-xs">
+              <div className="flex items-start gap-3 md:w-72 min-w-0">
+                <Avatar tag={agent.shortTag.slice(0, 2).toUpperCase()} color={agent.cursorColor} />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold truncate">
+                    {agent.name}
+                    {agent.isDefault && <span className="ml-2 text-xs font-normal text-[#0067C0] dark:text-sky-300">Default</span>}
+                  </p>
+                  <p className="text-slate-500 dark:text-slate-400 truncate">{PROVIDER_LABELS[agent.provider]}</p>
+                  <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">{agent.model}</p>
+                </div>
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className={`font-semibold ${status.tone}`}>{testing === agent.id ? 'Testing…' : status.label}</p>
+                <p className="text-slate-500 dark:text-slate-400 break-words">{agent.lastMessage || agent.notes}</p>
+              </div>
+              <div className="flex items-center gap-1">
+                <Button onClick={() => void test(agent.id)} disabled={testing !== ''}>Test</Button>
+                {!agent.isDefault && (
+                  <IconButton label={`Make ${agent.name} the default`} onClick={() => run(send('POST', `/agents/${agent.id}/default`))}>
+                    <Check className="h-4 w-4" />
+                  </IconButton>
+                )}
+                <IconButton label={`Edit ${agent.name}`} onClick={() => setDraft(agent)}>
+                  <Pencil className="h-3.5 w-3.5" />
+                </IconButton>
+                <IconButton
+                  label={`Duplicate ${agent.name}`}
+                  onClick={() => setDraft({ ...agent, id: undefined, name: `${agent.name} 2`, shortTag: `${agent.shortTag.slice(0, 13)}2` })}
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                </IconButton>
+                {state.agents.length > 1 &&
+                  (deleting === agent.id ? (
+                    <Button variant="danger" onBlur={() => setDeleting('')} autoFocus onClick={() => run(send('DELETE', `/agents/${agent.id}`))}>
+                      Delete
+                    </Button>
+                  ) : (
+                    <IconButton label={`Delete ${agent.name}`} onClick={() => setDeleting(agent.id)}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </IconButton>
+                  ))}
+              </div>
+            </div>
+          );
+        })}
+      </Card>
 
-        <label className="relative flex items-center w-full sm:w-64">
-          <Search className="h-4 w-4 text-slate-400 absolute left-3 pointer-events-none" />
-          <input
-            type="search"
-            aria-label="Search agents"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter agents or models"
-            className="w-full h-9 pl-9 pr-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-[#0067C0]"
-          />
-        </label>
-      </div>
-
-      {/* Flat Single-Elevation Table */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-        {visibleAgents.length === 0 ? (
-          <div className="p-8 text-center">
-            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              No agents match your current filter.
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Clear the search query or add a new subscription or local model.
-            </p>
-          </div>
-        ) : (
-          <table className="w-full text-left border-collapse min-w-[740px]">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
-                <th className="py-3 px-4">Agent & Model</th>
-                <th className="py-3 px-4">Subscription / Auth</th>
-                <th className="py-3 px-4">Capabilities</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-              {visibleAgents.map((agent) => {
-                const st = statusLabel(agent.lastStatus);
-                const caps = [
-                  agent.supportsVision ? 'Vision' : null,
-                  agent.supportsDirectControl ? 'Control' : null,
-                  agent.supportsVoice ? 'Voice' : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ');
-
-                return (
-                  <tr
-                    key={agent.id}
-                    className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors align-top"
-                  >
-                    <td className="py-3.5 px-4">
-                      <p className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                        <span
-                          aria-hidden="true"
-                          style={{ backgroundColor: agent.cursorColor }}
-                          className="h-2.5 w-2.5 rounded-full shrink-0"
-                        />
-                        <span>{agent.name}</span>
-                        {agent.isDefault && (
-                          <span className="text-xs font-normal text-[#0067C0] dark:text-sky-300">
-                            Default
-                          </span>
-                        )}
-                      </p>
-                      <p className="text-slate-500 dark:text-slate-400 font-mono text-[11px] mt-0.5 pl-4.5">
-                        {agent.shortTag} · {agent.accountLabel} · {agent.model}
-                      </p>
-                      <p className="text-slate-500 dark:text-slate-400 text-[11px] mt-0.5 truncate max-w-xs pl-4.5">
-                        {agent.endpoint}
-                      </p>
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-700 dark:text-slate-300">
-                      <p className="font-medium">{agent.subscriptionLabel}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        {AUTH_MODE_LABELS[agent.authMode]}
-                      </p>
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                      {caps || 'Text only'}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <p className={`font-medium ${st.tone}`}>{st.text}</p>
-                      {agent.lastMessage && (
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 max-w-[200px]">
-                          {agent.lastMessage}
-                        </p>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
-                        {!agent.isDefault && (
-                          <button
-                            type="button"
-                            onClick={() => onSetDefault(agent.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                          >
-                            <Check className="h-3 w-3" /> Set default
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleProbe(agent)}
-                          disabled={testingId === agent.id}
-                          className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
-                        >
-                          {testingId === agent.id ? 'Testing...' : 'Test'}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Edit ${agent.name}`}
-                          onClick={() => openEdit(agent)}
-                          className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Duplicate ${agent.name}`}
-                          onClick={() => onDuplicateAgent(agent)}
-                          className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
-                        >
-                          <Copy className="h-3.5 w-3.5" />
-                        </button>
-                        {agents.length > 1 && (
-                          pendingDeleteId === agent.id ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onDeleteAgent(agent.id);
-                                setPendingDeleteId(null);
-                              }}
-                              className="px-2 py-1 rounded bg-rose-600 text-white text-[11px] font-medium"
-                            >
-                              Confirm
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              aria-label={`Delete ${agent.name}`}
-                              onClick={() => setPendingDeleteId(agent.id)}
-                              className="p-1.5 rounded text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      {/* Task Routing */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-        <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-          Automatic task routing
-        </h3>
-        <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-          Assign specialized agents so your fast visual model guides clicks while a coding subscription handles PowerShell scripts.
-        </p>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
-          {[
-            {
-              label: 'Visual guide & screen reading',
-              key: 'visionAgentId' as const,
-            },
-            {
-              label: 'PowerShell & terminal actions',
-              key: 'terminalAgentId' as const,
-            },
-            {
-              label: 'Safety review before risky steps',
-              key: 'safetyReviewAgentId' as const,
-            },
-          ].map((slot) => (
-            <label key={slot.key} className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {slot.label}
-              </span>
-              <select
-                value={routing[slot.key]}
-                onChange={(e) =>
-                  onUpdateRouting({
-                    ...routing,
-                    [slot.key]: e.target.value,
-                  })
-                }
-                className="w-full h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-3 pr-8 text-xs text-slate-900 dark:text-slate-100"
-              >
-                {agents.map((a) => (
+      <Card title="Who does what">
+        <div className="grid sm:grid-cols-3 gap-4">
+          {ROUTES.map(([key, label, hint]) => (
+            <Field key={key} label={label} hint={hint}>
+              <select value={state.routing[key]} onChange={(e) => run(send('PUT', '/settings', { routing: { [key]: e.target.value } }))} className={INPUT}>
+                <option value="">{key === 'safetyReviewAgentId' ? 'Off' : 'Default agent'}</option>
+                {state.agents.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
                   </option>
                 ))}
               </select>
-            </label>
+            </Field>
           ))}
         </div>
-      </section>
+      </Card>
 
-      {/* Add / Edit Agent Modal */}
-      {modalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="agent-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
-        >
-          <form
-            onSubmit={handleSubmit}
-            className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
-          >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-              <h3
-                id="agent-modal-title"
-                className="text-sm font-semibold text-slate-900 dark:text-slate-100"
-              >
-                {editingId ? 'Edit agent' : 'Add custom agent or subscription'}
-              </h3>
-              <button
-                type="button"
-                aria-label="Close modal"
-                onClick={() => setModalOpen(false)}
-                className="p-1 rounded text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+      {draft && <AgentForm initial={draft} onClose={() => setDraft(null)} />}
+    </div>
+  );
+}
 
-            <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block space-y-1">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">Display name</span>
-                  <input
-                    type="text"
-                    value={form.name}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="e.g. Local Ollama Qwen"
-                    className="w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                  />
-                  {errors.name && <p className="text-rose-600 text-[11px]">{errors.name}</p>}
-                </label>
+function AgentForm({ initial, onClose }: { initial: Draft; onClose: () => void }) {
+  const [form, setForm] = useState(initial);
+  const [key, setKey] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const set = (values: Partial<Draft>) => setForm((f) => ({ ...f, ...values }));
+  const cli = form.provider.endsWith('_cli');
 
-                <label className="block space-y-1">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">Provider type</span>
-                  <select
-                    value={form.provider}
-                    onChange={(e) => setForm({ ...form, provider: e.target.value as AgentProvider })}
-                    className="w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                  >
-                    {Object.entries(PROVIDER_LABELS)
-                      .filter(([key]) => key !== 'gemini_builtin')
-                      .map(([key, label]) => (
-                        <option key={key} value={key}>
-                          {label}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-              </div>
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      const { id } = (await send('PUT', '/agents', form)) as { id: string };
+      set({ id }); // if saving the key fails, a retry updates this agent instead of adding another
+      await (key ? send('PUT', `/agents/${id}/key`, { key }) : send('POST', `/agents/${id}/test`));
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      setSaving(false);
+    }
+  };
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block space-y-1">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">Model or CLI target</span>
-                  <input
-                    type="text"
-                    value={form.model}
-                    onChange={(e) => setForm({ ...form, model: e.target.value })}
-                    placeholder="qwen2.5vl:7b"
-                    className="w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono"
-                  />
-                  {errors.model && <p className="text-rose-600 text-[11px]">{errors.model}</p>}
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">Subscription label</span>
-                  <input
-                    type="text"
-                    value={form.subscriptionLabel}
-                    onChange={(e) => setForm({ ...form, subscriptionLabel: e.target.value })}
-                    placeholder="Pro / Max / Local GPU"
-                    className="w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-              </div>
-
-              <label className="block space-y-1">
-                <span className="font-medium text-slate-700 dark:text-slate-300">
-                  Endpoint URL, CLI URI, or MCP bridge
-                </span>
-                <input
-                  type="text"
-                  value={form.endpoint}
-                  onChange={(e) => setForm({ ...form, endpoint: e.target.value })}
-                  placeholder="http://localhost:11434/v1 or cli://codex"
-                  className="w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono"
-                />
-                {errors.endpoint && <p className="text-rose-600 text-[11px]">{errors.endpoint}</p>}
-              </label>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block space-y-1">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">Auth mode</span>
-                  <select
-                    value={form.authMode}
-                    onChange={(e) =>
-                      setForm({ ...form, authMode: e.target.value as AgentAuthMode })
-                    }
-                    className="w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                  >
-                    {Object.entries(AUTH_MODE_LABELS)
-                      .filter(([key]) => key !== 'server_managed')
-                      .map(([key, label]) => (
-                        <option key={key} value={key}>
-                          {label}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-
-                {form.authMode === 'env_token' && (
-                  <label className="block space-y-1">
-                    <span className="font-medium text-slate-700 dark:text-slate-300">
-                      Windows env var name
-                    </span>
-                    <input
-                      type="text"
-                      value={form.envVarName}
-                      onChange={(e) => setForm({ ...form, envVarName: e.target.value })}
-                      placeholder="MY_AGENT_TOKEN"
-                      className="w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono"
-                    />
-                    {errors.envVarName && (
-                      <p className="text-rose-600 text-[11px]">{errors.envVarName}</p>
-                    )}
-                  </label>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block space-y-1">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">Cursor name tag</span>
-                  <input
-                    type="text"
-                    value={form.shortTag}
-                    onChange={(e) => setForm({ ...form, shortTag: e.target.value })}
-                    placeholder="e.g. Ollama"
-                    className="w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">Account / seat label</span>
-                  <input
-                    type="text"
-                    value={form.accountLabel}
-                    onChange={(e) => setForm({ ...form, accountLabel: e.target.value })}
-                    placeholder="Work Pro / Personal"
-                    className="w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="font-medium text-slate-700 dark:text-slate-300 block">
-                  Virtual cursor color
-                </span>
-                <div className="flex items-center gap-2">
-                  {CURSOR_PALETTE.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      aria-label={`Select cursor color ${hex}`}
-                      onClick={() => setForm({ ...form, cursorColor: hex })}
-                      style={{ backgroundColor: hex }}
-                      className={`h-6 w-6 rounded-full transition-transform ${
-                        form.cursorColor === hex ? 'ring-2 ring-offset-2 ring-[#0067C0] scale-110' : ''
-                      }`}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <fieldset className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                <legend className="font-medium text-slate-700 dark:text-slate-300">
-                  Permissions on your shared Windows desktop
-                </legend>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {(
-                    [
-                      ['readScreen', 'Read screen / UI tree'],
-                      ['virtualInput', 'Own virtual mouse & keyboard'],
-                      ['proactiveSuggest', 'Propose proactive tasks'],
-                      ['groupDiscuss', 'Speak in Group Chat'],
-                      ['delegateTasks', 'Coordinate other agents'],
-                      ['requireConfirmRisky', 'Ask before risky actions'],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <label
-                      key={key}
-                      className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={form.permissions[key]}
-                        onChange={(e) =>
-                          setForm({
-                            ...form,
-                            permissions: { ...form.permissions, [key]: e.target.checked },
-                          })
-                        }
-                        className="accent-[#0067C0]"
-                      />
-                      {label}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="px-3.5 py-2 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-md bg-[#0067C0] text-xs font-semibold text-white hover:bg-[#0055A0]"
-              >
-                Save agent
-              </button>
-            </div>
-          </form>
+  return (
+    <div role="dialog" aria-modal="true" aria-labelledby="agent-form-title" onKeyDown={(e) => e.key === 'Escape' && onClose()} className="fixed inset-0 z-50 !m-0 grid place-items-center p-4 bg-slate-950/50">
+      <form onSubmit={save} className="w-full max-w-xl max-h-full overflow-y-auto rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl">
+        <div className="px-5 py-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+          <h2 id="agent-form-title" className="text-sm font-semibold">{initial.id ? `Edit ${initial.name}` : 'Add agent'}</h2>
+          <IconButton label="Close" onClick={onClose}>
+            <X className="h-4 w-4" />
+          </IconButton>
         </div>
-      )}
+        <div className="p-5 grid sm:grid-cols-2 gap-4">
+          <Field label="Name">
+            <input required autoFocus maxLength={48} value={form.name} onChange={(e) => set({ name: e.target.value })} className={INPUT} />
+          </Field>
+          <Field label="Name on its cursor">
+            <input maxLength={14} value={form.shortTag} onChange={(e) => set({ shortTag: e.target.value })} className={INPUT} />
+          </Field>
+          <Field label="Provider">
+            <select
+              value={form.provider}
+              onChange={(e) => {
+                const provider = e.target.value as AgentProvider;
+                set({ provider, ...PRESETS[provider] });
+              }}
+              className={INPUT}
+            >
+              {Object.entries(PROVIDER_LABELS).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Model" hint={cli ? '“default” uses the model set in the CLI.' : undefined}>
+            <input required value={form.model} onChange={(e) => set({ model: e.target.value })} className={`${INPUT} font-mono`} />
+          </Field>
+          {form.provider === 'openai_compatible' && (
+            <div className="sm:col-span-2">
+              <Field label="Address" hint="Ollama: http://127.0.0.1:11434/v1. LM Studio: http://127.0.0.1:1234/v1. Changing it removes the saved key.">
+                <input required value={form.endpoint} onChange={(e) => set({ endpoint: e.target.value })} className={`${INPUT} font-mono`} />
+              </Field>
+            </div>
+          )}
+          {cli ? (
+            <p className="sm:col-span-2 text-xs text-slate-500 dark:text-slate-400">
+              Uses the official command-line app with the account you are signed in to. Install it and sign in there first, and
+              check that your plan allows this use.
+            </p>
+          ) : (
+            <>
+              <Field label="API key" hint="Saved in Windows Credential Manager. Leave empty to keep the current one.">
+                <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} className={INPUT} />
+              </Field>
+              <Field label="Or environment variable" hint="Used instead of the saved key when it is set.">
+                <input value={form.envVarName} onChange={(e) => set({ envVarName: e.target.value.toUpperCase() })} className={`${INPUT} font-mono`} />
+              </Field>
+            </>
+          )}
+          <div className="sm:col-span-2">
+            <Field label="What it is good at" hint="Other agents read this when splitting a goal.">
+              <input maxLength={500} value={form.notes} onChange={(e) => set({ notes: e.target.value })} className={INPUT} />
+            </Field>
+          </div>
+          <fieldset className="sm:col-span-2 flex items-center gap-2">
+            <legend className="text-xs font-medium mb-1.5">Cursor color</legend>
+            {CURSOR_PALETTE.map((color) => (
+              <button
+                key={color}
+                type="button"
+                aria-label={`Color ${color}`}
+                aria-pressed={form.cursorColor === color}
+                onClick={() => set({ cursorColor: color })}
+                style={{ backgroundColor: color }}
+                className={`h-7 w-7 rounded-full ring-offset-2 dark:ring-offset-slate-900 ${form.cursorColor === color ? 'ring-2 ring-slate-900 dark:ring-white' : ''}`}
+              />
+            ))}
+          </fieldset>
+          <fieldset className="sm:col-span-2 space-y-2.5">
+            <legend className="text-xs font-medium mb-2">Allowed to</legend>
+            {PERMISSIONS.map(([id, label]) => (
+              <div key={id} className="flex items-center justify-between gap-3 text-xs">
+                {label}
+                <Toggle label={label} checked={form.permissions[id]} onChange={(on) => set({ permissions: { ...form.permissions, [id]: on } })} />
+              </div>
+            ))}
+            {!cli && (
+              <div className="flex items-center justify-between gap-3 text-xs">
+                This model understands pictures
+                <Toggle label="This model understands pictures" checked={form.supportsVision} onChange={(supportsVision) => set({ supportsVision })} />
+              </div>
+            )}
+          </fieldset>
+          {error && <p role="alert" className="sm:col-span-2 text-xs text-rose-700 dark:text-rose-400">{error}</p>}
+        </div>
+        <div className="px-5 py-4 flex justify-end gap-2 border-t border-slate-200 dark:border-slate-800">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving…' : 'Save and test'}</Button>
+        </div>
+      </form>
     </div>
   );
 }

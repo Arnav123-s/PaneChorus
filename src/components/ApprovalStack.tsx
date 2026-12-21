@@ -1,0 +1,73 @@
+import { Check, Pause, ShieldAlert, X } from 'lucide-react';
+import { send, type Run } from '../api';
+import { RISK_LABELS } from '../labels';
+import type { AgentTask, Approval } from '../types';
+import { Button } from './ui';
+
+/** Everything that waits for the user. Shown on every page, because agents stand still until it is answered. */
+export function ApprovalStack({ approvals, tasks, run }: { approvals: Approval[]; tasks: AgentTask[]; run: Run }) {
+  const paused = tasks.filter((t) => t.status === 'paused');
+  if (!approvals.length && !paused.length) return null;
+  const decide = (id: string, approve: boolean) => run(send('POST', `/approvals/${id}`, { approve }));
+
+  return (
+    <section aria-label="Waiting for you" aria-live="assertive" className="space-y-3">
+      {approvals.map((a) => {
+        const guide = a.kind === 'guide';
+        return (
+          <article
+            key={a.id}
+            className={`rounded-xl border-2 p-4 bg-white dark:bg-slate-900 ${
+              guide ? 'border-[#0067C0]/50' : 'border-amber-400 dark:border-amber-600'
+            }`}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <p className={`flex items-center gap-1.5 text-xs font-semibold ${guide ? 'text-[#0067C0] dark:text-sky-300' : 'text-amber-700 dark:text-amber-400'}`}>
+                  {!guide && <ShieldAlert className="h-4 w-4" />}
+                  {guide ? 'Your turn' : `Approval needed: ${RISK_LABELS[a.riskCategory].toLowerCase()}`}
+                </p>
+                <h2 className="mt-1 text-sm font-semibold break-words">
+                  <span style={{ color: a.color }}>{a.agentName}</span> {guide ? 'asks you to:' : 'wants to:'} {a.title}
+                </h2>
+                {a.window && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">In window: {a.window}</p>}
+                {a.exact && (
+                  <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-slate-100 dark:bg-slate-800 px-3 py-2 text-xs whitespace-pre-wrap break-words">
+                    {a.exact}
+                  </pre>
+                )}
+                {a.reason && !guide && <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Why you are asked: {a.reason}</p>}
+                {a.detail && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">The agent says: {a.detail}</p>}
+                {a.review && (
+                  <p className={`mt-2 text-xs ${a.review.verdict === 'be_careful' ? 'text-rose-700 dark:text-rose-400' : 'text-slate-600 dark:text-slate-300'}`}>
+                    Second opinion from {a.review.agentName}: {a.review.opinion}
+                  </p>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <Button onClick={() => decide(a.id, false)}>
+                  <X className="h-3.5 w-3.5" /> {guide ? 'End' : 'Deny'}
+                </Button>
+                <Button variant="primary" onClick={() => decide(a.id, true)}>
+                  <Check className="h-3.5 w-3.5" /> {guide ? 'Done, next' : 'Approve'}
+                </Button>
+              </div>
+            </div>
+          </article>
+        );
+      })}
+      {paused.map((t) => (
+        <article key={t.id} className="rounded-xl border-2 border-amber-400 dark:border-amber-600 bg-white dark:bg-slate-900 p-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm font-semibold flex items-center gap-2">
+            <Pause className="h-4 w-4 text-amber-600" />
+            You moved the mouse, so {t.agentName} is paused.
+          </p>
+          <div className="flex gap-2">
+            <Button onClick={() => run(send('POST', `/tasks/${t.id}/stop`))}>Stop</Button>
+            <Button variant="primary" onClick={() => run(send('POST', `/tasks/${t.id}/resume`))}>Resume</Button>
+          </div>
+        </article>
+      ))}
+    </section>
+  );
+}

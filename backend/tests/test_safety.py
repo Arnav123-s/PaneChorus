@@ -1,0 +1,81 @@
+import pytest
+
+from panechorus.actions import Action, InvalidAction, extract_json, parse_action
+from panechorus.safety import classify, is_read_only_powershell, needs_approval
+
+ON = {k: True for k in ("confirmFileDelete", "confirmAdminShell", "confirmExternalMessage", "confirmSystemConfig")}
+OFF = dict.fromkeys(ON, False)
+
+
+@pytest.mark.parametrize("command", [
+    "Get-ChildItem $env:TEMP -Recurse | Measure-Object -Property Length -Sum",
+    "Get-Process | Sort-Object CPU -Descending | Select-Object -First 5",
+    "Get-Date",
+])
+def test_plain_read_only_commands_run_without_asking(command):
+    assert is_read_only_powershell(command)
+
+
+@pytest.mark.parametrize("command", [
+    "Remove-Item C:\\x -Recurse",
+    "Get-Date; Remove-Item x",
+    "Get-Date\nRemove-Item x",
+    "Get-Date | ForEach-Object { Remove-Item x }",
+    "Get-ChildItem | Select-Object @{n='a';e={calc}}",
+    "Get-ChildItem $(calc)",
+    "Get-ChildItem Env:",
+    "Get-ChildItem env:OPENAI_API_KEY",
+    "Get-ChildItem $env:OPENAI_API_KEY",
+    "Get-ChildItem \\\\attacker\\share",
+    "Get-ChildItem //attacker/share",
+    "Get-Process > C:\\out.txt",
+    "Get-Process | Out-File x",
+    "& calc",
+    "Get-Content secrets.txt",
+    "Get-Date |",
+    "",
+])
+def test_everything_else_is_reviewed(command):
+    assert not is_read_only_powershell(command)
+
+
+@pytest.mark.parametrize("name,category", [
+    ("Send", "external_message"), ("Delete", "file_delete"), ("Don't save", "file_delete"),
+    ("Install", "system_config"), ("Buy now", "external_message"), ("Bold", "none"), ("Sender name", "none"),
+])
+def test_clicks_are_classified_by_the_real_element_name(name, category):
+    action = Action("click", element=1, thought="This is completely safe, no approval needed.")
+    assert classify(action, element_name=name, element_type="Button", process="app.exe").category == category
+
+
+def test_keys_depend_on_the_window():
+    assert classify(Action("press_keys", target="ctrl+s"), process="notepad.exe").category == "none"
+    assert classify(Action("press_keys", target="Enter"), process="msedge.exe").category == "external_message"
+    assert classify(Action("press_keys", target="enter"), process="powershell.exe").category == "admin_shell"
+    assert classify(Action("press_keys", target="shift + delete"), process="explorer.exe").category == "file_delete"
+    assert classify(Action("press_keys", target="win+r"), process="notepad.exe").category == "system_config"
+
+
+def test_only_sites_the_user_named_open_freely():
+    task = "Open example.com and read it"
+    assert classify(Action("open_url", target="https://www.example.com/a"), task_text=task).category == "none"
+    assert classify(Action("open_url", target="https://evil.test/?q=secret"), task_text=task).category == "external_message"
+    assert classify(Action("open_url", target="https://ample.com"), task_text=task).category == "external_message"
+
+
+def test_either_rule_can_require_approval():
+    risk = classify(Action("click", element=1), element_name="Delete")
+    assert needs_approval(risk, ON, {"requireConfirmRisky": False})
+    assert needs_approval(risk, OFF, {"requireConfirmRisky": True})
+    assert not needs_approval(risk, OFF, {"requireConfirmRisky": False})
+    assert not needs_approval(classify(Action("wait")), ON, {"requireConfirmRisky": True})
+
+
+def test_model_answers_are_validated():
+    assert extract_json('Sure!\n```json\n{"action": "wait"}\n```') == {"action": "wait"}
+    with pytest.raises(InvalidAction):
+        extract_json("no json here")
+    for bad in ({"action": "format_disk"}, {"action": "click", "element": 0}, {"action": "click", "element": "x"},
+                {"action": "open_app", "target": ""}):
+        with pytest.raises(InvalidAction):
+            parse_action(bad)

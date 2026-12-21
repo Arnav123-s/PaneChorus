@@ -1,0 +1,6 @@
+aiohttp>=3.10,<4
+anthropic>=2,<3
+keyring>=25,<26
+Pillow>=11
+mss>=10,<11 ; sys_platform == "win32"
+uiautomation>=2.0.29,<3 ; sys_platform == "win32"

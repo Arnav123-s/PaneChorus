@@ -1,0 +1,461 @@
+"""Real Windows control through UI Automation, with real input only as a fallback.
+
+UI Automation methods must run on one COM-initialised thread; the engine
+guarantees that. That single thread is also the input lock: two agents can
+never type or click at the same instant.
+"""
+
+from __future__ import annotations
+
+import base64
+import ctypes
+import io
+import os
+import subprocess
+import threading
+import time
+from ctypes import wintypes
+from pathlib import Path
+
+import mss
+import uiautomation as auto
+from PIL import Image
+
+from ..safety import TERMINALS
+from . import DesktopError, Element, PointerOverride, Snapshot, Window
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+dwmapi = ctypes.WinDLL("dwmapi")
+
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.IsWindow.argtypes = [wintypes.HWND]
+user32.SendMessageTimeoutW.argtypes = [
+    wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPCWSTR,
+    wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t),
+]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.QueryFullProcessImageNameW.argtypes = [
+    wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
+]
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+CREATE_NO_WINDOW = 0x08000000
+WM_SETTEXT = 0x000C
+GA_ROOT = 2
+MAX_ELEMENTS = 90
+MAX_VISITED = 1500
+OWN_TITLE = "PaneChorus"
+
+# name -> (command, process names its window can belong to)
+APPS: dict[str, tuple[list[str], set[str]]] = {
+    "notepad": (["notepad.exe"], {"notepad.exe"}),
+    "calculator": (["calc.exe"], {"calculatorapp.exe", "applicationframehost.exe", "win32calc.exe", "calc.exe"}),
+    "paint": (["mspaint.exe"], {"mspaint.exe"}),
+    "wordpad": (["write.exe"], {"wordpad.exe"}),
+    "explorer": (["explorer.exe"], {"explorer.exe"}),
+    "settings": (["explorer.exe", "ms-settings:"], {"systemsettings.exe", "applicationframehost.exe"}),
+    "browser": (["cmd.exe", "/c", "start", "", "msedge", "--new-window", "about:blank"], {"msedge.exe"}),
+}
+APP_ALIASES = {
+    "notepad.exe": "notepad", "calc": "calculator", "calc.exe": "calculator", "mspaint": "paint",
+    "file explorer": "explorer", "explorer.exe": "explorer", "windows settings": "settings",
+    "edge": "browser", "msedge": "browser", "microsoft edge": "browser",
+}
+
+INTERESTING = {
+    "EditControl": "Edit", "DocumentControl": "Document", "ButtonControl": "Button",
+    "MenuItemControl": "MenuItem", "ListItemControl": "ListItem", "TabItemControl": "TabItem",
+    "CheckBoxControl": "CheckBox", "ComboBoxControl": "ComboBox", "HyperlinkControl": "Hyperlink",
+    "TreeItemControl": "TreeItem", "RadioButtonControl": "RadioButton", "SplitButtonControl": "Button",
+    "DataItemControl": "ListItem", "TextControl": "Text",
+}
+
+KEYS = {
+    "ctrl": "{Ctrl}", "control": "{Ctrl}", "shift": "{Shift}", "alt": "{Alt}", "win": "{Win}",
+    "enter": "{Enter}", "return": "{Enter}", "tab": "{Tab}", "esc": "{Esc}", "escape": "{Esc}",
+    "delete": "{Delete}", "del": "{Delete}", "backspace": "{Back}", "home": "{Home}", "end": "{End}",
+    "pageup": "{PageUp}", "pagedown": "{PageDown}", "up": "{Up}", "down": "{Down}", "left": "{Left}",
+    "right": "{Right}", "space": "{Space}", "insert": "{Insert}",
+    **{f"f{n}": f"{{F{n}}}" for n in range(1, 13)},
+}
+
+
+class _LastInput(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+
+def _process_name(handle: int) -> tuple[int, str]:
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(wintypes.HWND(handle), ctypes.byref(pid))
+    process = kernel32.OpenProcess(0x1000, False, pid.value)  # QUERY_LIMITED_INFORMATION
+    if not process:
+        return pid.value, ""
+    try:
+        size = wintypes.DWORD(1024)
+        buffer = ctypes.create_unicode_buffer(size.value)
+        if not kernel32.QueryFullProcessImageNameW(process, 0, buffer, ctypes.byref(size)):
+            return pid.value, ""
+        return pid.value, os.path.basename(buffer.value).lower()
+    finally:
+        kernel32.CloseHandle(process)
+
+
+def _title(handle: int) -> str:
+    buffer = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(wintypes.HWND(handle), buffer, 512)
+    return buffer.value
+
+
+def _is_own(title: str, pid: int, process: str) -> bool:
+    # Agents must never see or click PaneChorus itself, or one could approve its own request.
+    if pid == os.getpid() or title.startswith(OWN_TITLE):
+        return True
+    return process in TERMINALS and OWN_TITLE.lower() in title.lower()
+
+
+def _cursor() -> tuple[int, int]:
+    point = wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(point))
+    return point.x, point.y
+
+
+class WindowsDesktop:
+    available = True
+
+    def __init__(self) -> None:
+        self._thread = threading.local()
+        self._launch_lock = threading.Lock()
+        self._controls: dict[str, tuple[int, dict[int, auto.Control]]] = {}
+        self._commands: dict[subprocess.Popen, str] = {}
+
+    def _com(self) -> None:
+        if not getattr(self._thread, "ready", None):
+            self._thread.ready = auto.UIAutomationInitializerInThread()
+            auto.SetGlobalSearchTimeout(2)
+
+    # -- reading ----------------------------------------------------------
+    def windows(self) -> list[Window]:
+        found: list[Window] = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def visit(handle, _):
+            if not user32.IsWindowVisible(wintypes.HWND(handle)):
+                return True
+            cloaked = wintypes.DWORD()
+            dwmapi.DwmGetWindowAttribute(wintypes.HWND(handle), 14, ctypes.byref(cloaked), 4)
+            title = _title(handle)
+            if cloaked.value or not title or title == "Program Manager":
+                return True
+            pid, process = _process_name(handle)
+            if not _is_own(title, pid, process):
+                found.append(Window(int(handle), title, process))
+            return True
+
+        user32.EnumWindows(visit, 0)
+        return found
+
+    def _window(self, handle: int) -> Window:
+        if not user32.IsWindow(wintypes.HWND(handle)):
+            raise DesktopError("That window is closed.")
+        title = _title(handle)
+        pid, process = _process_name(handle)
+        if _is_own(title, pid, process):
+            raise DesktopError("Agents are not allowed to use the PaneChorus window.")
+        rect = wintypes.RECT()
+        user32.GetWindowRect(wintypes.HWND(handle), ctypes.byref(rect))
+        return Window(handle, title, process, (rect.left, rect.top, rect.right, rect.bottom))
+
+    def snapshot(self, handle: int, owner: str) -> Snapshot:
+        self._com()
+        window = self._window(handle)
+        root = auto.ControlFromHandle(handle)
+        if root is None:
+            raise DesktopError("Windows did not return the contents of that window.")
+        elements: list[Element] = []
+        controls: dict[int, auto.Control] = {}
+        stack, visited, truncated = [root], 0, False
+        while stack:
+            control = stack.pop()
+            visited += 1
+            if visited > MAX_VISITED or len(elements) >= MAX_ELEMENTS:
+                truncated = True
+                break
+            try:
+                kind = INTERESTING.get(control.ControlTypeName)
+                if kind and not control.IsOffscreen:
+                    name = (control.Name or "").strip()
+                    value = "" if control.IsPassword else self._read(control, kind)
+                    if name or value or kind in ("Edit", "Document"):
+                        box = control.BoundingRectangle
+                        index = len(elements) + 1
+                        elements.append(
+                            Element(index, kind, name[:120], value, bool(control.IsEnabled),
+                                    (box.left, box.top, box.right, box.bottom))
+                        )
+                        controls[index] = control
+                stack.extend(reversed(control.GetChildren()))
+            except Exception:  # the element vanished while we were reading it
+                continue
+        self._controls[owner] = (handle, controls)
+        return Snapshot(window, elements, truncated)
+
+    @staticmethod
+    def _read(control: auto.Control, kind: str) -> str:
+        if kind not in ("Edit", "Document", "ComboBox", "CheckBox"):
+            return ""
+        if kind == "CheckBox":
+            pattern = control.GetPattern(auto.PatternId.TogglePattern)
+            return "" if not pattern else ("checked" if pattern.ToggleState == 1 else "not checked")
+        pattern = control.GetPattern(auto.PatternId.ValuePattern)
+        if pattern and pattern.Value:
+            return pattern.Value[:20_000]
+        text = control.GetPattern(auto.PatternId.TextPattern)
+        return (text.DocumentRange.GetText(20_000) or "") if text else ""
+
+    def _control(self, owner: str, index: int) -> tuple[int, auto.Control]:
+        self._com()
+        handle, controls = self._controls.get(owner, (0, {}))
+        if index not in controls:
+            raise DesktopError(f"There is no element {index} on the current screen.")
+        self._window(handle)  # still open, still not PaneChorus
+        control = controls[index]
+        if not control.IsEnabled:
+            raise DesktopError(f"Element {index} is disabled.")
+        return handle, control
+
+    # -- opening ----------------------------------------------------------
+    def open_app(self, name: str, folder: str = "") -> Window:
+        key = name.lower().strip()
+        key = APP_ALIASES.get(key, key)
+        if key not in APPS:
+            raise DesktopError(f"'{name}' is not on the allowed app list: {', '.join(APPS)}.")
+        command, processes = APPS[key]
+        command = list(command)
+        if folder and key == "explorer":
+            path = Path(os.path.expandvars(folder)).expanduser()
+            if str(path).startswith("\\\\") or not path.is_dir():
+                raise DesktopError(f"'{folder}' is not a local folder.")
+            command.append(str(path))
+        return self._launch(command, processes)
+
+    def open_url(self, url: str) -> Window:
+        if not url.lower().startswith(("https://", "http://")) or any(c in url for c in '"^&|<> \r\n%'):
+            raise DesktopError("Only plain http(s) addresses can be opened.")
+        return self._launch(["explorer.exe", url], {"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe"})
+
+    def _launch(self, command: list[str], processes: set[str]) -> Window:
+        with self._launch_lock:  # so two agents never confuse each other's new window
+            before = {w.handle for w in self.windows()}
+            subprocess.Popen(command, creationflags=CREATE_NO_WINDOW, close_fds=True)
+            deadline = time.monotonic() + 12
+            while time.monotonic() < deadline:
+                time.sleep(0.2)
+                fresh = [w for w in self.windows() if w.handle not in before and w.process in processes]
+                if fresh:
+                    time.sleep(0.5)  # let its controls load
+                    return self._window(fresh[0].handle)
+            reused = [w for w in self.windows() if w.process in processes]
+            if reused:
+                return reused[0]
+        raise DesktopError("The app did not open a window in time.")
+
+    # -- acting -----------------------------------------------------------
+    def click(self, owner: str, index: int, real_mouse: bool, override_px: int) -> str:
+        handle, control = self._control(owner, index)
+        if not real_mouse:
+            for pattern_id, method in (
+                (auto.PatternId.InvokePattern, "Invoke"),
+                (auto.PatternId.SelectionItemPattern, "Select"),
+                (auto.PatternId.TogglePattern, "Toggle"),
+                (auto.PatternId.ExpandCollapsePattern, "Expand"),
+            ):
+                try:
+                    pattern = control.GetPattern(pattern_id)
+                    if pattern and getattr(pattern, method)(waitTime=0.2) is not False:
+                        return "Clicked through UI Automation (your mouse was not used)."
+                except Exception:
+                    continue
+        self._real_click(handle, control, override_px, restore=not real_mouse)
+        return "Clicked with the real mouse pointer."
+
+    def _real_click(self, handle: int, control: auto.Control, override_px: int, restore: bool) -> None:
+        box = control.BoundingRectangle
+        if box.width() <= 0 or box.height() <= 0:
+            raise DesktopError("That element is not visible.")
+        x, y = box.xcenter(), box.ycenter()
+        self._wait_until_user_idle()
+        self._bring_to_front(handle)
+        under = user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(x, y)), GA_ROOT)
+        if int(under or 0) != handle:
+            raise DesktopError("Another window is covering that element.")
+        start = _cursor()
+        for step in range(1, 16):
+            want = (round(start[0] + (x - start[0]) * step / 15), round(start[1] + (y - start[1]) * step / 15))
+            user32.SetCursorPos(*want)
+            time.sleep(0.015)
+            now = _cursor()
+            if abs(now[0] - want[0]) + abs(now[1] - want[1]) >= override_px:
+                raise PointerOverride("You moved the mouse, so the agent stopped using it.")
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        time.sleep(0.04)
+        user32.mouse_event(0x0004, 0, 0, 0, 0)
+        time.sleep(0.2)
+        if restore:
+            user32.SetCursorPos(*start)
+
+    def write_text(self, owner: str, index: int, text: str) -> str:
+        handle, control = self._control(owner, index)
+        if control.IsPassword:
+            raise DesktopError("Agents are not allowed to fill in password fields.")
+        wanted = _normal(text)
+        native = control.NativeWindowHandle
+        for attempt in ("value", "message", "keyboard"):
+            try:
+                if attempt == "value":
+                    pattern = control.GetPattern(auto.PatternId.ValuePattern)
+                    if not pattern or pattern.IsReadOnly:
+                        continue
+                    pattern.SetValue(text, waitTime=0.2)
+                elif attempt == "message":
+                    if not native:
+                        continue
+                    result = ctypes.c_size_t()
+                    user32.SendMessageTimeoutW(
+                        native, WM_SETTEXT, 0, text.replace("\r\n", "\n").replace("\n", "\r\n"),
+                        2, 3000, ctypes.byref(result),
+                    )
+                    time.sleep(0.2)
+                else:
+                    self._wait_until_user_idle()
+                    previous = user32.GetForegroundWindow()
+                    self._bring_to_front(handle)
+                    control.SetFocus()
+                    auto.SendKeys("{Ctrl}a", waitTime=0.05)
+                    auto.SendKeys(_escape(text), interval=0.005, waitTime=0.2)
+                    if previous and int(previous) != handle:
+                        user32.SetForegroundWindow(previous)
+            except DesktopError:
+                raise
+            except Exception:
+                continue
+            if _normal(self._read(control, "Edit")) == wanted:
+                how = "typed with the real keyboard" if attempt == "keyboard" else "without using your keyboard"
+                return f"Wrote {len(text)} characters {how}, and read them back to check."
+        raise DesktopError("The text could not be written there. Try another element.")
+
+    def press_keys(self, handle: int, keys: str) -> str:
+        self._com()
+        self._window(handle)
+        parts = [part.strip().lower() for part in keys.split("+") if part.strip()]
+        if not parts:
+            raise DesktopError("No keys were given.")
+        sequence = ""
+        for part in parts:
+            if part in KEYS:
+                sequence += KEYS[part]
+            elif len(part) == 1 and part.isalnum():
+                sequence += part
+            else:
+                raise DesktopError(f"Unknown key '{part}'. Use forms such as ctrl+s or enter.")
+        self._wait_until_user_idle()
+        previous = user32.GetForegroundWindow()
+        self._bring_to_front(handle)
+        auto.SendKeys(sequence, waitTime=0.4)
+        if previous and int(previous) != handle and user32.GetForegroundWindow() == handle:
+            user32.SetForegroundWindow(previous)
+        return f"Pressed {keys} in that window."
+
+    def _wait_until_user_idle(self, idle_ms: int = 800, limit: float = 20.0) -> None:
+        info = _LastInput(cbSize=ctypes.sizeof(_LastInput))
+        deadline = time.monotonic() + limit
+        while time.monotonic() < deadline:
+            user32.GetLastInputInfo(ctypes.byref(info))
+            if (kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF >= idle_ms:
+                return
+            time.sleep(0.1)
+        raise DesktopError("You are using the mouse or keyboard, so the agent did not take it.")
+
+    def _bring_to_front(self, handle: int) -> None:
+        if user32.IsIconic(wintypes.HWND(handle)):
+            user32.ShowWindow(wintypes.HWND(handle), 9)
+        for _ in range(6):
+            if int(user32.GetForegroundWindow() or 0) == handle:
+                return
+            # Windows only lets the process that had the last input change focus.
+            user32.keybd_event(0x12, 0, 0, 0)
+            user32.keybd_event(0x12, 0, 2, 0)
+            user32.SetForegroundWindow(wintypes.HWND(handle))
+            time.sleep(0.15)
+        raise DesktopError("Windows did not allow that window to come to the front.")
+
+    # -- PowerShell -------------------------------------------------------
+    def run_powershell(self, command: str, owner: str) -> str:
+        script = "$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + command
+        encoded = base64.b64encode(script.encode("utf-16-le")).decode()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PANECHORUS_")}
+        process = subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", encoded],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            creationflags=CREATE_NO_WINDOW, cwd=str(Path.home()), env=env,
+        )
+        self._commands[process] = owner
+        try:
+            out, _ = process.communicate(timeout=60)
+        except subprocess.TimeoutExpired as exc:
+            self._kill_tree(process)
+            raise DesktopError("The command was stopped after 60 seconds.") from exc
+        finally:
+            self._commands.pop(process, None)
+        text = out.decode("utf-8", "replace").strip()
+        if process.returncode:
+            raise DesktopError(f"PowerShell failed (exit code {process.returncode}): {text[-1500:]}")
+        return text[:4000] or "(the command finished with no output)"
+
+    @staticmethod
+    def _kill_tree(process: subprocess.Popen) -> None:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True,
+                       creationflags=CREATE_NO_WINDOW, check=False)
+
+    def kill_commands(self, owner: str | None = None) -> None:
+        for process, started_by in list(self._commands.items()):
+            if owner is None or started_by == owner:
+                self._kill_tree(process)
+
+    # -- pictures ---------------------------------------------------------
+    def screenshot(self, handle: int | None = None, max_width: int = 1280) -> bytes:
+        with mss.mss() as grabber:
+            area = grabber.monitors[1]
+            if handle:
+                self._window(handle)
+                rect = wintypes.RECT()
+                user32.GetWindowRect(wintypes.HWND(handle), ctypes.byref(rect))
+                left, top = max(rect.left, area["left"]), max(rect.top, area["top"])
+                right = min(rect.right, area["left"] + area["width"])
+                bottom = min(rect.bottom, area["top"] + area["height"])
+                if right - left < 10 or bottom - top < 10:
+                    raise DesktopError("That window is not visible.")
+                area = {"left": left, "top": top, "width": right - left, "height": bottom - top}
+            shot = grabber.grab(area)
+        image = Image.frombytes("RGB", shot.size, shot.rgb)
+        if image.width > max_width:
+            image = image.resize((max_width, round(image.height * max_width / image.width)))
+        buffer = io.BytesIO()
+        image.save(buffer, "JPEG", quality=72)
+        return buffer.getvalue()
+
+
+def _normal(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+
+
+def _escape(text: str) -> str:
+    out = []
+    for char in text.replace("\r\n", "\n"):
+        out.append({"{": "{{}", "}": "{}}", "\n": "{Enter}", "\t": "{Tab}"}.get(char, char))
+    return "".join(out)

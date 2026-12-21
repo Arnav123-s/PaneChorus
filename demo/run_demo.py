@@ -1,0 +1,389 @@
+"""Use the real PaneChorus.exe on a real Windows desktop, check the results, and record the screen.
+
+Nothing here is simulated. A browser robot plays the user's part (typing tasks,
+answering approvals); real local models decide every agent step. Results are
+checked outside the app: by reading Notepad itself and by looking on disk.
+The only staging is that new windows are moved next to the app so they are visible.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from ctypes import wintypes
+from pathlib import Path
+
+import imageio_ffmpeg
+from playwright.sync_api import Page, expect, sync_playwright
+
+PORT = 4782
+TOKEN = "demo-" + os.urandom(12).hex()
+BASE = f"http://127.0.0.1:{PORT}"
+UI = (0, 0, 1130, 960)
+user32 = ctypes.windll.user32
+user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+
+results: list[tuple[str, bool, str]] = []
+
+
+def report(name: str, passed: bool, detail: str = "") -> None:
+    results.append((name, passed, detail))
+    level = "notice" if passed else "error"
+    flat = detail.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+    print(f"::{level} title={'PASS' if passed else 'FAIL'} {name}::{flat or name}", flush=True)
+
+
+def api(method: str, path: str, body: dict | None = None) -> dict:
+    request = urllib.request.Request(
+        f"{BASE}/api{path}", method=method, data=json.dumps(body or {}).encode() if method != "GET" else None,
+        headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=300) as response:
+        return json.load(response)
+
+
+class Caption:
+    """A strip at the bottom of the screen that says what is being shown."""
+
+    def __init__(self) -> None:
+        self.text = ""
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        import tkinter as tk
+
+        root = tk.Tk()
+        root.title("PaneChorus demo caption")  # this title also keeps agents away from it
+        root.overrideredirect(True)
+        root.attributes("-topmost", True)
+        root.geometry("1920x72+0+1008")
+        label = tk.Label(root, bg="#0F172A", fg="white", font=("Segoe UI", 19, "bold"), anchor="w", padx=28)
+        label.pack(fill="both", expand=True)
+
+        def refresh() -> None:
+            label.configure(text=self.text)
+            root.after(100, refresh)
+
+        refresh()
+        root.mainloop()
+
+
+def top_windows() -> list[tuple[int, str, str]]:
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(handle, _):
+        if user32.IsWindowVisible(wintypes.HWND(handle)):
+            title, kind = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(wintypes.HWND(handle), title, 256)
+            user32.GetClassNameW(wintypes.HWND(handle), kind, 256)
+            found.append((int(handle), title.value, kind.value))
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return found
+
+
+def arrange_windows(stop: threading.Event) -> None:
+    """Move each newly opened window to a free place on the right of the app."""
+    seen = {w[0] for w in top_windows()}
+    slot = 0
+    while not stop.is_set():
+        for handle, title, kind in top_windows():
+            if handle in seen or not title or title.startswith("PaneChorus"):
+                continue
+            seen.add(handle)
+            width, height = (780, 460) if kind == "Notepad" else (560, 460)
+            user32.SetWindowPos(wintypes.HWND(handle), 0, 1135, 10 + 485 * (slot % 2), width, height, 0x0010)
+            slot += 1
+        time.sleep(0.15)
+
+
+def notepad_texts() -> list[str]:
+    """Read the text of every open Notepad directly from Windows, not through PaneChorus."""
+    texts = []
+    for handle, _title, kind in top_windows():
+        if kind != "Notepad":
+            continue
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def child(inner, _):
+            name = ctypes.create_unicode_buffer(256)
+            user32.GetClassNameW(wintypes.HWND(inner), name, 256)
+            if name.value in ("Edit", "RichEditD2DPT"):
+                buffer = ctypes.create_unicode_buffer(20_000)
+                user32.SendMessageW(wintypes.HWND(inner), 0x000D, 20_000, buffer)
+                texts.append(buffer.value)
+            return True
+
+        user32.EnumChildWindows(wintypes.HWND(handle), child, 0)
+    return texts
+
+
+def close_notepads() -> None:
+    subprocess.run(["taskkill", "/F", "/IM", "notepad.exe"], capture_output=True, check=False)
+    time.sleep(1)
+
+
+def wait_for(condition, seconds: float):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = condition()
+        if value:
+            return value
+        time.sleep(0.4)
+    return None
+
+
+def last_tasks(count: int) -> list[dict]:
+    return api("GET", "/state")["tasks"][-count:]
+
+
+def finished(count: int, seconds: float = 240) -> list[dict]:
+    def check():
+        tasks = last_tasks(count)
+        return tasks if len(tasks) == count and all(t["status"] in ("completed", "failed", "denied", "stopped") for t in tasks) else None
+
+    return wait_for(check, seconds) or last_tasks(count)
+
+
+def story(tasks: list[dict]) -> str:
+    lines = []
+    for task in tasks:
+        lines.append(f"{task['agentName']}: {task['task']} -> {task['status']}: {task['summary']}")
+        lines += [f"   {s['title']} [{s['status']}] {s['result'][:160]}" for s in task["steps"]]
+    return "\n".join(lines)
+
+
+class Demo:
+    def __init__(self, page: Page, caption: Caption) -> None:
+        self.page = page
+        self.caption = caption
+
+    def say(self, text: str, pause: float = 2.5) -> None:
+        self.caption.text = text
+        print(text, flush=True)
+        time.sleep(pause)
+
+    def go(self, section: str) -> None:
+        self.page.get_by_role("navigation").get_by_role("button", name=section).click()
+        time.sleep(1)
+
+    def give(self, agent: str, task: str, mode: str = "Co-Work") -> None:
+        self.page.get_by_label("Agent", exact=True).select_option(label=agent)
+        self.page.get_by_role("button", name=mode, exact=True).click()
+        self.page.get_by_label("Task").press_sequentially(task, delay=18)
+        self.page.get_by_role("button", name="Run", exact=True).click()
+        expect(self.page.get_by_label("Task")).to_have_value("", timeout=10_000)
+
+    # -- scenes -----------------------------------------------------------
+    def agents(self) -> None:
+        self.say("1. Two real local models are connected. Each one is tested against its own server.")
+        self.go("Agents")
+        self.page.get_by_role("button", name="Test", exact=True).first.click()
+        expect(self.page.get_by_text("Connected, qwen2.5:3b is available.")).to_be_visible(timeout=20_000)
+        ready = [a["name"] for a in api("GET", "/state")["agents"] if a["lastStatus"] == "ready"]
+        report("Two different models are ready", len(ready) >= 2, ", ".join(ready))
+        time.sleep(3)
+
+    def parallel(self) -> None:
+        self.go("Live Studio")
+        self.say("2. Co-Work: two agents at the same time, each with its own cursor, in two real Notepad windows.")
+        self.give("Qwen", "Open Notepad and write a shopping list with milk, eggs and bread")
+        self.give("Llama", "Open Notepad and write the sentence: Hello from the second agent")
+        both = wait_for(lambda: sum(t["status"] in ("thinking", "acting") for t in last_tasks(2)) == 2, 20)
+        tasks = finished(2)
+        texts = [t for t in notepad_texts() if t.strip()]
+        joined = "\n---\n".join(texts)
+        good = bool(both) and all(t["status"] == "completed" for t in tasks)
+        good &= any(all(word in t.lower() for word in ("milk", "eggs", "bread")) for t in texts)
+        good &= any("hello from the second agent" in t.lower() for t in texts)
+        report("Two agents write in two Notepads at the same time", good, f"{story(tasks)}\nNotepad really contains:\n{joined}")
+        self.say("Both texts are really in Notepad. The mouse and keyboard were never taken.", 5)
+
+    def approval(self) -> None:
+        target = Path.home() / "Desktop" / "old-notes.txt"
+        target.parent.mkdir(exist_ok=True)
+        target.write_text("Test file for the approval demo.")
+        close_notepads()
+        self.page.get_by_role("button", name="Clear finished").click()
+        subprocess.Popen(["explorer.exe", str(target.parent)])
+        task = f"Run this PowerShell command: Remove-Item '{target}'"
+        card = self.page.get_by_label("Waiting for you")
+
+        self.say("3. Safety: an agent wants to delete a real file on the desktop. It has to ask first.")
+        self.give("Qwen", task)
+        expect(card.get_by_text("Approval needed")).to_be_visible(timeout=120_000)
+        waiting = target.exists()
+        self.say("Nothing happens while it waits. We press Deny.", 5)
+        card.get_by_role("button", name="Deny").click()
+        first = finished(1, 60)
+        report("A denied deletion does not happen", waiting and target.exists() and first[0]["status"] == "denied", story(first))
+        self.say("Denied: the file is still there. Now the same task again, and we press Approve.", 4)
+
+        self.give("Qwen", task)
+        expect(card.get_by_text("Approval needed")).to_be_visible(timeout=120_000)
+        time.sleep(3)
+        card.get_by_role("button", name="Approve").click()
+        gone = wait_for(lambda: not target.exists(), 60)
+        second = finished(1, 120)
+        report("An approved deletion happens", bool(gone), story(second))
+        self.say("Approved: the file is gone from the desktop folder.", 4)
+
+    def chat(self) -> None:
+        self.go("Group Chat")
+        self.say("4. Group chat: every answer comes from that agent's own model.")
+        box = self.page.get_by_role("textbox", name="Message")
+        box.press_sequentially("Can one of you open Notepad and write a two-line poem about teamwork?", delay=18)
+        self.page.get_by_role("button", name="Send").click()
+        wait_for(lambda: not api("GET", "/state")["chatBusy"] and len(api("GET", "/state")["messages"]) >= 3, 180)
+        messages = api("GET", "/state")["messages"]
+        answers = [m for m in messages if m["senderType"] == "agent"]
+        report(
+            "Two models answer in the group chat", len({m["model"] for m in answers}) == 2,
+            "\n".join(f"{m['senderName']} ({m.get('model', '-')}): {m['text']} | offers: {(m.get('proposal') or {}).get('task', '-')}" for m in messages),
+        )
+        time.sleep(5)
+        launch = self.page.get_by_role("button", name="Launch").first
+        if launch.count():
+            self.say("An agent offers to do it. It only starts when we press Launch.", 3)
+            launch.click()
+            self.page.get_by_role("button", name="Launched. Watch it in Live Studio").first.click()
+            tasks = finished(1)
+            texts = [t for t in notepad_texts() if t.strip()]
+            report("A task offered in chat runs after Launch", tasks[0]["status"] == "completed" and bool(texts), f"{story(tasks)}\nNotepad really contains:\n" + "\n".join(texts))
+            time.sleep(5)
+        else:
+            report("A task offered in chat runs after Launch", False, "No agent offered a task.")
+
+    def control(self) -> None:
+        close_notepads()
+        self.go("Live Studio")
+        self.say("5. Control mode: the agent uses the real mouse. We grab the mouse halfway to take over.")
+        self.give("Qwen", "Open Calculator, then click the button 7, then finish", "Control")
+
+        def grab():
+            steps = last_tasks(1)[0]["steps"]
+            return any(s["action"] == "click" and s["status"] == "active" for s in steps)
+
+        paused = None
+        if wait_for(grab, 150):
+            deadline = time.monotonic() + 25
+            while time.monotonic() < deadline and not paused:  # someone keeps pushing the mouse
+                user32.mouse_event(0x0001, -70, 45, 0, 0)
+                time.sleep(0.1)
+                paused = last_tasks(1)[0]["status"] == "paused"
+        report("Moving the mouse pauses the agent", bool(paused), story(last_tasks(1)))
+        if paused:
+            self.say("The agent noticed the mouse moving and paused. We let go and press Resume.", 4)
+            self.page.get_by_label("Waiting for you").get_by_role("button", name="Resume").click()
+        tasks = finished(1, 150)
+        clicked = any(s["action"] == "click" and s["status"] == "completed" and "real mouse" in s["result"] for s in tasks[0]["steps"])
+        report("The agent clicks with the real mouse after Resume", clicked, story(tasks))
+        time.sleep(3)
+
+    def history(self) -> None:
+        self.go("History")
+        self.say("6. Every task is recorded with its real steps, results, time and tokens.", 3)
+        self.page.locator("tbody button").last.click()
+        time.sleep(5)
+        self.page.get_by_role("dialog").get_by_label("Close").click()
+        report("History is recorded", len(api("GET", "/state")["sessions"]) >= 5)
+        self.say("End of the demo.", 3)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--app", required=True)
+    parser.add_argument("--out", required=True)
+    options = parser.parse_args()
+    out = Path(options.out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+
+    # Load both models first, so the video does not start with a long wait.
+    for model in ("qwen2.5:3b", "llama3.2:3b"):
+        body = json.dumps({"model": model, "prompt": "Hi", "stream": False, "options": {"num_predict": 1}}).encode()
+        urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:11434/api/generate", data=body), timeout=300).read()
+
+    env = {**os.environ, "PANECHORUS_TOKEN": TOKEN, "PANECHORUS_HOME": str(out.parent / "demo-home")}
+    log = open(out / "app.log", "w")
+    app = subprocess.Popen([options.app, "--no-window"], env=env, stdout=log, stderr=subprocess.STDOUT, creationflags=0x08000000)
+    recorder = None
+    stop = threading.Event()
+    crashed = True
+    try:
+        def up():
+            try:
+                return api("GET", "/state")
+            except OSError:
+                return None
+
+        state = wait_for(up, 60)
+        if not state:
+            report("The packaged app starts", False, (out / "app.log").read_text()[-1500:])
+            sys.exit(1)
+        report("The packaged app starts", state["desktopAvailable"], f"Version {state['version']}")
+
+        qwen = next(a for a in state["agents"] if a["id"] == "agent-ollama")
+        api("PUT", "/agents", {**qwen, "name": "Qwen", "shortTag": "Qwen", "model": "qwen2.5:3b", "notes": "Local model on this PC."})
+        api("PUT", "/agents", {**qwen, "id": "", "name": "Llama", "shortTag": "Llama", "model": "llama3.2:3b", "cursorColor": "#BE123C", "notes": "A second local model on this PC."})
+        for agent in api("GET", "/state")["agents"]:
+            if agent["name"] in ("Qwen", "Llama"):
+                api("POST", f"/agents/{agent['id']}/test")
+            else:
+                api("DELETE", f"/agents/{agent['id']}")
+
+        for handle, title, kind in top_windows():  # a clean desktop: hide the runner's own consoles
+            if kind in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"):
+                user32.ShowWindow(wintypes.HWND(handle), 6)
+        caption = Caption()
+        threading.Thread(target=arrange_windows, args=(stop,), daemon=True).start()
+
+        video = out / "panechorus-demo.mp4"
+        recorder = subprocess.Popen(
+            [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-f", "gdigrab", "-framerate", "12", "-draw_mouse", "1", "-i", "desktop",
+             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-threads", "1", "-movflags", "+faststart", str(video)],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=open(out / "ffmpeg.log", "w"),
+        )
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch_persistent_context(
+                str(out.parent / "demo-edge"), channel="msedge", headless=False, no_viewport=True,
+                ignore_default_args=["--enable-automation"],
+                args=[f"--app={BASE}/#token={TOKEN}", f"--window-position={UI[0]},{UI[1]}", f"--window-size={UI[2]},{UI[3]}", "--no-first-run"],
+            )
+            page = wait_for(lambda: next((p for p in browser.pages if str(PORT) in p.url), None), 20) or browser.pages[0]
+            page.set_default_timeout(15_000)
+            demo = Demo(page, caption)
+            page.get_by_label("Task").wait_for(timeout=30_000)
+            for scene in (demo.agents, demo.parallel, demo.approval, demo.chat, demo.control, demo.history):
+                try:
+                    scene()
+                except Exception as exc:  # keep going, so one run shows every problem
+                    page.screenshot(path=out / f"failed-{scene.__name__}.png")
+                    report(f"Scene '{scene.__name__}' ran", False, re.sub(r"\x1b\[\d+m", "", str(exc))[:900] + "\n" + story(last_tasks(2)))
+                    api("POST", "/stop-all")
+                    time.sleep(1)
+            browser.close()
+        crashed = False
+    finally:
+        stop.set()
+        if recorder:
+            recorder.communicate(b"q", timeout=60)
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(app.pid)], capture_output=True, check=False)
+        (out / "results.json").write_text(json.dumps(
+            [{"check": n, "passed": p, "detail": d} for n, p, d in results], indent=2, ensure_ascii=False), encoding="utf-8")
+    failed = [name for name, passed, _ in results if not passed]
+    print(f"{len(results) - len(failed)} passed, {len(failed)} failed: {failed}")
+    sys.exit(1 if failed or crashed else 0)
+
+
+if __name__ == "__main__":
+    main()

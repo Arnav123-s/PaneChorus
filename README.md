@@ -1,0 +1,59 @@
+# PaneChorus
+
+Several AI agents working on your Windows 10 or 11 PC, each with its own model and its own labelled cursor. You approve anything risky.
+
+- **Co-Work**: agents work at the same time in their own windows, through Windows UI Automation. Your mouse and keyboard stay yours.
+- **Guide**: the agent points at each step on your screen and you do it.
+- **Control**: one agent uses your real mouse. Move the mouse and it pauses.
+- **Group chat**: every answer comes from that agent's own model. Agents can offer tasks; nothing starts until you launch it.
+- **Split across agents**: one agent divides a goal, and each ready agent does its part.
+
+## Start
+
+**Packaged app:** get `PaneChorus.exe` from the "PaneChorus-windows" artifact of a [workflow run](../../actions/workflows/windows-demo.yml) and open it. It is not code-signed, so Windows SmartScreen warns the first time.
+
+**From source** (Windows, Python 3.11+, Node 22+):
+
+```powershell
+npm ci
+npm run build
+pip install -r backend/requirements.txt
+cd backend
+python -m panechorus
+```
+
+Then open **Agents** and set up at least one:
+
+| Provider | What it needs |
+| --- | --- |
+| Local or OpenAI-compatible | [Ollama](https://ollama.com) or LM Studio running, with a model pulled (`ollama pull qwen2.5:7b`), or any compatible service and key |
+| Google Gemini | API key |
+| Anthropic Claude | API key. Claude Opus 5.6 requires 30-day data retention |
+| Codex CLI, Claude Code CLI | The official CLI, installed and signed in. Check that your plan allows this use |
+
+API keys are read from an environment variable or saved in Windows Credential Manager, never in PaneChorus files. Small local models make mistakes; larger models follow multi-step tasks much better.
+
+## Safety
+
+The service decides what is risky from what is really on screen. The model's opinion is never used, so text in a window or a web page cannot talk an agent past the rules.
+
+- Deleting, replacing your text, running commands, sending things out and changing Windows wait for your approval, in every mode.
+- PowerShell runs without asking only if every part is on a short read-only list.
+- If the screen changes while you decide, the approved click is cancelled.
+- Agents cannot see or click PaneChorus, and cannot fill in password fields.
+- `Ctrl+Alt+Esc` stops every agent.
+- The service listens on 127.0.0.1 only and needs a secret that changes on every start.
+
+Limits: no access to windows running as administrator, UAC prompts or the lock screen. Risk detection looks at English button names, so on Windows in another language, use Guide mode for anything sensitive. What an agent reads is sent to that agent's provider; with a local model it stays on your PC.
+
+## Develop
+
+```
+backend/panechorus/   desktop service: engine, safety, providers, Windows control, overlay, server
+src/                  the UI (React), shows only what the service reports
+demo/run_demo.py      uses the packaged app on a real desktop, checks the results and records it
+```
+
+Run the service with `python -m panechorus --dev --no-window` (in `backend`), then `npm run dev`, and open the address the service prints.
+
+Tests: `npm run lint`, `npm test`, and `python -m pytest` in `backend`. On Windows, pytest also runs against a real Notepad. The "Windows app and demo" workflow uses the built exe with real local models and uploads a screen recording.

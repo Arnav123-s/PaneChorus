@@ -24,14 +24,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.text-balance {
-  text-wrap: balance;
-}
-
-.agent-cursor-glide {
-  transition: transform 620ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease;
-}
-
 @keyframes chatMsgIn {
   from {
     opacity: 0;
@@ -63,9 +55,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-cursor-glide {
-    transition: none;
-  }
   .chat-msg-in,
   .typing-dot {
     animation: none;

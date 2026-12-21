@@ -1,0 +1,107 @@
+"""Start PaneChorus: ``python -m panechorus`` or ``PaneChorus.exe``."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import webbrowser
+from pathlib import Path
+
+from aiohttp import web
+
+from .desktop import get_desktop
+from .engine import Engine
+from .overlay import create_overlay
+from .server import create_app
+from .store import Store
+
+DEFAULT_PORT = 4782
+
+
+def ui_folder() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys._MEIPASS) / "ui"  # type: ignore[attr-defined]
+    return Path(__file__).resolve().parents[2] / "dist"
+
+
+def make_dpi_aware() -> None:
+    """Without this, coordinates are wrong on scaled displays."""
+    import ctypes
+
+    if not ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+
+
+def listen_for_stop_key(stop) -> None:
+    """Ctrl+Alt+Esc stops every agent, whichever window is in front."""
+    import ctypes
+    from ctypes import wintypes
+
+    if not ctypes.windll.user32.RegisterHotKey(None, 1, 0x4000 | 0x2 | 0x1, 0x1B):
+        print("Note: Ctrl+Alt+Esc is taken by another app. Use the Stop all button.", flush=True)
+        return
+    message = wintypes.MSG()
+    while ctypes.windll.user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+        if message.message == 0x0312:
+            stop()
+
+
+def open_window(url: str) -> None:
+    """Show the UI as an app window in Edge, which every Windows 10/11 PC has."""
+    for base in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        edge = Path(os.environ.get(base, "")) / "Microsoft/Edge/Application/msedge.exe"
+        if os.environ.get(base) and edge.exists():
+            subprocess.Popen([str(edge), f"--app={url}", "--window-size=1320,900"])
+            return
+    webbrowser.open(url)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="panechorus")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--no-window", action="store_true", help="do not open the app window")
+    parser.add_argument("--dev", action="store_true", help="also accept the Vite dev server on port 5173")
+    options = parser.parse_args()
+
+    if sys.platform == "win32":
+        make_dpi_aware()
+    # A fresh secret on every start. PANECHORUS_TOKEN exists for development and tests.
+    token = os.environ.pop("PANECHORUS_TOKEN", "") or secrets.token_urlsafe(32)
+    url = f"http://127.0.0.1:{options.port}/#token={token}"
+
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        server.bind(("127.0.0.1", options.port))
+    except OSError:
+        sys.exit(f"Port {options.port} is in use. Is PaneChorus already running? Try --port {options.port + 1}.")
+
+    engine = Engine(Store(), get_desktop(), create_overlay())
+    ports = {options.port} | ({5173} if options.dev else set())
+    app = create_app(engine, token, ports, ui_folder())
+
+    async def ready(_app):
+        import asyncio
+
+        loop = asyncio.get_running_loop()
+        if sys.platform == "win32":
+            stop = lambda: loop.call_soon_threadsafe(engine.stop_all)  # noqa: E731
+            threading.Thread(target=listen_for_stop_key, args=(stop,), daemon=True).start()
+        if options.no_window:
+            print(f"PaneChorus is running at http://127.0.0.1:{options.port}", flush=True)
+            if options.dev:
+                print(f"Dev UI: http://127.0.0.1:5173/#token={token}", flush=True)
+        else:
+            print("PaneChorus is running. Keep this window open; close it to quit.", flush=True)
+            loop.call_later(0.5, open_window, url)
+
+    app.on_startup.append(ready)
+    web.run_app(app, sock=server, print=None, access_log=None)  # request lines can carry the token
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,121 @@
+import sys
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+from fakes import step
+from panechorus import providers, secrets_store
+from panechorus.actions import ACTION_SCHEMA
+from panechorus.providers import ProviderError
+from panechorus.server import PORTS, create_app
+from panechorus.store import Store
+
+AUTH = {"Authorization": "Bearer secret"}
+
+
+@pytest.fixture
+async def client(make_engine, monkeypatch):
+    async def check(_agent):
+        return "ready", "ok"
+
+    saved = {}
+    monkeypatch.setattr(providers, "check", check)
+    monkeypatch.setattr(secrets_store, "set_key", saved.__setitem__)
+    engine = make_engine(agent_ollama=[step("run_powershell", "Stop-Service x")])
+    app = create_app(engine, "secret", set(), None)
+    async with TestClient(TestServer(app)) as test_client:
+        app[PORTS].add(test_client.port)
+        test_client.engine, test_client.saved = engine, saved
+        yield test_client
+
+
+async def test_only_our_page_with_the_token_gets_in(client):
+    assert (await client.get("/api/state")).status == 401
+    assert (await client.get("/api/state", headers={"Authorization": "Bearer wrong"})).status == 401
+    assert (await client.get("/api/state", headers={**AUTH, "Host": "evil.test"})).status == 403
+    assert (await client.get("/api/state", headers={**AUTH, "Origin": "https://evil.test"})).status == 403
+    assert (await client.get("/api/state", headers=AUTH)).status == 200
+
+
+async def test_task_approval_over_http_and_websocket(client, until):
+    socket = await client.ws_connect("/api/events?token=secret")
+    assert (await socket.receive_json())["tasks"] == []
+    response = await client.post("/api/tasks", json={"agentId": "agent-ollama", "task": "x"}, headers=AUTH)
+    assert response.status == 200
+    await until(lambda: client.engine.approvals)
+    approval = next(iter(client.engine.approvals))
+    # Anything but a literal true is a refusal.
+    assert (await client.post(f"/api/approvals/{approval}", json={"approve": "false"}, headers=AUTH)).status == 200
+    await until(lambda: not client.engine.running())
+    assert client.engine.store.data["sessions"][0]["status"] == "denied"
+    assert (await client.post(f"/api/approvals/{approval}", json={"approve": True}, headers=AUTH)).status == 400
+
+
+async def test_settings_and_agents_are_validated(client):
+    put = lambda path, data: client.put(path, json=data, headers=AUTH)  # noqa: E731
+    assert (await put("/api/settings", {"policy": {"confirmFileDelete": "no"}})).status == 400
+    assert (await put("/api/settings", {"settings": {"maxStepsPerTask": True}})).status == 400
+    assert (await put("/api/settings", {"policy": {"unknown": True}})).status == 400
+    assert (await put("/api/settings", {"policy": {"confirmFileDelete": False}})).status == 200
+    assert client.engine.store.data["policy"]["confirmFileDelete"] is False
+
+    agent = {"name": "Mine", "provider": "openai_compatible", "model": "m", "endpoint": "http://localhost:1/v1", "cursorColor": "#123456"}
+    assert (await put("/api/agents", {**agent, "model": "--dangerous"})).status == 400
+    assert (await put("/api/agents", {**agent, "endpoint": "file:///x"})).status == 400
+    assert (await put("/api/agents", {**agent, "shortTag": "Gemini"})).status == 400
+    created = (await (await put("/api/agents", agent)).json())["id"]
+    assert (await put(f"/api/agents/{created}/key", {"key": "k-123"})).status == 200
+    assert client.saved[created] == "k-123"
+    assert "k-123" not in client.engine.store.path.read_text()
+    # Pointing the agent at another server must not take the saved key along.
+    assert (await put("/api/agents", {**agent, "id": created, "endpoint": "http://localhost:2/v1"})).status == 200
+    assert client.saved[created] == ""
+
+
+async def test_openai_compatible_request_and_errors(monkeypatch):
+    monkeypatch.setattr(providers, "get_key", lambda _a: "k")
+    seen = []
+
+    async def complete(request):
+        seen.append((request.headers["Authorization"], await request.json()))
+        if request.query.get("fail"):
+            return web.json_response({"error": {"message": "nope"}}, status=404)
+        return web.json_response({"choices": [{"message": {"content": '{"action":"wait"}'}}], "usage": {"prompt_tokens": 7, "completion_tokens": 3}})
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    app.router.add_post("/bad/chat/completions", lambda r: web.json_response({}, status=404))
+    async with TestServer(app) as server:
+        agent = {"id": "a", "name": "A", "provider": "openai_compatible", "model": "m", "endpoint": str(server.make_url("/v1")), "supportsVision": False}
+        reply = await providers.ask(agent, "sys", "hello", ACTION_SCHEMA, b"img")
+        assert reply.data == {"action": "wait"} and reply.tokens == 10
+        assert seen[0][0] == "Bearer k" and seen[0][1]["messages"][1]["content"] == "hello"  # no picture without vision
+        with pytest.raises(ProviderError, match="does not have the model"):
+            await providers.ask({**agent, "endpoint": str(server.make_url("/bad"))}, "s", "p", ACTION_SCHEMA)
+    with pytest.raises(ProviderError, match="Could not reach"):
+        await providers.ask({**agent, "endpoint": "http://127.0.0.1:9/v1"}, "s", "p", ACTION_SCHEMA)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses a small shell script as the CLI")
+async def test_cli_agents_get_the_prompt_on_stdin(monkeypatch, tmp_path):
+    script = tmp_path / "claude"
+    script.write_text("#!/bin/sh\necho \"$@\" > \"$(dirname \"$0\")/args\"\ncat > \"$(dirname \"$0\")/stdin\"\n"
+                      "echo '{\"result\": \"{\\\"action\\\": \\\"wait\\\"}\", \"usage\": {\"input_tokens\": 5, \"output_tokens\": 2}}'\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    agent = {"id": "c", "name": "C", "provider": "claude_cli", "model": "default"}
+    reply = await providers.ask(agent, "sys", "my task", ACTION_SCHEMA)
+    assert reply.data == {"action": "wait"} and reply.tokens == 7
+    assert "my task" in (tmp_path / "stdin").read_text() and "my task" not in (tmp_path / "args").read_text()
+    assert "--restricted" in (tmp_path / "args").read_text()
+
+
+def test_settings_survive_restart_and_damaged_files_are_kept(tmp_path):
+    store = Store(tmp_path)
+    store.data["policy"]["confirmFileDelete"] = False
+    store.save()
+    assert Store(tmp_path).data["policy"]["confirmFileDelete"] is False
+    store.path.write_text("{broken")
+    assert Store(tmp_path).data["policy"]["confirmFileDelete"] is True
+    assert (tmp_path / "state.corrupt.json").exists()

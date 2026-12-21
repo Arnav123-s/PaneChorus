@@ -1,0 +1,93 @@
+"""Test doubles. Only used by tests and the UI test server, never by the app."""
+
+from __future__ import annotations
+
+import io
+
+from PIL import Image, ImageDraw
+
+from panechorus.desktop import DesktopError, Element, PointerOverride, Snapshot, Window
+from panechorus.providers import Reply
+
+
+class FakeDesktop:
+    available = True
+
+    def __init__(self) -> None:
+        self.open: dict[int, dict] = {}
+        self.calls: list[tuple] = []
+        self.owners: dict[str, int] = {}
+        self.override_once = False
+
+    def add(self, title: str, process: str, elements: list[tuple[str, str, str]]) -> int:
+        handle = 100 + len(self.open)
+        self.open[handle] = {"window": Window(handle, title, process, (50, 50, 650, 450)), "elements": elements}
+        return handle
+
+    def windows(self):
+        return [w["window"] for w in self.open.values()]
+
+    def snapshot(self, handle, owner):
+        if handle not in self.open:
+            raise DesktopError("That window is closed.")
+        self.owners[owner] = handle
+        item = self.open[handle]
+        return Snapshot(item["window"], [Element(i, *e, rect=(60, 90, 640, 440)) for i, e in enumerate(item["elements"], 1)])
+
+    def open_app(self, name, folder=""):
+        self.calls.append(("open_app", name))
+        handle = self.add(f"Untitled - {name.title()}", f"{name}.exe", [("Document", "Text editor", ""), ("Button", "Close", "")])
+        return self.open[handle]["window"]
+
+    def open_url(self, url):
+        self.calls.append(("open_url", url))
+        return self.open[self.add(url, "msedge.exe", [])]["window"]
+
+    def click(self, owner, index, real_mouse, override_px):
+        if self.override_once:
+            self.override_once = False
+            raise PointerOverride("You moved the mouse, so the agent stopped using it.")
+        self.calls.append(("click", self.open[self.owners[owner]]["elements"][index - 1][1], real_mouse))
+        return "Clicked."
+
+    def write_text(self, owner, index, text):
+        elements = self.open[self.owners[owner]]["elements"]
+        kind, name, _ = elements[index - 1]
+        elements[index - 1] = (kind, name, text)
+        self.calls.append(("write_text", text))
+        return f"Wrote {len(text)} characters."
+
+    def press_keys(self, handle, keys):
+        self.calls.append(("press_keys", keys))
+        return f"Pressed {keys}."
+
+    def run_powershell(self, command, owner):
+        self.calls.append(("run_powershell", command))
+        return "ok"
+
+    def kill_commands(self, owner=None):
+        self.calls.append(("kill", owner))
+
+    def screenshot(self, handle=None, max_width=1280):
+        image = Image.new("RGB", (960, 540), "#dbe4ee")
+        ImageDraw.Draw(image).text((20, 20), "TEST DESKTOP (not a real screen)", fill="black")
+        out = io.BytesIO()
+        image.save(out, "JPEG")
+        return out.getvalue()
+
+
+def step(action: str, target: str = "", element: int = 0, text: str = "", thought: str = "Next step.") -> dict:
+    return {"thought": thought, "action": action, "target": target, "element": element, "text": text}
+
+
+class Script:
+    """Answers per agent id, in order. Records the prompts it was given."""
+
+    def __init__(self, **answers: list[dict]) -> None:
+        self.answers = {k.replace("_", "-"): list(v) for k, v in answers.items()}
+        self.prompts: list[tuple[str, str]] = []
+
+    async def __call__(self, agent, system, prompt, schema, image=None):
+        self.prompts.append((agent["id"], prompt))
+        queue = self.answers.get(agent["id"], [])
+        return Reply(queue.pop(0) if queue else step("finish", text="Done."), 100, 20)

@@ -1,0 +1,52 @@
+import { CheckCircle2, XCircle } from 'lucide-react';
+import { useState } from 'react';
+import { send, type Run } from '../api';
+import type { StudioState } from '../types';
+import { Button, Card } from './ui';
+
+export function SystemView({ state, run }: { state: StudioState; run: Run }) {
+  const [testing, setTesting] = useState(false);
+  const ready = state.agents.filter((a) => a.lastStatus === 'ready');
+  const checks: [boolean, string, string][] = [
+    [true, 'Desktop service', `Version ${state.version}, reachable from this PC only.`],
+    [state.desktopAvailable, 'Desktop control', state.desktopAvailable ? 'Windows UI Automation is available.' : 'Needs Windows 10 or 11.'],
+    [ready.length > 0, 'Agents', ready.length ? `Ready: ${ready.map((a) => a.name).join(', ')}.` : 'No agent is ready. Set one up on the Agents page.'],
+  ];
+  const testAll = async () => {
+    setTesting(true);
+    await run(Promise.all(state.agents.map((a) => send('POST', `/agents/${a.id}/test`))));
+    setTesting(false);
+  };
+
+  return (
+    <div className="space-y-5 max-w-3xl">
+      <Card title="Status" action={<Button onClick={() => void testAll()} disabled={testing}>{testing ? 'Testing…' : 'Test all agents'}</Button>}>
+        <ul className="space-y-3">
+          {checks.map(([good, title, detail]) => (
+            <li key={title} className="flex items-start gap-3 text-xs">
+              {good ? <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" /> : <XCircle className="h-4 w-4 text-rose-600 shrink-0" />}
+              <div>
+                <p className="text-sm font-medium">{title}</p>
+                <p className="text-slate-500 dark:text-slate-400">{detail}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Card>
+      <Card title="Stopping agents">
+        <p className="text-xs text-slate-600 dark:text-slate-300">
+          Press <kbd className="font-mono font-semibold">Ctrl+Alt+Esc</kbd> anywhere in Windows to stop every agent, or use Stop all at the top of this window.
+        </p>
+      </Card>
+      <Card title="Limits to know about">
+        <ul className="list-disc pl-4 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+          <li>Agents cannot use windows that run as administrator, UAC prompts, or the lock screen.</li>
+          <li>Agents cannot see or click PaneChorus itself, and cannot fill in password fields.</li>
+          <li>Some apps do not support background control. Then the agent borrows your mouse or keyboard for a moment, but only while you are not using them.</li>
+          <li>What an agent reads is sent to that agent&apos;s provider. With a local model it stays on this PC.</li>
+          <li>Tasks, chat and settings are saved in the .panechorus folder in your user folder.</li>
+        </ul>
+      </Card>
+    </div>
+  );
+}

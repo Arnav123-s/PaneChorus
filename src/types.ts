@@ -1,35 +1,19 @@
-export type NavSection = 'studio' | 'chat' | 'agents' | 'bridge' | 'history' | 'safety';
+/** Shapes sent by the desktop service (backend/panechorus). Everything shown in the UI comes from there. */
 
+export type NavSection = 'studio' | 'chat' | 'agents' | 'system' | 'history' | 'safety';
 export type DesktopMode = 'co_work' | 'guide' | 'control';
-
-export type DesktopWindowId = 'explorer' | 'powershell' | 'settings' | 'browser' | 'desktop';
-
-export type RiskCategory =
-  | 'none'
-  | 'file_delete'
-  | 'admin_shell'
-  | 'external_message'
-  | 'system_config';
-
-export type AgentActionType =
-  | 'click'
-  | 'double_click'
-  | 'type'
-  | 'shortcut'
-  | 'command'
-  | 'inspect';
-
-export type AgentProvider =
-  | 'gemini_builtin'
-  | 'openai_sub'
-  | 'anthropic_sub'
-  | 'local_ollama'
-  | 'ide_bridge'
-  | 'custom_mcp';
-
-export type AgentAuthMode = 'server_managed' | 'local_cli_session' | 'oauth_browser' | 'env_token' | 'none';
-
-export type AgentConnectionState = 'ready' | 'bridge_required' | 'unconfigured' | 'offline' | 'error' | 'unknown';
+export type RiskCategory = 'none' | 'file_delete' | 'admin_shell' | 'external_message' | 'system_config';
+export type AgentProvider = 'gemini' | 'anthropic' | 'openai_compatible' | 'codex_cli' | 'claude_cli';
+export type AgentStatus = 'ready' | 'unconfigured' | 'offline' | 'error' | 'unknown';
+export type TaskStatus =
+  | 'thinking'
+  | 'acting'
+  | 'awaiting_approval'
+  | 'paused'
+  | 'completed'
+  | 'failed'
+  | 'denied'
+  | 'stopped';
 
 export interface AgentPermissions {
   readScreen: boolean;
@@ -49,107 +33,81 @@ export interface AgentProfile {
   provider: AgentProvider;
   model: string;
   endpoint: string;
-  subscriptionLabel: string;
-  authMode: AgentAuthMode;
-  envVarName?: string;
+  envVarName: string;
   supportsVision: boolean;
-  supportsDirectControl: boolean;
-  supportsVoice: boolean;
   isDefault: boolean;
   notes: string;
   permissions: AgentPermissions;
-  lastStatus?: AgentConnectionState;
-  lastMessage?: string;
-  lastCheckedAt?: string;
+  lastStatus: AgentStatus;
+  lastMessage: string;
+  lastCheckedAt: string | null;
 }
 
-export interface AgentWorkerCursor {
+export interface TaskStep {
+  id: string;
+  title: string;
+  detail: string;
+  action: string;
+  app: string;
+  riskCategory: RiskCategory;
+  status: 'active' | 'awaiting_approval' | 'completed' | 'failed' | 'denied' | 'stopped';
+  result: string;
+}
+
+export interface AgentTask {
+  id: string;
   agentId: string;
   agentName: string;
   shortTag: string;
-  accountLabel: string;
   color: string;
-  taskTitle: string;
-  targetApp: DesktopWindowId;
-  x: number;
-  y: number;
-  activeKeyPreview?: string;
-  status: 'working' | 'typing' | 'awaiting_approval' | 'idle' | 'completed';
-  stepIndex: number;
-  totalSteps: number;
-  steps: AgentStep[];
-  startedAtMs: number;
+  task: string;
+  mode: DesktopMode;
+  source: TaskSource;
+  status: TaskStatus;
+  steps: TaskStep[];
+  summary: string;
+  tokens: number;
+  startedAt: string;
+  window: string;
 }
 
-export interface ProactiveSuggestion {
+export type TaskSource = 'command' | 'team' | 'proactive' | 'group_chat';
+
+export interface Approval {
+  id: string;
+  taskId: string;
+  agentId: string;
+  agentName: string;
+  color: string;
+  kind: 'risk' | 'guide';
+  title: string;
+  detail: string;
+  exact: string;
+  window: string;
+  riskCategory: RiskCategory;
+  reason: string;
+  review: { agentName: string; verdict: string; opinion: string } | null;
+}
+
+export interface Suggestion {
   id: string;
   agentId: string;
-  title: string;
+  task: string;
   reason: string;
-  targetApp: DesktopWindowId;
-  riskCategory: RiskCategory;
-  steps: Omit<AgentStep, 'id' | 'status'>[];
-  dismissed?: boolean;
 }
 
-export interface GroupChatMessage {
+export interface ChatMessage {
   id: string;
   senderId: string;
   senderName: string;
   senderType: 'user' | 'agent' | 'system';
   color?: string;
-  subscriptionLabel?: string;
+  model?: string;
   replyTo?: string;
   text: string;
   timestamp: string;
-  proposedAction?: {
-    title: string;
-    targetApp: DesktopWindowId;
-    riskCategory: RiskCategory;
-    agentId: string;
-    dispatched?: boolean;
-  };
-}
-
-export type SnapshotMode = 'ui_delta' | 'active_window' | 'dxgi_game' | 'full_frame';
-
-export type InputTransport = 'uia_postmessage' | 'sendinput_scancode' | 'auto_adaptive';
-
-export interface EfficiencySettings {
-  snapshotMode: SnapshotMode;
-  inputTransport: InputTransport;
-  targetFps: 15 | 60 | 120 | 240;
-  adaptiveOptimization: boolean;
-  contextWindow: 'compact' | 'balanced';
-  maxGroupAutoTurns: number;
-  allowAgentCrossTalk: boolean;
-  skipRepeatProbes: boolean;
-  cacheTtlMinutes: 15 | 60 | 240;
-  keepSessionsWarm: boolean;
-}
-
-export interface AgentStep {
-  id: string;
-  title: string;
-  instruction: string;
-  targetApp: DesktopWindowId;
-  actionType: AgentActionType;
-  x: number;
-  y: number;
-  typedText?: string;
-  shortcut?: string;
-  riskCategory: RiskCategory;
-  resultNote: string;
-  status: 'pending' | 'active' | 'awaiting_approval' | 'completed' | 'denied' | 'skipped';
-}
-
-export interface StarterWorkflow {
-  id: string;
-  title: string;
-  description: string;
-  targetApp: DesktopWindowId;
-  summary: string;
-  steps: Omit<AgentStep, 'id' | 'status'>[];
+  tokens?: number;
+  proposal?: { task: string; launched: boolean };
 }
 
 export interface SafetyPolicy {
@@ -162,40 +120,56 @@ export interface SafetyPolicy {
   voiceAutoSend: boolean;
 }
 
+export interface StudioSettings {
+  snapshotMode: 'ui_tree' | 'active_window' | 'full_frame';
+  contextWindow: 'compact' | 'balanced';
+  maxGroupAutoTurns: number;
+  allowAgentCrossTalk: boolean;
+  maxStepsPerTask: number;
+  maxTokensPerTask: number;
+}
+
 export interface RoutingConfig {
   visionAgentId: string;
   terminalAgentId: string;
   safetyReviewAgentId: string;
 }
 
-export type SessionStatus = 'completed' | 'paused' | 'denied' | 'stopped';
-
 export interface SessionRecord {
   id: string;
   command: string;
   agentName: string;
-  providerLabel: string;
+  provider: AgentProvider;
+  model: string;
   mode: DesktopMode;
-  source: 'live_ai' | 'walkthrough' | 'proactive' | 'group_chat';
-  status: SessionStatus;
+  source: TaskSource;
+  status: TaskStatus;
+  summary: string;
   startedAt: string;
   durationSec: number;
-  overridesCount: number;
   approvalsCount: number;
-  steps: AgentStep[];
+  overridesCount: number;
+  tokens: number;
+  steps: TaskStep[];
 }
 
-export interface DesktopFileItem {
-  id: string;
-  name: string;
-  kind: 'folder' | 'pdf' | 'xlsx' | 'zip' | 'installer' | 'image';
-  size: string;
-  modified: string;
-  folder?: string;
+export interface StudioState {
+  version: string;
+  desktopAvailable: boolean;
+  agents: AgentProfile[];
+  policy: SafetyPolicy;
+  settings: StudioSettings;
+  routing: RoutingConfig;
+  messages: ChatMessage[];
+  sessions: SessionRecord[];
+  tasks: AgentTask[];
+  approvals: Approval[];
+  suggestions: Suggestion[];
+  chatBusy: string[];
 }
 
-export interface TerminalLine {
-  id: string;
-  text: string;
-  kind: 'prompt' | 'output' | 'success' | 'warning';
+export interface SettingsPatch {
+  policy?: Partial<SafetyPolicy>;
+  settings?: Partial<StudioSettings>;
+  routing?: Partial<RoutingConfig>;
 }
