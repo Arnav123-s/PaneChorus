@@ -345,7 +345,6 @@ def main() -> None:
             if kind in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"):
                 user32.ShowWindow(wintypes.HWND(handle), 6)
         caption = Caption()
-        threading.Thread(target=arrange_windows, args=(stop,), daemon=True).start()
 
         video = out / "panechorus-demo.mp4"
         recorder = subprocess.Popen(
@@ -355,7 +354,7 @@ def main() -> None:
         )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch_persistent_context(
-                str(out.parent / "demo-edge"), channel="msedge", headless=False, no_viewport=True,
+                str(out.parent / "demo-edge"), channel="msedge", headless=False, no_viewport=True, chromium_sandbox=True,
                 ignore_default_args=["--enable-automation"],
                 args=[f"--app={BASE}/#token={TOKEN}", f"--window-position={UI[0]},{UI[1]}", f"--window-size={UI[2]},{UI[3]}", "--no-first-run"],
             )
@@ -363,6 +362,14 @@ def main() -> None:
             page.set_default_timeout(15_000)
             demo = Demo(page, caption)
             page.get_by_label("Task").wait_for(timeout=30_000)
+            for handle, title, kind in top_windows():
+                if title.startswith("PaneChorus") and kind.startswith("Chrome"):
+                    user32.SetWindowPos(wintypes.HWND(handle), 0, *UI, 0)
+                elif title == "System Properties":  # the runner's own notice about its paging file
+                    user32.PostMessageW(wintypes.HWND(handle), 0x0010, 0, 0)
+            time.sleep(1)
+            # Only from here on, so that it cannot move the app itself while its title is still loading.
+            threading.Thread(target=arrange_windows, args=(stop,), daemon=True).start()
             for scene in (demo.agents, demo.parallel, demo.approval, demo.chat, demo.control, demo.history):
                 try:
                     scene()
