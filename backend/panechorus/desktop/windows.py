@@ -429,7 +429,7 @@ class WindowsDesktop:
 
     # -- pictures ---------------------------------------------------------
     def screenshot(self, handle: int | None = None, max_width: int = 1280) -> bytes:
-        with mss.mss() as grabber:
+        with mss.MSS() as grabber:
             area = grabber.monitors[1]
             if handle:
                 self._window(handle)

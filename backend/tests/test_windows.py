@@ -122,7 +122,7 @@ def test_cursor_is_drawn_but_lets_clicks_through(desktop):
         time.sleep(1.5)
         image = Image.open(io.BytesIO(desktop.screenshot(max_width=10_000))).convert("RGB")
         area = image.crop((400, 400, 520, 470))
-        red = sum(1 for r, g, b in area.getdata() if r > 150 and g < 70 and b < 110)
+        red = sum(1 for r, g, b in zip(*[iter(area.tobytes())] * 3) if r > 150 and g < 70 and b < 110)
         assert red > 200, "the labelled cursor is not visible"
         under = ctypes.windll.user32.WindowFromPoint(wintypes.POINT(445, 445))
         pid = wintypes.DWORD()

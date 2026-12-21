@@ -165,14 +165,21 @@ async def _anthropic(agent: dict, system: str, prompt: str, schema: dict, image:
         raise ProviderError(f"{agent['name']} returned HTTP {exc.status_code}: {exc.message[:300]}") from exc
     except anthropic.APIConnectionError as exc:
         raise ProviderError(f"Could not reach {agent['name']}.") from exc
-    except anthropic.AnthropicError as exc:  # e.g. no credentials found at all
-        raise ProviderError(f"{agent['name']} has no API key. Add one in Agents, or set ANTHROPIC_API_KEY.") from exc
+    except TypeError as exc:
+        if "authentication" not in str(exc):
+            raise
+        raise _no_claude_key(agent) from exc
     if response.stop_reason == "refusal":
         raise ProviderError(f"{agent['name']} declined this request.")
     if response.stop_reason != "end_turn":
         raise InvalidAction(f"No usable answer ({response.stop_reason}).")
     text = next((b.text for b in reversed(response.content) if b.type == "text"), "")
     return Reply(extract_json(text), response.usage.input_tokens, response.usage.output_tokens)
+
+
+def _no_claude_key(agent: dict) -> ProviderError:
+    """The SDK reports missing credentials as a bare TypeError; say what to do instead."""
+    return ProviderError(f"{agent['name']} has no API key. Add one in Agents, or set {agent.get('envVarName') or 'ANTHROPIC_API_KEY'}.")
 
 
 def _with_schema(system: str, schema: dict) -> str:
@@ -244,7 +251,18 @@ async def check(agent: dict) -> tuple[str, str]:
             import anthropic
 
             async with anthropic.AsyncAnthropic(api_key=get_key(agent), timeout=15, max_retries=0) as client:
-                await client.models.retrieve(agent["model"])
+                try:
+                    await client.models.retrieve(agent["model"])
+                except TypeError as exc:
+                    if "authentication" not in str(exc):
+                        raise
+                    raise _no_claude_key(agent) from exc
+                except anthropic.AuthenticationError:
+                    return "error", "The API key was rejected."
+                except anthropic.NotFoundError:
+                    return "error", f"'{agent['model']}' is not available for this key."
+                except anthropic.APIConnectionError:
+                    return "offline", "Could not connect to Anthropic."
             return "ready", f"Key accepted, {agent['model']} is available."
         timeout = aiohttp.ClientTimeout(total=15)
         async with aiohttp.ClientSession(timeout=timeout, headers=_headers(agent)) as session:

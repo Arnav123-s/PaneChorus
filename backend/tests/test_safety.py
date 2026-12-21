@@ -48,6 +48,23 @@ def test_clicks_are_classified_by_the_real_element_name(name, category):
     assert classify(action, element_name=name, element_type="Button", process="app.exe").category == category
 
 
+def test_plain_buttons_are_judged_by_the_dialog_around_them():
+    yes = Action("click", element=1)
+    warning = "notes.txt already exists. Do you want to replace it?"
+    assert classify(yes, element_name="Yes", process="notepad.exe", window_text=warning).category == "file_delete"
+    assert classify(Action("press_keys", target="enter"), process="notepad.exe", window_text=warning).category == "file_delete"
+    assert classify(yes, element_name="OK", process="notepad.exe", window_text="Page setup").category == "none"
+    assert classify(yes, element_name="Bold", process="notepad.exe", window_text=warning).category == "none"
+
+
+def test_opening_files_and_running_things_is_reviewed():
+    click = Action("click", element=1)
+    assert classify(click, element_name="setup", element_type="ListItem", process="explorer.exe").category == "admin_shell"
+    assert classify(click, element_name="OK", element_type="Button", process="explorer.exe").category == "admin_shell"
+    assert classify(click, element_name="Run", process="app.exe").category == "admin_shell"
+    assert classify(click, element_name="Format", element_type="MenuItem", process="notepad.exe").category == "none"
+
+
 def test_keys_depend_on_the_window():
     assert classify(Action("press_keys", target="ctrl+s"), process="notepad.exe").category == "none"
     assert classify(Action("press_keys", target="Enter"), process="msedge.exe").category == "external_message"

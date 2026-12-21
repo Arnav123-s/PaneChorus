@@ -432,6 +432,7 @@ class Engine:
             element_name=element.name if element else "",
             element_type=element.type if element else "",
             task_text=task.text,
+            window_text=" ".join(e.name for e in task.snapshot.elements if e.type == "Text")[:4000] if task.snapshot else "",
         )
         if risk is SAFE and action.action == "write_text" and element:
             existing = element.value.strip()

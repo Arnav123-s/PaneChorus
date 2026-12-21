@@ -6,7 +6,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from fakes import step
 from panechorus import providers, secrets_store
-from panechorus.actions import ACTION_SCHEMA
+from panechorus.actions import ACTION_SCHEMA, InvalidAction
 from panechorus.providers import ProviderError
 from panechorus.server import PORTS, create_app
 from panechorus.store import Store
@@ -79,13 +79,15 @@ async def test_openai_compatible_request_and_errors(monkeypatch):
 
     async def complete(request):
         seen.append((request.headers["Authorization"], await request.json()))
-        if request.query.get("fail"):
-            return web.json_response({"error": {"message": "nope"}}, status=404)
         return web.json_response({"choices": [{"message": {"content": '{"action":"wait"}'}}], "usage": {"prompt_tokens": 7, "completion_tokens": 3}})
 
     app = web.Application()
     app.router.add_post("/v1/chat/completions", complete)
-    app.router.add_post("/bad/chat/completions", lambda r: web.json_response({}, status=404))
+
+    async def missing(_request):
+        return web.json_response({}, status=404)
+
+    app.router.add_post("/bad/chat/completions", missing)
     async with TestServer(app) as server:
         agent = {"id": "a", "name": "A", "provider": "openai_compatible", "model": "m", "endpoint": str(server.make_url("/v1")), "supportsVision": False}
         reply = await providers.ask(agent, "sys", "hello", ACTION_SCHEMA, b"img")
@@ -119,3 +121,47 @@ def test_settings_survive_restart_and_damaged_files_are_kept(tmp_path):
     store.path.write_text("{broken")
     assert Store(tmp_path).data["policy"]["confirmFileDelete"] is True
     assert (tmp_path / "state.corrupt.json").exists()
+
+
+async def test_claude_request_and_refusal(monkeypatch):
+    replies = [("end_turn", '{"action":"wait"}'), ("refusal", ""), ("max_tokens", "{")]
+    seen = []
+
+    async def messages(request):
+        seen.append((request.headers.copy(), await request.json()))
+        reason, text = replies[len(seen) - 1]
+        return web.json_response({
+            "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-6", "stop_reason": reason,
+            "stop_sequence": None, "content": [{"type": "text", "text": text}], "usage": {"input_tokens": 9, "output_tokens": 4},
+        })
+
+    app = web.Application()
+    app.router.add_post("/v1/messages", messages)
+    agent = {"id": "c", "name": "Claude", "provider": "anthropic", "model": "claude-opus-5-6", "envVarName": "TEST_CLAUDE_KEY", "supportsVision": True}
+    async with TestServer(app) as server:
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", str(server.make_url("")).rstrip("/"))
+        monkeypatch.setenv("TEST_CLAUDE_KEY", "k")
+        reply = await providers.ask(agent, "sys", "hello", ACTION_SCHEMA, b"img")
+        assert reply.data == {"action": "wait"} and reply.tokens == 13
+        headers, body = seen[0]
+        assert "k" in (headers.get("X-Api-Key"), headers.get("Authorization", "").removeprefix("Bearer ")) and "server-side-fallback-2026-07-01" in headers["anthropic-beta"]
+        assert body["fallbacks"] == "default" and body["output_config"]["format"]["type"] == "json_schema"
+        assert [part["type"] for part in body["messages"][0]["content"]] == ["image", "text"]
+        with pytest.raises(ProviderError, match="declined"):
+            await providers.ask(agent, "sys", "hello", ACTION_SCHEMA)
+        with pytest.raises(InvalidAction):
+            await providers.ask(agent, "sys", "hello", ACTION_SCHEMA)
+
+
+async def test_claude_without_a_key_says_so(monkeypatch, tmp_path):
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(providers, "get_key", lambda _agent: None)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9")
+    agent = {"id": "c", "name": "Claude", "provider": "anthropic", "model": "claude-opus-5-6"}
+    with pytest.raises(ProviderError, match="has no API key"):
+        await providers.ask(agent, "sys", "hello", ACTION_SCHEMA)
+    status, message = await providers.check(agent)
+    assert status == "unconfigured" and "API key" in message
