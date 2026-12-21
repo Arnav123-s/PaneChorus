@@ -17,7 +17,7 @@ from ctypes import wintypes
 
 from PIL import Image
 
-from panechorus.desktop import DesktopError
+from panechorus.desktop import DesktopError, PointerOverride
 from panechorus.desktop.windows import WindowsDesktop
 from panechorus.overlay import Overlay
 
@@ -64,6 +64,31 @@ def test_background_writing_leaves_the_mouse_alone(desktop, notepad):
     point = wintypes.POINT()
     ctypes.windll.user32.GetCursorPos(ctypes.byref(point))
     assert (point.x, point.y) == (5, 5)
+
+
+def test_user_can_take_the_mouse_back(desktop, notepad):
+    user32 = ctypes.windll.user32
+    user32.SetCursorPos(5, 5)
+    pushed = []
+
+    def push():
+        point = wintypes.POINT(5, 5)
+        deadline = time.monotonic() + 20
+        while (point.x, point.y) == (5, 5) and time.monotonic() < deadline:
+            time.sleep(0.01)
+            user32.GetCursorPos(ctypes.byref(point))
+        time.sleep(0.3)
+        user32.mouse_event(0x0001, 150, 120, 0, 0)
+        pushed.append(True)
+
+    thread = threading.Thread(target=push)
+    thread.start()
+    index = editor(desktop, notepad).index
+    with pytest.raises(PointerOverride):
+        desktop.click("t", index, True, 28)
+    thread.join()
+    assert pushed
+    assert "real mouse" in desktop.click("t", index, True, 28)  # works again once the mouse is let go
 
 
 def test_keys_reach_the_right_window(desktop, notepad):

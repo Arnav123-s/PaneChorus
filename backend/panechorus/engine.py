@@ -138,6 +138,8 @@ class Task:
     started: float = field(default_factory=time.time)
     started_iso: str = field(default_factory=now_iso)
     written: set[str] = field(default_factory=set)
+    commands: set[str] = field(default_factory=set)  # finished without an error
+    blocked: set[str] = field(default_factory=set)  # had no effect just now, so not offered next
     resume: asyncio.Event = field(default_factory=asyncio.Event)
     runner: asyncio.Task | None = None
 
@@ -313,6 +315,7 @@ class Engine:
                 task.summary = action.text.strip() or action.thought or "Done."
                 return
 
+            task.blocked.clear()
             repeats[action.signature()] = repeats.get(action.signature(), 0) + 1
             if repeats[action.signature()] > 3:
                 task.status, task.summary = "failed", "Stopped: the agent kept repeating the same step."
@@ -334,11 +337,12 @@ class Engine:
         image = None
         task.snapshot = None
         if task.agent["permissions"].get("readScreen"):
-            windows = [w for w in await self.in_background(self.desktop.windows) if not self._claimed(w.handle, task)]
-            lines.append("<screen>")
             mine = task.window.handle if task.window else 0
-            names = [f"w{i}={w.title[:70]!r} ({w.process}{', yours' if w.handle == mine else ''})" for i, w in enumerate(windows, 1)]
-            lines.append("Windows: " + ("; ".join(names) or "none"))
+            windows = [w for w in await self.in_background(self.desktop.windows)
+                       if w.handle != mine and not self._claimed(w.handle, task)]
+            lines.append("<screen>")
+            names = [f"w{i}={w.title[:70]!r} ({w.process})" for i, w in enumerate(windows, 1)]
+            lines.append("Other windows: " + ("; ".join(names) or "none"))
             if task.window:
                 try:
                     task.snapshot = await self._on_ui(self.desktop.snapshot, task.window.handle, task.id)
@@ -367,8 +371,8 @@ class Engine:
         """The actions that can work on the current screen."""
         windows: list[Window] = getattr(task, "windows", [])
         elements = task.snapshot.elements if task.snapshot else []
-        impossible = set()
-        if not any(task.window is None or w.handle != task.window.handle for w in windows):
+        impossible = set(task.blocked)
+        if not windows:
             impossible.add("focus_window")
         if not elements:
             impossible.add("click")
@@ -392,11 +396,17 @@ class Engine:
             task.status, task.summary = "failed", f"{task.agent['name']} is not allowed to act on the desktop."
             return False
 
+        risk = self._risk(task, action, element)
+        no_effect = ""
         if action.action == "write_text" and _plain(element.value) == _plain(action.text) != "":
-            self._add_step(task, action, SAFE, "completed", "It already contains exactly this text. Do not write it again.", element)
+            no_effect = "It already contains exactly this text. Do not write it again."
+        elif action.action == "run_powershell" and risk is not SAFE and action.target in task.commands:
+            no_effect = "This command already ran, see above. Do not run it again."
+        if no_effect:
+            self._add_step(task, action, SAFE, "completed", no_effect, element)
+            task.blocked.add(action.action)
             return True
 
-        risk = self._risk(task, action, element)
         step = self._add_step(task, action, risk, "active", "", element)
         self._point(task, element, guide=task.mode == "guide")
 
@@ -488,8 +498,6 @@ class Engine:
             if not match or not 1 <= int(match[1]) <= len(windows):
                 raise DesktopError("There is no such window. Use an id from the list, such as w1.")
             chosen = windows[int(match[1]) - 1]
-            if task.window and chosen.handle == task.window.handle:
-                raise DesktopError("You are already working in that window. Choose a different action.")
             if self._claimed(chosen.handle, task):
                 raise DesktopError("Another agent is using that window.")
             task.window = chosen
@@ -498,7 +506,9 @@ class Engine:
             await asyncio.sleep(1.5)
             return "Waited."
         if kind == "run_powershell":
-            return await self.in_background(self.desktop.run_powershell, action.target, task.id)
+            output = await self.in_background(self.desktop.run_powershell, action.target, task.id)
+            task.commands.add(action.target)
+            return output
         if task.window is None:
             raise DesktopError("Open or focus a window first.")
         if kind == "click":

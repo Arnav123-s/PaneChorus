@@ -48,6 +48,7 @@ kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 CREATE_NO_WINDOW = 0x08000000
 WM_SETTEXT = 0x000C
 GA_ROOT = 2
+GLIDE_STEPS = 45
 MAX_ELEMENTS = 90
 MAX_VISITED = 1500
 OWN_TITLE = "PaneChorus"
@@ -295,10 +296,12 @@ class WindowsDesktop:
         if int(under or 0) != handle:
             raise DesktopError("Another window is covering that element.")
         start = _cursor()
-        for step in range(1, 16):
-            want = (round(start[0] + (x - start[0]) * step / 15), round(start[1] + (y - start[1]) * step / 15))
+        # About a second, so the user can see where the pointer is going and take it back.
+        for step in range(1, GLIDE_STEPS + 1):
+            part = step / GLIDE_STEPS
+            want = (round(start[0] + (x - start[0]) * part), round(start[1] + (y - start[1]) * part))
             user32.SetCursorPos(*want)
-            time.sleep(0.015)
+            time.sleep(0.02)
             now = _cursor()
             if abs(now[0] - want[0]) + abs(now[1] - want[1]) >= override_px:
                 raise PointerOverride("You moved the mouse, so the agent stopped using it.")

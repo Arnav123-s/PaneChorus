@@ -276,17 +276,18 @@ class Demo:
         self.say("5. Control mode: the agent uses the real mouse. We grab the mouse halfway to take over.")
         self.give("Qwen", "Open Calculator, then click the button 7, then finish", "Control")
 
-        def grab():
-            steps = last_tasks(1)[0]["steps"]
-            return any(s["action"] == "click" and s["status"] == "active" for s in steps)
+        def cursor() -> tuple[int, int]:
+            point = wintypes.POINT()
+            user32.GetCursorPos(ctypes.byref(point))
+            return point.x, point.y
 
-        paused = None
-        if wait_for(grab, 150):
-            deadline = time.monotonic() + 25
-            while time.monotonic() < deadline and not paused:  # someone keeps pushing the mouse
-                user32.mouse_event(0x0001, -70, 45, 0, 0)
-                time.sleep(0.1)
-                paused = last_tasks(1)[0]["status"] == "paused"
+        rest = cursor()
+        deadline = time.monotonic() + 150
+        while cursor() == rest and time.monotonic() < deadline:  # the agent has not started moving it yet
+            time.sleep(0.02)
+        time.sleep(0.35)
+        user32.mouse_event(0x0001, -160, 120, 0, 0)  # our hand on the mouse
+        paused = wait_for(lambda: last_tasks(1)[0]["status"] == "paused", 10)
         report("Moving the mouse pauses the agent", bool(paused), story(last_tasks(1)))
         if paused:
             self.say("The agent noticed the mouse moving and paused. We let go and press Resume.", 4)

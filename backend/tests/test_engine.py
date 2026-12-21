@@ -182,8 +182,8 @@ async def test_team_and_review(make_engine, desktop, until):
 
 async def test_models_are_steered_away_from_dead_ends(make_engine, desktop, until):
     engine = make_engine(agent_ollama=[
-        step("open_app", "notepad"), step("focus_window", "w1"), step("write_text", element=1, text="Hi"),
-        step("write_text", element=1, text="Hi"),
+        step("open_app", "notepad"), step("write_text", element=1, text="Hi"), step("write_text", element=1, text="Hi"),
+        step("wait"),
     ])
     offered = []
     answer = engine.ask
@@ -194,8 +194,18 @@ async def test_models_are_steered_away_from_dead_ends(make_engine, desktop, unti
 
     engine.ask = watch
     task = engine.start_task("agent-ollama", "Write Hi")
-    await until(done(task))
+    await until(done(task), 6)
     assert "write_text" not in offered[0] and "press_keys" not in offered[0] and "run_powershell" in offered[0]
-    assert "write_text" in offered[1] and "focus_window" not in offered[1]  # its own window is the only one
-    assert [s["status"] for s in task.steps] == ["completed", "failed", "completed", "completed"]
+    assert "write_text" in offered[1] and "focus_window" not in offered[1]  # there is no other window
     assert desktop.calls.count(("write_text", "Hi")) == 1  # the same text is not written twice
+    assert "write_text" not in offered[3] and "write_text" in offered[4]  # not offered for one turn after that
+
+
+async def test_a_risky_command_that_worked_is_not_asked_again(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("run_powershell", "Remove-Item x"), step("run_powershell", "Remove-Item x")])
+    task = engine.start_task("agent-ollama", "Remove x")
+    await until(lambda: engine.approvals)
+    engine.decide(next(iter(engine.approvals)), True)
+    await until(done(task))
+    assert desktop.calls == [("run_powershell", "Remove-Item x")]
+    assert task.approvals == 1 and "already ran" in task.steps[1]["result"]
