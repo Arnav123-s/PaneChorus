@@ -1,0 +1,6 @@
+{
+  "name": "OpenDive",
+  "description": "A multi-agent Windows 10 and 11 desktop studio where models from any provider, local runtime, or subscription collaborate in a shared room and work side-by-side with labeled virtual cursors, user permissions, and low-latency DXGI/UIA bridge scripts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
