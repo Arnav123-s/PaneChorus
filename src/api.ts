@@ -35,6 +35,12 @@ export async function fetchScreen(signal: AbortSignal): Promise<Blob> {
   return response.blob();
 }
 
+export async function fetchPicture(taskId: string): Promise<Blob> {
+  const response = await fetch(`/api/tasks/${taskId}/picture.png`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error('That picture is not there any more.');
+  return response.blob();
+}
+
 export async function sendSound(sound: Int16Array): Promise<{ text: string; owner: boolean | null }> {
   const response = await fetch('/api/voice/hear', {
     method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' }, body: sound.slice().buffer,

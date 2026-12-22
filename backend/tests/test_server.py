@@ -54,6 +54,20 @@ async def test_task_approval_over_http_and_websocket(client, until):
     assert (await client.post(f"/api/approvals/{approval}", json={"approve": True}, headers=AUTH)).status == 400
 
 
+async def test_a_drawing_can_be_seen_and_taken_back(client, until):
+    path = "/api/tasks/nothing/picture.png"
+    assert (await client.get(path)).status == 401 and (await client.get(path, headers=AUTH)).status == 400
+    assert (await client.post("/api/tasks/nothing/undo", headers=AUTH, json={})).status == 400
+    task = client.engine.start_task("agent-ollama", "Draw a sunset")
+    client.engine.ask.answers["agent-ollama"] = [step("draw", "sunset", text="sky\nsun 50 40 10"), step("finish", text="Done.")]
+    await until(lambda: task.status in ("completed", "failed"))
+    picture = await client.get(f"/api/tasks/{task.id}/picture.png", headers=AUTH)
+    assert picture.status == 200 and picture.content_type == "image/png" and task.public()["changes"]
+    answer = await client.post(f"/api/tasks/{task.id}/undo", headers=AUTH, json={})
+    assert answer.status == 200 and (await answer.json())["result"].startswith("Took back")
+    assert not task.picture.exists() and (await client.get(f"/api/tasks/{task.id}/picture.png", headers=AUTH)).status == 400
+
+
 async def test_settings_and_agents_are_validated(client):
     put = lambda path, data: client.put(path, json=data, headers=AUTH)  # noqa: E731
     assert (await put("/api/settings", {"policy": {"confirmFileDelete": "no"}})).status == 400

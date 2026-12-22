@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         model: ["qwen2.5:1.5b", "qwen2.5:3b", "qwen2.5:7b", "llama3.2:1b", "llama3.2:3b", "qwen3:1.7b", "qwen3:4b", "qwen3.5:2b", "qwen3.5:4b",
-                "granite4:1b", "granite4:3b", "gemma3:4b", "gemma4:e2b", "ministral-3:3b", "phi4-mini", "smollm2:1.7b"]
+                "granite4:1b", "granite4:3b", "gemma3:4b", "gemma4:e2b", "ministral-3:3b", "phi4-mini", "smollm2:1.7b", "nemotron-3-nano:4b"]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

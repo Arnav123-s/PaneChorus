@@ -99,6 +99,12 @@ export interface AgentTask {
   partners: string[];
   /** The agent it asks for permission right now, else empty. */
   asking: string;
+  /** The parts of a longer task, in order. Empty when there is only one. */
+  plan: { text: string; done: boolean }[];
+  /** The file name of the last picture that it drew, else empty. */
+  picture: string;
+  /** How many changes to files and the wallpaper can be taken back. */
+  changes: number;
 }
 
 export type TaskSource = 'command' | 'team' | 'proactive' | 'group_chat' | 'other_app';

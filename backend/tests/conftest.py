@@ -1,9 +1,11 @@
 import asyncio
+from pathlib import Path
 
 import pytest
 
 from fakes import FakeDesktop, FakeOverlay, Script
 from panechorus.engine import Engine
+from panechorus.files import PLACES, Files
 from panechorus.store import Store
 
 
@@ -17,6 +19,11 @@ def make_engine(tmp_path, desktop):
     def make(**answers):
         engine = Engine(Store(tmp_path), desktop, FakeOverlay(), Script(**answers))
         engine.store.data["settings"]["byHand"] = False  # only takes time here; it has tests of its own
+        engine.shortcuts = False  # here a model answers every step; test_big_tasks.py has the short ways
+        home = tmp_path / "home"
+        engine.toolbox.files = Files({place: home / place for place in PLACES}, recycle=lambda path: Path(path).rename(home / "bin" / Path(path).name))
+        for name in (*PLACES, "bin"):
+            (home / name).mkdir(parents=True, exist_ok=True)
         for agent in engine.store.agents:
             agent["lastStatus"] = "ready"
         return engine

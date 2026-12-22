@@ -124,6 +124,19 @@ async def control(request):
     return ok()
 
 
+@routes.post("/api/tasks/{id}/undo")
+async def undo(request):
+    return web.json_response({"result": await request.app[ENGINE].undo_task(request.match_info["id"])})
+
+
+@routes.get("/api/tasks/{id}/picture.png")
+async def picture(request):
+    task = request.app[ENGINE].tasks.get(request.match_info["id"])
+    if not task or not task.picture or not task.picture.is_file():
+        raise EngineError("That picture is not there any more.")
+    return web.FileResponse(task.picture)
+
+
 @routes.post("/api/stop-all")
 async def stop_all(request):
     request.app[ENGINE].stop_all()

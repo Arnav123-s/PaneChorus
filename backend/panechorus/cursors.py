@@ -10,6 +10,7 @@ import functools
 import math
 import random
 import time
+from typing import Any
 
 from PIL import Image, ImageColor, ImageDraw, ImageOps
 
@@ -211,6 +212,7 @@ class Pointers:
 
     def __init__(self) -> None:
         self._goals: dict[str, tuple[tuple[int, int], float]] = {}
+        self._easels: dict[str, int] = {}
         self._menus: dict[str, int] = {}  # who has a menu open, and where: agents can do so side by side
         self.area: tuple[int, int, int, int, float] | None = None  # left, top, right and bottom without the taskbar, and the scale
 
@@ -247,6 +249,21 @@ class Pointers:
     def close_menu(self, agent_id: str) -> None:
         if self._menus.pop(agent_id, None) is not None:
             self._queue.put(("menu", agent_id, None, 0, 0))
+
+    def easel(self, agent_id: str, picture: Any) -> tuple[int, int] | None:
+        """Show a picture while an agent draws it, or take it away. Returns where its top left corner is."""
+        key = f"easel {agent_id}"
+        if picture is None or not self.area:
+            if self._easels.pop(agent_id, None) is not None:
+                self._queue.put(("menu", key, None, 0, 0))
+            return None
+        left, top, right, bottom, scale = self.area
+        place = self._easels.setdefault(agent_id, next(n for n in range(99) if n not in self._easels.values()))
+        gap = round(12 * scale)
+        x = max(right - (picture.width + gap) * (1 + place % max((right - left) // (picture.width + gap), 1)), left)
+        y = max(bottom - picture.height - gap, top)
+        self._queue.put(("menu", key, picture, x, y))
+        return x, y
 
     def hide(self, agent_id: str, cheer: bool = False) -> None:
         """``cheer``: its task is done, so it is happy for a moment before it goes."""

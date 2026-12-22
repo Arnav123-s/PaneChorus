@@ -162,7 +162,7 @@ export function plainStep(step: Pick<TaskStep, 'title'>): string {
 export function plainSummary(task: Pick<AgentTask, 'status' | 'summary' | 'steps'>): string {
   const last = task.steps[task.steps.length - 1];
   if (task.status !== 'completed' || !last || task.summary !== `${last.title}: ${last.result}`) return task.summary;
-  return last.action === 'run_command' && last.result.trim() ? last.result : 'All done!';
+  return ['run_command', 'look_up', 'read_page', 'read_file', 'list_folder'].includes(last.action) && last.result.trim() ? last.result : 'All done!';
 }
 
 export function doingNow(task: Pick<AgentTask, 'status' | 'steps' | 'pausedBy' | 'window' | 'asking'>): string {

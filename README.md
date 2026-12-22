@@ -12,6 +12,8 @@ Several AI agents working on your Windows 10 or 11 PC or Linux desktop, each wit
 - **Your look**: seven themes with their own meadow, light, dark or like your computer, three text sizes and the time of day, under Settings.
 - **A desktop of its own**: choose per agent whether it works on your desktop, on one of its own, or on one that agents share, like the virtual desktops of Windows and the workspaces of Linux. Apps it opens go there while you stay where you are. On the home page you go and look with one click, and back with another. Apps you already had open stay on yours. If only your real mouse or keyboard can do a step, and you lend them, the window comes to you for that step. Windows has no official way to do this from a program: where it does not work, as in a Wayland session, agents work on your desktop and the app says so.
 - **Work you can follow**: a pet walks to a small menu, types the name of the app, presses it, and then writes bit by bit. PaneChorus does this itself, so it costs no tokens, and it takes neither your mouse nor your keyboard (the Start menu of the system would). If somebody else writes in the same place meanwhile, the agent stops and looks again. Settings, *Work by hand*, switches it off.
+- **Bigger tasks**: give several steps in one sentence, such as “Make a folder called Trip, draw a sunset over the sea, set it as my wallpaper, then look up the Eiffel Tower on Wikipedia and write a short summary in Notepad”. You see the parts as a checklist. Besides using windows, agents can tidy, move and save files, draw pictures from simple shapes on a small easel that you can watch, change the wallpaper, look things up on Wikipedia and read public web pages. **Undo changes** on a finished task takes back what it did to your files and the wallpaper; what you changed since then stays.
+- **Quick on small computers**: for a small local model, PaneChorus splits a task itself, does the parts you spelled out without asking the model at all, and asks one short question for a text or a picture instead of showing it the whole screen. Services with an account plan for themselves and get a short description of the same tools.
 - **Voice, if you want it**: an extra that you download under Settings (42 MB for English) and can remove again without a trace; without it, nothing listens. Press the microphone and say a task, also with the name of an agent (“Mochi, open Calculator”), or “Pause everyone”. It stops by itself when you do, and a short sentence is text in a fraction of a second on a plain 4-core processor. Your voice stays on your computer, unless you choose your browser or a service with an API key (OpenAI, Gemini, Groq). It can learn your voice and ignore other people: in a test with 40 people it knew the right one 99% of the time and took a stranger for them 0.3% of the time. A recording can fool it, so a risky step can never be allowed by voice. Agents can answer out loud, each in its own tone. One switch turns all of it off for good.
 - **Pause**: stop one agent, or all of them, and let them go on later. The others keep working.
 - **In the background**: agents keep working when you cover or minimize their window. Windows itself puts minimized Store apps, such as Settings, to sleep; cover those instead.
@@ -77,6 +79,8 @@ The service decides what is risky from what is really on screen. The model's opi
 
 - Deleting, replacing your text, running commands, sending things out and changing system settings wait for your approval, in every mode.
 - You can rank your agents (head agent, manager, sub-manager, helper), also across subscriptions. A higher one leads lower ones, and may answer the kinds of requests that you tick for its rank under Settings. At first that is only system settings, for managers and head agents. What it does not know, payments, passwords, sign-ins, long texts and the app's own files still come to you. Every answer is in the chat. A model can be wrong or be tricked, so only hand over what you can undo.
+- Files: agents only reach Desktop, Documents, Downloads, Pictures, Music and Videos, without hidden files. Nothing is ever replaced, programs and scripts cannot be saved, and deleting asks first and goes to the recycle bin. Moving files or changing the wallpaper without being asked to needs your OK, and so does reading a file you did not mention if its text would leave your computer.
+- Web pages are read without your cookies or sign-ins, only from the public internet, and only from sites that you named or links on those pages. Anything else asks first.
 - A command (PowerShell on Windows, bash on Linux) runs without asking only if every part is on a short read-only list.
 - If the screen changes while you decide, the approved click is cancelled.
 - Agents cannot see or click PaneChorus, and cannot fill in password fields.
@@ -85,6 +89,10 @@ The service decides what is risky from what is really on screen. The model's opi
 - The service listens on 127.0.0.1 only and needs a secret that changes on every start.
 
 Limits: no access to windows running as administrator, UAC prompts or the lock screen. Risk detection looks at English button names, so on a system in another language, use “Show me how” for anything sensitive. What an agent reads is sent to that agent's provider; with a local model it stays on your PC.
+
+## Going back
+
+If a newer version works worse for you, the version of [53c35cd](https://github.com/Arnav123-s/PaneChorus/tree/53c35cd) passed every check on Windows and Linux: `git switch --detach 53c35cd`, then start it from source.
 
 ## Develop
 

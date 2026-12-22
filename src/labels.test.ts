@@ -50,6 +50,7 @@ test('steps and results are told in everyday words', () => {
   assert.equal(plainSummary({ status: 'completed', summary: 'Open paint: Opened it.', steps: [step] }), 'All done!');
   assert.equal(plainSummary({ status: 'completed', summary: '128 times 46 is 5888.', steps: [step] }), '128 times 46 is 5888.');
   assert.equal(plainSummary({ status: 'completed', summary: 'Run a command: 12 GB free', steps: [{ ...step, action: 'run_command', title: 'Run a command', result: '12 GB free' }] }), '12 GB free');
+  assert.equal(plainSummary({ status: 'completed', summary: 'Look up Paris: A city.', steps: [{ ...step, action: 'look_up', title: 'Look up Paris', result: 'A city.' }] }), 'A city.');
   assert.equal(plainSummary({ status: 'failed', summary: 'Open paint: Opened it.', steps: [step] }), 'Open paint: Opened it.');
 });
 

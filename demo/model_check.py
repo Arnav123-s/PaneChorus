@@ -21,9 +21,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend" / "tests")]
 
 from fakes import FakeDesktop  # noqa: E402
-from panechorus import providers  # noqa: E402
+from panechorus import drawing, providers, reading, wallpaper  # noqa: E402
 from panechorus.actions import FINISHED_SCHEMA  # noqa: E402
 from panechorus.engine import FINISHED_SYSTEM, Engine, all_done, finished_question  # noqa: E402
+from panechorus.files import PLACES, Files  # noqa: E402
 from panechorus.overlay import NullOverlay  # noqa: E402
 from panechorus.store import Store  # noqa: E402
 
@@ -83,6 +84,30 @@ def about_teamwork(text: str) -> bool:
     return len(text) > 25 and bool(re.search(r"team|together|we |our |unit|hand in hand|side by side", text, re.I))
 
 
+TOWER = (  # the same facts for every model, whatever Wikipedia says today
+    "Eiffel Tower\nThe Eiffel Tower is a wrought-iron lattice tower on the Champ de Mars in Paris, France. It is named after the engineer Gustave Eiffel, "
+    "whose company designed and built the tower from 1887 to 1889. The tower is 330 metres tall, about the same height as an 81-storey building."
+)
+
+
+def drew(*kinds: str):
+    """The right things are in the picture, and they are where such things belong."""
+    def good(desk, task) -> bool:
+        lines = next((s["text"] for s in desk.drawn), "")
+        shapes = {s.kind: s for s in drawing.parse(lines)} if lines else {}
+        return bool(task.picture) and set(kinds) <= set(shapes) and 2 < len(shapes)
+    return good
+
+
+def tripped(desk, task) -> bool:
+    saved = desk.home / "Documents" / "packing.txt"
+    return (desk.home / "Desktop" / "Trip").is_dir() and saved.is_file() and all(w in saved.read_text("utf-8").lower() for w in ("sock", "hat"))
+
+
+def tidied(desk, task) -> bool:
+    return all((desk.home / "Downloads" / place).is_file() for place in ("Pictures/a.jpg", "Documents/b.pdf", "Music/c.mp3")) and "calculator" in task.apps.values()
+
+
 CASES = [
     ("Open Notepad and write a shopping list with milk, eggs and bread", "co_work", said("milk", "eggs", "bread")),
     ("Open Notepad and write the sentence: Hello from the second agent", "co_work", said("hello from the second agent")),
@@ -95,7 +120,37 @@ CASES = [
     ("Open the text editor and write a short to-do list for today", "co_work", lambda desk, task: any(len(t) > 15 for t in desk.texts())),
     ("Write a two-line poem about teamwork.", "co_work", lambda desk, task: any(about_teamwork(t) for t in desk.texts())),  # as offered in a chat
     ("Open Notepad, write Hello, then open Calculator", "co_work", lambda desk, task: said("hello")(desk, task) and "calculator" in task.apps.values()),
+    # From here on: several kinds of work in one sentence.
+    ("Make a folder called Trip on my desktop, write a packing list with socks and hats, then save it as packing in Documents", "co_work", tripped),
+    ("Draw a sunset over the sea and set it as my wallpaper", "co_work", lambda desk, task: drew("sun", "sea")(desk, task) and desk.wallpaper == str(task.picture)),
+    ("Draw a house with a tree next to it", "co_work", drew("house", "tree")),
+    ("Look up the Eiffel Tower on Wikipedia, then write a short summary in Notepad", "co_work", said("eiffel", "pari")),
+    ("Tidy up my downloads folder, then open Calculator", "co_work", tidied),
 ]
+
+
+def prepare(engine: Engine, desk: Desk, home: Path) -> None:
+    """Folders of its own, a wallpaper that only exists here, and an encyclopedia with one page."""
+    desk.home, desk.drawn, desk.wallpaper = home, [], ""
+    for place in PLACES:
+        (home / place).mkdir(parents=True)
+    for name in ("a.jpg", "b.pdf", "c.mp3"):
+        (home / "Downloads" / name).write_text("x")
+    engine.toolbox.files = Files({place: home / place for place in PLACES}, recycle=lambda path: Path(path).unlink())
+
+    async def look_up(_words):
+        return TOWER, {}
+
+    def show(path) -> None:
+        desk.wallpaper = str(path)
+
+    draw = engine.toolbox._draw
+
+    async def watched(task, name, text):
+        desk.drawn.insert(0, {"name": name, "text": text})
+        return await draw(task, name, text)
+
+    reading.look_up, wallpaper.change, wallpaper.current, engine.toolbox._draw = look_up, show, lambda: "", watched
 
 
 async def run(folder: Path, name: str, text: str, mode: str, good) -> bool:
@@ -106,6 +161,7 @@ async def run(folder: Path, name: str, text: str, mode: str, good) -> bool:
     desk.add("Performance Options", "systempropertiesperformance.exe", [("Button", "OK", "")])
     desk.add("shared-notes.txt - Notepad", "notepad.exe", list(EDITOR))
     engine = Engine(store, desk, NullOverlay(), providers.ask)
+    prepare(engine, desk, folder / "home")
     started = time.monotonic()
     task = engine.start_task("agent-ollama", text, mode)
     while task in engine.running() and time.monotonic() - started < 150:
@@ -116,6 +172,8 @@ async def run(folder: Path, name: str, text: str, mode: str, good) -> bool:
     await engine.close()
     passed = not late and task.status == "completed" and bool(good(desk, task))
     print(f"{'PASS' if passed else 'FAIL'} {name}: {text} -> {task.status} in {time.monotonic() - started:.0f} s, {len(task.steps)} steps: {task.summary[:120]!r}")
+    if desk.drawn:
+        print("     " + desk.drawn[0]["text"].replace("\n", "; ")[:400])
     for step in task.steps if not passed or len(task.steps) > 3 else []:
         print(f"     {step['title']} [{step['status']}] {step['result'][:110]}")
     print("", end="", flush=True)

@@ -94,6 +94,12 @@ def top_windows() -> list[tuple[int, str, str]]:
     return found
 
 
+def wallpaper() -> str:
+    path = ctypes.create_unicode_buffer(1024)
+    user32.SystemParametersInfoW(0x0073, 1024, path, 0)
+    return path.value
+
+
 def arrange_windows(stop: threading.Event) -> None:
     """Move each newly opened window to a free place on the right of the app."""
     seen = {w[0] for w in top_windows()}
@@ -342,7 +348,7 @@ class Demo:
         """Pause one of two agents, minimize its window, and let it go on behind the scenes."""
         self.go("Home")
         self.say("3. We pause one agent. The other one goes on.")
-        self.give("Qwen", "Open Notepad and write: Written in the background")
+        self.give("Qwen", "Open Notepad and write a thank-you note to a neighbour who fed my cat")  # its own words, so there is time to pause it
         opened = wait_for(lambda: any(s["action"] == "open_app" and s["status"] == "completed" for s in last_tasks(1)[0]["steps"]), 120)
         self.page.get_by_role("button", name="Pause Qwen").click()
         paused = opened and wait_for(lambda: last_tasks(1)[0]["status"] == "paused", 120)
@@ -361,7 +367,7 @@ class Demo:
         done = wait_for(lambda: last_tasks(2)[0]["status"] in DONE, 200)
         hidden = bool(window) and bool(user32.IsIconic(wintypes.HWND(window)))
         text = dict(notepads()).get(window, "")
-        report("An agent works in a minimized window", bool(done) and hidden and "written in the background" in text.lower(),
+        report("An agent works in a minimized window", bool(done) and hidden and "thank" in text.lower(),
                f"{story(last_tasks(2))}\nStill minimized: {hidden}. Its Notepad contains: {text!r}")
         self.say("It is done, and the window never popped up. I open it to check.", 1)
         user32.ShowWindow(wintypes.HWND(window), 4)
@@ -379,10 +385,9 @@ class Demo:
         def holds(task: dict) -> bool:
             return "shared-notes" in task["window"]
 
-        self.give("Qwen", task + "Qwen brings the drinks")
+        self.give("Qwen", task.removesuffix(": ") + " one short sentence about me bringing the drinks")
         # Paused as soon as it has the window, so that the two really need it at the same time.
         held = wait_for(lambda: holds(last_tasks(1)[0]) or last_tasks(1)[0]["status"] in DONE, 120) and holds(last_tasks(1)[0])
-        time.sleep(2)
         api("POST", f"/agents/{last_tasks(1)[0]['agentId']}/pause", {"paused": True})
         self.give("Llama", task + "Llama brings the cake")
         asked = held and wait_for(lambda: last_tasks(1)[0]["status"] == "waiting" or holds(last_tasks(1)[0]), 120)
@@ -392,7 +397,7 @@ class Demo:
         wait_for(lambda: keep_input() or all(t["status"] in DONE for t in last_tasks(2)), 240)
         tasks = last_tasks(2)
         said = [f"{m['senderName']} to {m['to']}: {m['text']}" for m in api("GET", "/state")["messages"] if m.get("to")]
-        both = [text for text in notepad_texts() if "brings the drinks" in text and "brings the cake" in text]
+        both = [text for text in notepad_texts() if "drinks" in text and "brings the cake" in text]
         together = not any("when you are done" in line for line in said)  # taking turns is not a solution here
         report("Agents that need the same document agree, and both write in it", bool(asked and both) and together and len(said) >= 2 and all(t["status"] == "completed" for t in tasks),
                story(tasks) + "\n" + "\n".join(said) + f"\nThe document contains: {both or notepad_texts()}")
@@ -478,9 +483,39 @@ class Demo:
         report("The agent clicks with the real mouse after Resume", clicked, story(tasks))
         time.sleep(3)
 
+    def big_task(self) -> None:
+        """Several kinds of work in one sentence, then everything back with one button."""
+        self.say("8. One sentence, many steps: a folder, a drawing, my wallpaper, Wikipedia and a text. The other agent tidies my downloads.")
+        desktop, downloads = Path.home() / "Desktop", Path.home() / "Downloads"
+        for folder in (desktop, downloads):
+            folder.mkdir(exist_ok=True)
+        mine = {"holiday.jpg": "Pictures", "bill.pdf": "Documents", "song.mp3": "Music"}
+        for name in mine:
+            (downloads / name).write_text("Test file for the demo.")
+        self.give("Llama", "Make a folder called Trip on my desktop, draw a sunset over the sea, set it as my wallpaper, "
+                           "then look up the Eiffel Tower on Wikipedia and write a short summary in Notepad")
+        self.give("Qwen", "Tidy up my downloads folder")
+        done = finished(2, 300)
+        found = [t for t in notepad_texts() if t.strip()]
+        pictures = list((Path.home() / "Pictures" / "PaneChorus").glob("*.png"))
+        shown = wallpaper()
+        good = all(t["status"] == "completed" for t in done) and (desktop / "Trip").is_dir() and len(pictures) == 1 and pictures[0].name in shown
+        good &= any("eiffel" in t.lower() and len(t) > 60 for t in found)
+        report("One task with five different steps", good, f"{story(done[:1])}\nPictures: {pictures}\nWallpaper: {shown}\nThe editors contain: {found}")
+        tidy = all((downloads / kind / name).is_file() for name, kind in mine.items())
+        report("An agent tidies a folder", tidy, f"{story(done[1:])}\n{sorted(str(p.relative_to(downloads)) for p in downloads.rglob('*'))}")
+        self.say("Done. The drawing is my wallpaper now, and the summary comes from Wikipedia.", 7)
+        self.say("And if I do not like it: Undo changes takes back what they did to my files.", 1)
+        for _ in range(2):
+            self.page.get_by_role("button", name="Undo changes").first.click()
+            time.sleep(2)
+        back = all((downloads / name).is_file() for name in mine) and not (desktop / "Trip").exists() and not any(p.exists() for p in pictures)
+        report("Undo brings the files back to where they were", back, f"{sorted(p.name for p in downloads.iterdir())}, Trip: {(desktop / 'Trip').exists()}, pictures: {pictures and pictures[0].exists()}\nWallpaper: {wallpaper()}")
+        time.sleep(3)
+
     def history(self) -> None:
         self.go("History")
-        self.say("8. Every task is recorded with its real steps, results, time and tokens.", 3)
+        self.say("9. Every task is recorded with its real steps, results, time and tokens.", 3)
         self.page.locator("tbody button").last.click()
         time.sleep(5)
         self.page.get_by_role("dialog").get_by_label("Close").click()
@@ -559,7 +594,7 @@ def main() -> None:
             # Only from here on, so that it cannot move the app itself while its title is still loading.
             threading.Thread(target=arrange_windows, args=(stop,), daemon=True).start()
             threading.Thread(target=watch_the_pc, args=(stop,), daemon=True).start()
-            for scene in (demo.agents, demo.parallel, demo.pause_and_background, demo.clash, demo.approval, demo.chat, demo.control, demo.history):
+            for scene in (demo.agents, demo.parallel, demo.pause_and_background, demo.clash, demo.approval, demo.chat, demo.control, demo.big_task, demo.history):
                 try:
                     reset()
                     scene()

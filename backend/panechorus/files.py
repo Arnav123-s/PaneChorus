@@ -53,9 +53,11 @@ def _known_folders() -> dict[str, Path]:
                 except OSError:
                     continue
     elif shutil.which("xdg-user-dir"):
+        from .desktop.linux import _clean_env
+
         for place in PLACES:
             key = "DOWNLOAD" if place == "Downloads" else place.upper()
-            path = subprocess.run(["xdg-user-dir", key], capture_output=True, text=True, timeout=5).stdout.strip()
+            path = subprocess.run(["xdg-user-dir", key], capture_output=True, text=True, timeout=5, env=_clean_env()).stdout.strip()
             if path and Path(path) != home:  # it answers with the home folder if there is none
                 found[place] = Path(path)
     return {place: found.get(place, home / place) for place in PLACES}

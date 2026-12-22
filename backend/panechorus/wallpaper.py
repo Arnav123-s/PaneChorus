@@ -16,7 +16,9 @@ class WallpaperError(RuntimeError):
 
 
 def _run(*command: str) -> str:
-    done = subprocess.run(command, capture_output=True, text=True, timeout=15)
+    from .desktop.linux import _clean_env
+
+    done = subprocess.run(command, capture_output=True, text=True, timeout=15, env=_clean_env())
     if done.returncode:
         raise WallpaperError(f"The wallpaper could not be changed: {(done.stderr or done.stdout).strip()[:200] or command[0]}")
     return done.stdout.strip()

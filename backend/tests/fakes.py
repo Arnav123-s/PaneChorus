@@ -109,6 +109,7 @@ class FakeOverlay:
         self.shown: list[tuple[str, str]] = []  # what the pointers did, and the word they carried
         self.labels: list[str] = []
         self.card, self.answer = None, None
+        self.easels: list = []
         self.menus: list[tuple[str, bool] | None] = []
 
     def show(self, agent_id, *rest):
@@ -120,6 +121,10 @@ class FakeOverlay:
     def menu(self, agent_id, by, color, apps, typed, pressed=False):
         self.menus.append((typed, pressed))
         return (10, 10, 200, 40), (10, 50, 200, 70)
+
+    def easel(self, agent_id, picture):
+        self.easels.append(picture and picture.size)
+        return (1000, 500) if picture else None
 
     def close_menu(self, agent_id):
         self.menus.append(None)

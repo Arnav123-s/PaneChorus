@@ -1,9 +1,9 @@
 import {
   Ban, Calculator, Check, ChevronDown, Crown, CircleAlert, CircleCheck, CircleHelp, HardDrive, Lightbulb, Loader2, Monitor, MousePointer2,
-  MousePointerBan, Pause, Pencil, Play, Sparkles, Square, Users, X,
+  MousePointerBan, Pause, Pencil, Play, Sparkles, Square, Undo2, Users, X,
 } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
-import { fetchScreen, send, type Run } from '../api';
+import { fetchPicture, fetchScreen, send, type Run } from '../api';
 import { doingNow, isActive, MODE_LABELS, moodOf, plainStep, plainSummary, originOf, RANK_LABELS, TASK_STATUS, teamsOf } from '../labels';
 import type { AgentProfile, AgentTask, DesktopMode, StudioState } from '../types';
 import { Buddy, Team } from './Buddy';
@@ -38,7 +38,7 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
   const together = chosen === 'all' && share && canShare;
   const tasks = [...state.tasks].reverse();
   // Who rests is in the meadow. Only who works, or sleeps until you wake it, gets a card.
-  const team = state.agents.filter((a) => (a.paused && a.lastStatus === 'ready') || state.tasks.some((t) => t.agentId === a.id && isActive(t)));
+  const team = state.agents.filter((a) => ((a.paused || a.showPointer === false) && a.lastStatus === 'ready') || state.tasks.some((t) => t.agentId === a.id && isActive(t)));
 
   const field = useRef<HTMLDivElement>(null);
   const moods = new Map(ready.map((a) => [a.id, moodOf(tasks.find((t) => t.agentId === a.id && isActive(t)), a)]));
@@ -231,7 +231,7 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
               Nothing to do yet. What you start appears here, step by step.
             </p>
           )}
-          {tasks.map((task) => <TaskCard key={task.id} task={task} />)}
+          {tasks.map((task) => <TaskCard key={task.id} task={task} run={run} />)}
         </div>
         <div className="xl:col-span-7 space-y-5 min-w-0">
           <LiveScreen available={state.desktopAvailable} />
@@ -386,7 +386,28 @@ const STEP_ICON = {
   stopped: <Square className="h-4.5 w-4.5 text-slate-500" />,
 };
 
-function TaskCard({ task }: { task: AgentTask }) {
+/** What an agent drew. Asked for with the secret, so it cannot be a plain address in the page. */
+function Drawing({ task }: { task: AgentTask }) {
+  const [source, setSource] = useState('');
+  useEffect(() => {
+    let gone = false;
+    let url = '';
+    fetchPicture(task.id).then((blob) => {
+      if (gone) return;
+      url = URL.createObjectURL(blob);
+      setSource(url);
+    }).catch(() => setSource('')); // it was moved, renamed or taken back
+    return () => {
+      gone = true;
+      URL.revokeObjectURL(url);
+    };
+  }, [task.id, task.picture, task.changes]);
+  return source ? <img src={source} alt={`${task.agentName} drew: ${task.picture.replace(/\.png$/, '')}`} className="pop-in mt-3 w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-700" /> : null;
+}
+
+function TaskCard({ task, run }: { task: AgentTask; run: Run }) {
+  const [undoing, setUndoing] = useState(false);
+  const [undone, setUndone] = useState('');
   const [details, setDetails] = useState(false);
   const status = TASK_STATUS[task.status];
   const active = isActive(task);
@@ -404,6 +425,22 @@ function TaskCard({ task }: { task: AgentTask }) {
           <p className="mt-0.5 text-base break-words">{task.task}</p>
         </div>
       </div>
+      {task.plan.length > 0 && (
+        <ul aria-label="Plan" className="mt-3 flex flex-wrap gap-1.5">
+          {task.plan.map((part, n) => {
+            const now = active && !part.done && (n === 0 || task.plan[n - 1].done);
+            return (
+              <li key={n} className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${
+                part.done ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-900 dark:text-emerald-200'
+                  : now ? 'bg-brand/15 text-slate-900 dark:text-slate-100 ring-1 ring-brand' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}>
+                {part.done && <Check className="h-3.5 w-3.5 shrink-0" />}
+                <span className="truncate">{part.text}</span>
+                <span className="sr-only">{part.done ? ' (done)' : now ? ' (now)' : ''}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {!details && task.steps.length > 0 && (
         <ol className="mt-3 ml-1 space-y-2">
           {task.steps.filter((s) => s.action !== 'wait').map((step) => (
@@ -418,6 +455,7 @@ function TaskCard({ task }: { task: AgentTask }) {
         </ol>
       )}
       {details && <StepList steps={task.steps} />}
+      {task.picture && <Drawing task={task} />}
       {!active && task.summary && (
         <p className={`mt-3 rounded-xl px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words ${
           task.status === 'completed' ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200' : 'bg-slate-100 dark:bg-slate-800'
@@ -425,6 +463,20 @@ function TaskCard({ task }: { task: AgentTask }) {
           {details ? task.summary : plainSummary(task)}
         </p>
       )}
+      {!active && task.changes > 0 && (
+        <Button
+          className="mt-3"
+          disabled={undoing}
+          onClick={async () => {
+            setUndoing(true);
+            await run(send('POST', `/tasks/${task.id}/undo`).then((answer) => setUndone((answer as { result: string }).result)));
+            setUndoing(false);
+          }}
+        >
+          <Undo2 className="h-4 w-4" /> Undo changes
+        </Button>
+      )}
+      {undone && <p role="status" className="mt-3 text-sm text-slate-600 dark:text-slate-300 break-words">{undone}</p>}
       {task.steps.length > 0 && (
         <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
           <button type="button" aria-expanded={details} onClick={() => setDetails((d) => !d)} className="inline-flex items-center gap-1 py-1 font-medium hover:underline">

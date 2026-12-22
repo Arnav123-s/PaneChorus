@@ -1,6 +1,7 @@
 aiohttp>=3.10,<4
 anthropic>=2,<3
 keyring>=25,<26
+Send2Trash>=1.8,<3
 Pillow>=11
 mss>=10,<11 ; sys_platform != "darwin"
 uiautomation>=2.0.29,<3 ; sys_platform == "win32"

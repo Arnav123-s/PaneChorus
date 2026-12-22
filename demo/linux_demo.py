@@ -100,6 +100,12 @@ def texts() -> dict[str, str]:
     return dict(json.loads(done.stdout)) if done.returncode == 0 else {"could not read": done.stderr[-300:]}
 
 
+def wallpaper() -> str:
+    """What the desktop really shows, from the tool that this small desktop uses for it."""
+    saved = Path.home() / ".fehbg"
+    return saved.read_text().splitlines()[-1] if saved.exists() and "_XROOTPMAP_ID" in subprocess.run(["xprop", "-root"], capture_output=True, text=True, check=False).stdout else ""
+
+
 def arrange_windows(stop: threading.Event) -> None:
     """Move each newly opened window to a free place on the right of the app."""
     seen, slot = set(), 0
@@ -295,10 +301,10 @@ class Demo:
         try:
             self.give("Qwen", "Open Notepad and write a shopping list with milk, eggs and bread")
             self.give("Llama", "Open Notepad and write the sentence: Hello from the second agent")
-            me.start()  # while the agents still think about their first step
             both = wait_for(lambda: sum(t["status"] in ("thinking", "acting") for t in tasks(2)) == 2, 20)
+            me.start()  # while the agents still do their first step
             done = finished(2)
-            time.sleep(3)
+            wait_for(lambda: len(me.typed) > 100, 20)  # they can be faster than my sentence
             kept, detail = me.finish()
         finally:
             me.close()
@@ -312,7 +318,7 @@ class Demo:
 
     def pointers(self) -> None:
         self.say("2. Like live pointers in Google Slides: hide or show the pointer of one agent. The agent works on either way.")
-        self.give("Qwen", "Open Notepad and write the sentence: My pointer can be hidden")
+        self.give("Qwen", "Open Notepad and write a thank-you note to a neighbour who fed my cat")  # its own words, so there is time to hide it
 
         def drawn() -> bool:
             """Whether this agent's color is on the part of the screen where its editor is."""
@@ -335,7 +341,7 @@ class Demo:
         done = finished(1)
         found = texts()
         report("A pointer can be hidden and shown while its agent works on",
-               bool(before) and hidden and again and running and done[0]["status"] == "completed" and any("my pointer can be hidden" in t.lower() for t in found.values()),
+               bool(before) and hidden and again and running and done[0]["status"] == "completed" and any("thank" in t.lower() for t in found.values()),
                f"Seen: {bool(before)}, hidden: {hidden}, back: {again}, still running meanwhile: {running}\n{story(done)}\n{found}")
         time.sleep(2)
 
@@ -349,7 +355,7 @@ class Demo:
         def holds(shown: dict) -> bool:
             return "shared-notes" in shown["window"]
 
-        self.give("Qwen", task + "Qwen brings the drinks")
+        self.give("Qwen", task.removesuffix(": ") + " one short sentence about me bringing the drinks")
         held = wait_for(lambda: holds(tasks(1)[0]) or tasks(1)[0]["status"] in DONE, 120) and holds(tasks(1)[0])
         # Paused as soon as it has the window, so that the two really need it at the same time.
         api("POST", f"/agents/{tasks(1)[0]['agentId']}/pause", {"paused": True})
@@ -361,7 +367,7 @@ class Demo:
         done = finished(2)
         said = [f"{m['senderName']} to {m['to']}: {m['text']}" for m in api("GET", "/state")["messages"] if m.get("to")]
         found = texts()
-        both = any("brings the drinks" in t and "brings the cake" in t for t in found.values())
+        both = any("drinks" in t and "brings the cake" in t for t in found.values())
         report("Agents that need the same document agree, and both write in it", bool(asked) and both and len(said) >= 2 and not any("when you are done" in line for line in said) and all(t["status"] == "completed" for t in done),
                story(done) + "\n" + "\n".join(said) + f"\n{found}")
         self.say("Both texts are in the document, and nobody's text was lost.", 5)
@@ -433,7 +439,7 @@ class Demo:
 
     def background(self) -> None:
         self.say("6. An agent also works on in a window that is minimized.")
-        self.give("Llama", "Open Notepad and write: Written in the background")
+        self.give("Llama", "Open Notepad and write a thank-you note to a neighbour who fed my cat")
         opened = wait_for(lambda: any(s["action"] == "open_app" and s["status"] == "completed" for s in tasks(1)[0]["steps"]), 120)
         api("POST", f"/agents/{tasks(1)[0]['agentId']}/pause", {"paused": True})
         window = (editors() or [""])[-1]
@@ -443,11 +449,42 @@ class Demo:
         done = finished(1)
         hidden = bool(window) and window not in editors()
         found = texts()
-        report("An agent works in a minimized window", bool(opened) and hidden and done[0]["status"] == "completed" and any("written in the background" in t.lower() for t in found.values()),
+        report("An agent works in a minimized window", bool(opened) and hidden and done[0]["status"] == "completed" and any("thank" in t.lower() for t in found.values()),
                f"Still minimized: {hidden}\n{story(done)}\n{found}")
         self.say("Done, and the window never popped up. I open it to check.", 1)
         xdo("windowmap", window, "windowactivate", window)
         time.sleep(4)
+
+    def big_task(self) -> None:
+        """Several kinds of work in one sentence, then everything back with one button."""
+        self.say("7. One sentence, many steps: a folder, a drawing, my wallpaper, Wikipedia and a text. The other agent tidies my downloads.")
+        desktop, downloads = Path.home() / "Desktop", Path.home() / "Downloads"
+        for folder in (desktop, downloads):
+            folder.mkdir(exist_ok=True)
+        mine = {"holiday.jpg": "Pictures", "bill.pdf": "Documents", "song.mp3": "Music"}
+        for name in mine:
+            (downloads / name).write_text("Test file for the demo.")
+        self.give("Llama", "Make a folder called Trip on my desktop, draw a sunset over the sea, set it as my wallpaper, "
+                           "then look up the Eiffel Tower on Wikipedia and write a short summary in Notepad")
+        self.give("Qwen", "Tidy up my downloads folder")
+        done = finished(2, 300)
+        found = list(texts().values())
+        pictures = list((Path.home() / "Pictures" / "PaneChorus").glob("*.png"))
+        shown = wallpaper()
+        good = all(t["status"] == "completed" for t in done) and (desktop / "Trip").is_dir() and len(pictures) == 1 and pictures[0].name in shown
+        good &= any("eiffel" in t.lower() and len(t) > 60 for t in found)
+        report("One task with five different steps", good, f"{story(done[:1])}\nPictures: {pictures}\nWallpaper: {shown}\nThe editors contain: {found}")
+        tidy = all((downloads / kind / name).is_file() for name, kind in mine.items())
+        report("An agent tidies a folder", tidy, f"{story(done[1:])}\n{sorted(str(p.relative_to(downloads)) for p in downloads.rglob('*'))}")
+        self.say("Done. The drawing is my wallpaper now, and the summary comes from Wikipedia.", 7)
+        self.say("And if I do not like it: Undo changes takes back what they did to my files.", 1)
+        for _ in range(2):
+            self.page.get_by_role("button", name="Undo changes").first.click()
+            time.sleep(2)
+        back = all((downloads / name).is_file() for name in mine) and not (desktop / "Trip").exists() and not any(p.exists() for p in pictures)
+        report("Undo brings the files back to where they were", back, f"{sorted(p.name for p in downloads.iterdir())}, Trip: {(desktop / 'Trip').exists()}, pictures: {pictures and pictures[0].exists()}\nWallpaper: {wallpaper()}")
+        time.sleep(3)
+
         self.say("End of the demo.", 2)
 
 
@@ -455,6 +492,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--only", default="", help="names of scenes, with commas, to try just those")
     options = parser.parse_args()
     out = Path(options.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -510,7 +548,9 @@ def main() -> None:
             page.get_by_label("Task").wait_for(timeout=30_000)
             threading.Thread(target=arrange_windows, args=(stop,), daemon=True).start()
             demo = Demo(page, out)
-            for scene in (demo.parallel, demo.pointers, demo.together, demo.permission, demo.ranks, demo.background):
+            for scene in (demo.parallel, demo.pointers, demo.together, demo.permission, demo.ranks, demo.background, demo.big_task):
+                if options.only and scene.__name__ not in options.only.split(","):
+                    continue
                 try:
                     api("POST", "/stop-all")
                     api("POST", "/agents/all/pause", {"paused": False})

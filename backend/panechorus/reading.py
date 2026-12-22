@@ -134,7 +134,8 @@ async def _get(url: str) -> tuple[str, str, str]:
                             break
                     return str(answer.url), answer.content_type, data.decode(answer.get_encoding() if answer.charset else "utf-8", "replace")
     except (aiohttp.ClientError, OSError, asyncio.TimeoutError, LookupError) as exc:
-        raise ReadError(f"The page could not be read ({exc or type(exc).__name__}).") from exc
+        why = getattr(exc, "os_error", None) or exc  # what went wrong, without the words of the library around it
+        raise ReadError(f"The page could not be read ({str(why) or type(why).__name__}).") from exc
     raise ReadError("The page sends the reader on and on.")
 
 

@@ -254,13 +254,13 @@ class _Painter:
         self.pen.text((x, y), words, font=_font(min(size, self.h // 4)), fill=s.color or "black", anchor="mm", stroke_width=max(size // 24, 1), stroke_fill=_mix(s.color or "black", "white" if s.color in ("", "black", "navy") else "black", 0.8))
 
 
-def draw(shapes: list[Shape], size: tuple[int, int] = SIZE, paper: str = "#fbf6ea") -> Iterator[tuple[Shape, Callable[[], Image.Image]]]:
+def draw(shapes: list[Shape], size: tuple[int, int] = SIZE, paper: str = "#fbf6ea") -> Iterator[tuple[Shape, Callable[..., Image.Image]]]:
     """Paint one shape after the other, so that the user can watch. Each time: what was painted, and how to get the picture so far."""
     canvas = Image.new("RGB", (size[0] * 3 // 2, size[1] * 3 // 2), paper)  # larger, because the edges get smooth when it shrinks
     painter = _Painter(canvas)
     for shape in shapes:
         painter.paint(shape)
-        yield shape, lambda: canvas.resize(size, Image.Resampling.LANCZOS)
+        yield shape, lambda at=size: canvas.resize(at, Image.Resampling.LANCZOS)
 
 
 def picture(text: str, size: tuple[int, int] = SIZE) -> Image.Image:
