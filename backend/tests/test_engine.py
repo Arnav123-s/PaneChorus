@@ -444,7 +444,7 @@ async def test_a_local_model_is_not_offered_the_app_it_has_open(make_engine, des
         return await answer(agent, system, prompt, schema, image)
 
     engine.ask = ask
-    await until(done(engine.start_task("agent-ollama", "Write a poem")))
+    await until(done(engine.start_task("agent-ollama", "Draw a tree")))
     assert "notepad" in offered[0][0] and "notepad" not in offered[1][0] and "paint" in offered[1][0]
     assert "- Opened notepad." in checks[0]
     await until(done(engine.start_task("agent-ollama", "Run this PowerShell command: Get-Date")))
@@ -1123,6 +1123,21 @@ async def test_a_small_model_goes_on_after_an_answer_that_was_cut_off(make_engin
     assert "fail" in offered[1] and "fail" not in offered[2]
     assert free[:4] == [0, 0, 0.6, 0]  # the same question again would only give the same answer
     assert not {"finish", "fail", "wait"} & set(offered[3])  # it said that it was done, with nothing written
+
+
+async def test_a_small_model_stays_in_the_editor_that_it_chose(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("write_text", element=1, text="Together")])
+    offered, answer = [], engine.ask
+
+    async def watch(agent, system, prompt, schema, image=None):
+        if "anyOf" in schema:
+            offered.append([v["properties"]["action"]["enum"][0] for v in schema["anyOf"]])
+        return await answer(agent, system, prompt, schema, image)
+
+    engine.ask = watch
+    engine.start_task("agent-ollama", "Write a two-line poem about teamwork.")
+    await until(lambda: ("write_text", "Together") in desktop.calls)
+    assert "open_app" in offered[0] and "open_app" not in offered[1] and "write_text" in offered[1]
 
 
 def test_there_is_always_something_to_answer():

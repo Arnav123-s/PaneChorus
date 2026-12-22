@@ -848,6 +848,8 @@ class Engine:
         named = named_apps(text)
         if not named and ((re.search(r"\b(?:powershell|bash|shell command|this command)\b", text) and not task.commands) or re.search(r"\b(?:switch|window)\b", text)):
             return []
+        if not named and Engine._only_writes(task) and task.window and task.window.handle in task.apps and any(_takes_much_text(e) for e in (task.snapshot.elements if task.snapshot else [])):
+            return []  # it opened an editor, so that is the place. Or they open one app after the other
         open_now = {task.apps[w.handle] for w in getattr(task, "windows", []) if w.handle in task.apps}
         if task.window:
             open_now.add(task.apps.get(task.window.handle, ""))
