@@ -26,6 +26,7 @@ class FakeDesktop:
         self.memory_is_low = False
         self.single_window = ""
         self.rooms = None
+        self.pages: set[int] = set()  # browser windows that take keys without the user's keyboard
         self.aliases = {"calc": "calculator"}
 
     def add(self, title: str, process: str, elements: list[tuple[str, str, str]]) -> int:
@@ -57,8 +58,17 @@ class FakeDesktop:
         handle = self.add(f"Untitled - {name.title()}", f"{name}.exe", [("Document", "Text editor", ""), ("Button", "Close", "")])
         return self.open[handle]["window"]
 
-    def open_url(self, url, agents=frozenset()):
+    def types_quietly(self, handle):
+        return handle in self.pages
+
+    def scroll(self, handle, where, words=""):
+        self.calls.append(("scroll", where, words))
+        return f"Scrolled {where}."
+
+    def open_url(self, url, agents=frozenset(), window=0):
         self.calls.append(("open_url", url))
+        if window in self.pages:
+            return self.open[window]["window"]
         return self.open[self.add(url, "msedge.exe", [])]["window"]
 
     def click(self, owner, index, real_mouse, override_px, borrow=False):
@@ -80,7 +90,7 @@ class FakeDesktop:
         return f"Wrote {len(text)} characters."
 
     def press_keys(self, handle, keys, borrow=False):
-        if not borrow:
+        if not borrow and handle not in self.pages:
             raise NeedsInput("Pressing keys needs your real keyboard.")
         self.calls.append(("press_keys", keys))
         return f"Pressed {keys}."

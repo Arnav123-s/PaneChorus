@@ -49,6 +49,7 @@ _SYSTEM = re.compile(
     r"\b(install|uninstall|allow|enable|disable|turn o(?:n|ff)|restart|shut ?down|reset|run anyway|unblock|apply)\b", re.I
 )
 
+_SEARCH = re.compile(r"\b(?:search|find|filter|look up)\b", re.I)
 _RUN = re.compile(r"^(run|execute|start as)\b", re.I)
 # Buttons that say nothing by themselves: what they do is in the dialog around them.
 _CONFIRM = re.compile(r"^&?(yes|yes to all|ok|continue|next|finish|confirm|proceed|accept|agree|i agree|open)$", re.I)
@@ -159,6 +160,8 @@ def classify(
         if parts & {"win", "super", "f4"} or {"alt", "f2"} <= parts or ("alt" in parts and parts & {"ctrl", "control"}):
             return Risk("system_config", "Uses a system or close-window shortcut.")
         if "enter" in parts or "return" in parts:
+            if process in BROWSERS and _SEARCH.search(name) and not _SEND.search(name):
+                return SAFE  # ``name`` is the field that it just wrote into
             if process in BROWSERS | MAIL_AND_CHAT:
                 return Risk("external_message", "Enter can submit a form or send a message here.")
             if process in FILE_MANAGERS:
@@ -184,6 +187,8 @@ def classify(
         if _RUN.search(name):
             return Risk("admin_shell", f'Clicks "{name}".')
         by_name = _by_words(name, "Clicks")
+        if element_type == "Hyperlink" and process in BROWSERS and by_name is not SAFE and _by_words(re.sub(r"\binstall\b", "", name, flags=re.I), "Clicks") is SAFE:
+            by_name = SAFE  # a page about how to install something. Nothing runs from there without asking
         if by_name is not SAFE:
             return by_name
         if _CONFIRM.search(name):

@@ -18,6 +18,7 @@ ACTIONS = (
     "click",
     "write_text",
     "press_keys",
+    "scroll",
     "run_command",
     "message_agent",
     "list_folder",
@@ -42,7 +43,7 @@ CAN_BE_LAST = ("click", "write_text", "press_keys", "open_app", "open_url", "sav
 ACTION_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "thought": {"type": "string", "description": "One short sentence: why this is the next step."},
+        "thought": {"type": "string", "description": "One short sentence: why this is the next step. Also facts from the screen that you need later."},
         "action": {"type": "string", "enum": list(ACTIONS)},
         "target": {
             "type": "string",
@@ -79,7 +80,7 @@ def exact_schema(actions: list[str], apps: list[str], windows: list[int], agents
         "message_agent": {"target": {"type": "string", "enum": agents}, "text": some},
         "click": {"element": {"type": "string", "enum": elements}},
         "write_text": {"element": {"type": "string", "enum": fields}, "text": some},
-        "open_url": {"target": some}, "press_keys": {"target": some}, "run_command": {"target": {"type": "string", "enum": [command]} if command else some},
+        "open_url": {"target": some}, "press_keys": {"target": some}, "scroll": {"target": {"type": "string", "enum": ["down", "up", "top", "bottom"]}, "text": {"type": "string"}}, "run_command": {"target": {"type": "string", "enum": [command]} if command else some},
         "finish": {"text": some}, "fail": {"text": some},
         **{name: {"target": some} for name in ("list_folder", "read_file", "make_folder", "delete_file", "set_wallpaper", "look_up", "read_page")},
         **{name: {"target": some, "text": some} for name in ("save_file", "move_file", "copy_file", "draw")},
@@ -163,7 +164,7 @@ def parse_action(data: dict[str, Any]) -> Action:
 
     action = Action(
         action=name,
-        thought=str(data.get("thought") or "").strip()[:300],
+        thought=str(data.get("thought") or "").strip()[:600],
         target=str(data.get("target") or "").strip(),
         element=element,
         text=str(data.get("text") or ""),
@@ -171,6 +172,11 @@ def parse_action(data: dict[str, Any]) -> Action:
     )
     if name == "run_command" and not action.target and action.text.strip():
         action.target, action.text = action.text.strip(), ""  # common small-model slip
+    if name == "scroll":
+        where = action.target.lower()
+        if where not in ("down", "up", "top", "bottom"):  # the words can be in either place
+            action.text, where = action.text.strip() or (action.target if where not in ("find", "to", "page") else ""), "down"
+        action.target = where
     if name == "draw" and not action.target:
         action.target = "drawing"
     if name not in ("click", "write_text", "wait", "finish", "fail") and not action.target:

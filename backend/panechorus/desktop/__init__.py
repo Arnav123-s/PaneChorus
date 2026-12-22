@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -17,6 +18,11 @@ class NeedsInput(DesktopError):
 
 class PointerOverride(RuntimeError):
     """The user moved the mouse while an agent was using it."""
+
+
+def is_web_address(url: str) -> bool:
+    """It goes to the browser as one argument and never through a shell, so "&" and "%" are fine."""
+    return bool(re.fullmatch(r"https?://[\w.~-]+(?::\d+)?(?:[/?#][^\s\"<>^|`\\{}]*)?", url, re.I | re.A)) and len(url) <= 2000
 
 
 @dataclass
@@ -42,6 +48,8 @@ class Snapshot:
     window: Window
     elements: list[Element] = field(default_factory=list)
     truncated: bool = False
+    above: bool = False  # a page goes on there, see Desktop.scroll
+    below: bool = False
 
 
 class Desktop(Protocol):
@@ -57,7 +65,9 @@ class Desktop(Protocol):
     def idle_ms(self) -> int: ...  # since the user last touched the mouse or keyboard
     def snapshot(self, handle: int, owner: str) -> Snapshot: ...
     def open_app(self, name: str, folder: str = "", agents: frozenset[int] = frozenset()) -> Window: ...
-    def open_url(self, url: str, agents: frozenset[int] = frozenset()) -> Window: ...
+    def open_url(self, url: str, agents: frozenset[int] = frozenset(), window: int = 0) -> Window: ...
+    def scroll(self, handle: int, where: str, words: str = "") -> str: ...
+    def types_quietly(self, handle: int) -> bool: ...  # it takes keys without the user's keyboard
     def click(self, owner: str, index: int, real_mouse: bool, override_px: int, borrow: bool = False) -> str: ...
     def write_text(self, owner: str, index: int, text: str, borrow: bool = False) -> str: ...
     def press_keys(self, handle: int, keys: str, borrow: bool = False) -> str: ...

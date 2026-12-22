@@ -1,0 +1,96 @@
+"""Agents in a real browser window on Windows: a small website and Edge or Chrome."""
+
+import subprocess
+import sys
+import threading
+import time
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+if sys.platform != "win32":
+    pytest.skip("needs a real Windows desktop", allow_module_level=True)
+
+from shop import Shop
+
+from panechorus.desktop import DesktopError
+from panechorus.desktop import windows as windows_module
+from panechorus.desktop.windows import WindowsDesktop
+
+
+@pytest.fixture
+def shop():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Shop)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+@pytest.fixture
+def desktop(tmp_path, monkeypatch):
+    """A browser with nothing from other tests and without its welcome page."""
+    program = windows_module._browser()
+    monkeypatch.setattr(windows_module, "WHILE_COVERED", [*windows_module.WHILE_COVERED, f"--user-data-dir={tmp_path}\\profile", "--no-first-run", "--no-default-browser-check", "--test-type"])
+    desktop = WindowsDesktop()
+    before = {w.handle for w in desktop.windows()}
+    print("Browser:", program)
+    yield desktop
+    for window in desktop.windows():
+        if window.handle not in before:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(windows_module._pid(window.handle))], capture_output=True)
+
+
+def see(desktop, window):
+    return desktop.snapshot(window.handle, "t")
+
+
+def names(desktop, window):
+    return [e.name for e in see(desktop, window).elements]
+
+
+def find(desktop, window, kind, name):
+    elements = see(desktop, window).elements
+    return next((e.index for e in elements if e.type == kind and e.name == name), None) or pytest.fail(f"No {kind} {name!r} in {[(e.type, e.name) for e in elements]}")
+
+
+@pytest.mark.parametrize("covered", [False, True])
+def test_an_agent_uses_a_website(desktop, shop, covered):
+    window = desktop.open_url(shop)
+    seen = [(e.type, e.name) for e in see(desktop, window).elements]
+    assert ("Edit", "Search") in seen and ("Button", "Go") in seen and ("Text", "We sell kites: from 12 €") in seen
+    if covered:
+        cover = subprocess.Popen([sys.executable, "-c", "import tkinter; r = tkinter.Tk(); r.title('Cover'); r.state('zoomed'); r.attributes('-topmost', True); r.mainloop()"])
+        time.sleep(2)
+    try:
+        front = windows_module._front()
+        desktop.write_text("t", find(desktop, window, "Edit", "Search"), "red kite")
+        desktop.press_keys(window.handle, "enter")
+        first = see(desktop, window)
+        shown = [e.name for e in first.elements]
+        assert first.window.title.startswith("red kite by price") and "red kite number 1" in shown and "red kite number 60" not in shown
+        assert first.below and not first.above
+        desktop.scroll(window.handle, "down")
+        assert "red kite number 1" not in names(desktop, window)
+        desktop.scroll(window.handle, "down", "kite number 40")
+        assert "red kite number 40" in names(desktop, window)
+        with pytest.raises(DesktopError, match="not on this page"):
+            desktop.scroll(window.handle, "down", "blue whale")
+        desktop.scroll(window.handle, "bottom")
+        last = see(desktop, window)
+        assert last.above and not last.below and "end of the page" in desktop.scroll(window.handle, "down")
+        desktop.click("t", find(desktop, window, "Hyperlink", "red kite number 60"), False, 28)
+        assert "All about red kite 60" in names(desktop, window)
+        desktop.press_keys(window.handle, "alt+left")
+        assert see(desktop, window).window.title.startswith("red kite by price")
+        again = desktop.open_url(f"{shop}/search?q=big%20ball&sort=size", frozenset(), window.handle)
+        assert see(desktop, again).window.title.startswith("big ball by size") and again.handle == window.handle
+        assert windows_module._front() == front or not covered
+    finally:
+        if covered:
+            cover.kill()
+
+
+def test_only_plain_addresses_open(desktop):
+    for address in ("javascript:alert(1)", "file:///C:/Windows/system32/calc.exe", "https://a.example/\nx", 'https://a.example/"x', "https://user:word@a.example/"):
+        with pytest.raises(DesktopError, match="plain"):
+            desktop.open_url(address)

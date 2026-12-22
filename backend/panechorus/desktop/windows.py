@@ -26,10 +26,12 @@ from typing import Callable, Iterator
 
 import mss
 import uiautomation as auto
+import winreg
 from PIL import Image
 
-from ..safety import TERMINALS
-from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window
+from ..safety import BROWSERS, TERMINALS
+from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address
+from .pages import on_lines
 from .rooms import Rooms
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -72,6 +74,10 @@ APPS: dict[str, tuple[list[str], set[str]]] = {
     "settings": (["ms-settings:"], {"systemsettings.exe"}),
     "browser": (["cmd.exe", "/c", "start", "", "msedge", "--new-window", "about:blank"], {"msedge.exe"}),
 }
+# A browser that other windows cover would stop drawing its page, and saying what is on it. Only counts for a browser that was not open yet.
+WHILE_COVERED = ["--force-renderer-accessibility", "--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion"]
+MAX_PAGE = 5000  # parts of a web page
+WM_KEYDOWN, WM_KEYUP, WM_CHAR, VK_RETURN = 0x0100, 0x0101, 0x0102, 0x0D
 ONE_WINDOW = {"settings"}  # starting these again only brings their window to the front
 STORE_HOST = "applicationframehost.exe"  # Windows draws the frame of every Store app with this process
 APP_ALIASES = {
@@ -96,6 +102,33 @@ KEYS = {
     "right": "{Right}", "space": "{Space}", "insert": "{Insert}",
     **{f"f{n}": f"{{F{n}}}" for n in range(1, 13)},
 }
+
+
+CHROMIUM = {"msedge.exe", "chrome.exe", "brave.exe", "vivaldi.exe", "opera.exe"}
+
+
+def _browser() -> str:
+    """The program that the user has chosen for web pages, or else Edge."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice") as key:
+            chosen = winreg.QueryValueEx(key, "ProgId")[0]
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"{chosen}\shell\open\command") as key:
+            command = winreg.QueryValueEx(key, "")[0]
+        path = command.split('"')[1] if command.startswith('"') else command.split(" ")[0]
+        if os.path.basename(path).lower() in CHROMIUM | {"firefox.exe"} and os.path.isfile(path):
+            return path
+    except (OSError, IndexError):
+        pass
+    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for name in ("msedge.exe", "chrome.exe", "firefox.exe"):
+            try:
+                with winreg.OpenKey(hive, rf"Software\Microsoft\Windows\CurrentVersion\App Paths\{name}") as key:
+                    path = winreg.QueryValueEx(key, "")[0].strip('"')
+                if os.path.isfile(path):
+                    return path
+            except OSError:
+                continue
+    raise DesktopError("No browser is installed.")
 
 
 class _Memory(ctypes.Structure):
@@ -416,6 +449,10 @@ class WindowsDesktop:
         controls: dict[int, auto.Control] = {}
         stack, visited, truncated = [root], 0, False
         # Minimized or on another desktop: everything counts as off screen, yet still works.
+        page = self._page(handle) if window.process in BROWSERS else None
+        if page:  # not the many buttons of the browser itself
+            stack = [*self._tabs(root), page]
+        most = MAX_ELEMENTS * (3 if page else 1)
         elsewhere = _cloaked(handle)
         away = elsewhere or bool(user32.IsIconic(wintypes.HWND(handle)))
         parts, seen = _child_windows(handle) if elsewhere else [], {handle}
@@ -429,29 +466,179 @@ class WindowsDesktop:
                 continue
             control = stack.pop()
             visited += 1
-            if visited > MAX_VISITED or len(elements) >= MAX_ELEMENTS:
+            if visited > (MAX_PAGE if page else MAX_VISITED) or len(elements) >= most:
                 truncated = True
                 break
             try:
                 if parts:
                     seen.add(control.NativeWindowHandle)
                 kind = INTERESTING.get(control.ControlTypeName)
-                if kind and (away or not control.IsOffscreen):
+                if kind and (away or not control.IsOffscreen) and control is not page:
                     name = (control.Name or "").strip()
                     value = "" if control.IsPassword else self._read(control, kind)
                     if name or value or kind in ("Edit", "Document"):
                         box = control.BoundingRectangle
                         index = len(elements) + 1
                         elements.append(
-                            Element(index, kind, name[:120], value, bool(control.IsEnabled),
+                            Element(index, kind, name[:400 if page and kind == "Text" else 120], value, bool(control.IsEnabled),
                                     (box.left, box.top, box.right, box.bottom))
                         )
                         controls[index] = control
                 stack.extend(reversed(control.GetChildren()))
             except Exception:  # the element vanished while we were reading it
                 continue
+        above = below = False
+        if page:
+            texts = on_lines([(controls[e.index], e) for e in elements], lambda item: item[1])
+            # A link says the same as the text in it.
+            texts = [t for n, t in enumerate(texts) if not (n and t[1].type == "Text" and t[1].name in texts[n - 1][1].name)]
+            truncated |= len(texts) > MAX_ELEMENTS
+            elements, controls = [e for _, e in texts[:MAX_ELEMENTS]], {n: c for n, (c, _) in enumerate(texts[:MAX_ELEMENTS], 1)}
+            for number, element in enumerate(elements, 1):
+                element.index = number
+            if place := self._place_on(page):
+                above, below = place[0] > 0.5, place[0] < 99.5
         self._controls[owner] = (handle, controls)
-        return Snapshot(window, elements, truncated)
+        return Snapshot(window, elements, truncated, above, below)
+
+    # -- web pages --------------------------------------------------------
+    def _page(self, handle: int) -> auto.Control | None:
+        """The web page that shows in a browser window."""
+        level = [auto.ControlFromHandle(handle)]
+        for _ in range(16):
+            below = []
+            for control in level:
+                try:
+                    if control.ControlTypeName == "DocumentControl":
+                        return control
+                    if control.ControlTypeName in ("PaneControl", "WindowControl", "GroupControl", "CustomControl", "TabControl"):
+                        below += control.GetChildren()
+                except Exception:  # gone
+                    continue
+            level = below[:200]
+        return None
+
+    @staticmethod
+    def _tabs(root: auto.Control) -> list[auto.Control]:
+        found, level = [], [root]
+        for _ in range(8):
+            below = []
+            for control in level:
+                try:
+                    if control.ControlTypeName == "TabItemControl":
+                        found.append(control)
+                    elif control.ControlTypeName in ("PaneControl", "WindowControl", "TabControl", "GroupControl"):
+                        below += control.GetChildren()
+                except Exception:
+                    continue
+            level = below[:100]
+        return found[:10]
+
+    @staticmethod
+    def _place_on(page: auto.Control) -> tuple[float, auto.ScrollPattern] | None:
+        """How far down the page is, in percent. None if all of it shows."""
+        try:
+            pattern = page.GetPattern(auto.PatternId.ScrollPattern)
+            return (pattern.VerticalScrollPercent, pattern) if pattern and pattern.VerticallyScrollable else None
+        except Exception:
+            return None
+
+    def _face(self, handle: int) -> tuple | None:
+        """What changes when a window goes to another page."""
+        try:
+            page = self._page(handle)
+            value = page.GetPattern(auto.PatternId.ValuePattern) if page else None
+            return (_title(handle), page.Name, value.Value if value else "", len(page.GetChildren())) if page else None
+        except Exception:
+            return None
+
+    def _loaded(self, handle: int, was: tuple | None = None, start: float = 0.0, patience: float = 8.0) -> bool:
+        """Wait until the page is there, see linux.py. True if it is another one than ``was``."""
+        begun, calm, last = time.monotonic(), 0, None
+        while (passed := time.monotonic() - begun) < patience and calm < 2:
+            time.sleep(0.15)
+            now = self._face(handle)
+            calm, last = calm + 1 if now and now[3] and now == last and (now != was or passed > start) else 0, now
+        return bool(last) and last != was
+
+    def scroll(self, handle: int, where: str, words: str = "") -> str:
+        """Move a web page inside its window. The user's mouse wheel and focus are not used."""
+        self._com()
+        page = self._page(handle) if self._window(handle).process in BROWSERS else None
+        if not page:
+            raise DesktopError("Only web pages can be scrolled.")
+        if words:
+            wanted, stack, visited, here = " ".join(words.lower().split()), [page], 0, None
+            while stack and visited < MAX_PAGE and not here:
+                control = stack.pop()
+                visited += 1
+                try:
+                    if visited > 1 and wanted in " ".join((control.Name or "").lower().split()):
+                        here = control
+                    stack.extend(reversed(control.GetChildren()))
+                except Exception:
+                    continue
+            pattern = here.GetPattern(auto.PatternId.ScrollItemPattern) if here else None
+            if not pattern:
+                raise DesktopError(f"{words!r} is not on this page.")
+            pattern.ScrollIntoView(waitTime=0.3)
+            return f"Went to {here.Name[:80]!r}."
+        place = self._place_on(page)
+        if not place or (place[0] >= 99.5 if where in ("down", "bottom") else place[0] <= 0.5):
+            return f"This is already the {'end' if where in ('down', 'bottom') else 'start'} of the page."
+        if where in ("top", "bottom"):
+            place[1].SetScrollPercent(-1, 0 if where == "top" else 100, waitTime=0.3)
+            return f"Scrolled to the {where}."
+        place[1].Scroll(auto.ScrollAmount.NoAmount, auto.ScrollAmount.LargeIncrement if where == "down" else auto.ScrollAmount.LargeDecrement, waitTime=0.3)
+        return f"Scrolled {where}."
+
+    def types_quietly(self, handle: int) -> bool:
+        """Whether this window takes some keys that only it gets: a browser takes Enter and going back."""
+        return _process_name(handle)[1] in CHROMIUM
+
+    def _enter(self, handle: int) -> bool:
+        """Enter for this window alone. True if it went to another page then."""
+        was = self._face(handle)
+        for message, value in ((WM_KEYDOWN, VK_RETURN), (WM_CHAR, 13), (WM_KEYUP, VK_RETURN)):
+            user32.PostMessageW(wintypes.HWND(handle), message, value, 0x001C0001 if message != WM_KEYUP else 0xC01C0001)
+        return self._loaded(handle, was, 2.5)
+
+    def _go_back(self, handle: int) -> bool:
+        level = [auto.ControlFromHandle(handle)]
+        for _ in range(10):
+            below = []
+            for control in level:
+                try:
+                    if control.ControlTypeName == "ButtonControl" and "BackForward" in control.ClassName:
+                        was = self._face(handle)
+                        control.GetPattern(auto.PatternId.InvokePattern).Invoke(waitTime=0)
+                        return self._loaded(handle, was, 2.0)
+                    if control.ControlTypeName != "DocumentControl":
+                        below += control.GetChildren()
+                except Exception:
+                    continue
+            level = below[:200]
+        return False
+
+    def _go_to(self, handle: int, url: str) -> bool:
+        """Write an address into the address bar of this window, and go there."""
+        level = [auto.ControlFromHandle(handle)]
+        for _ in range(12):
+            below = []
+            for control in level:
+                try:
+                    if control.ControlTypeName == "EditControl":
+                        pid = _pid(handle)
+                        with _user_keeps_focus(lambda front: _pid(front) == pid, linger=0.2):
+                            control.SetFocus()
+                            control.GetPattern(auto.PatternId.ValuePattern).SetValue(url, waitTime=0.1)
+                            return self._enter(handle)
+                    if control.ControlTypeName != "DocumentControl":
+                        below += control.GetChildren()
+                except Exception:
+                    continue
+            level = below[:200]
+        return False
 
     @staticmethod
     def _read(control: auto.Control, kind: str) -> str:
@@ -507,10 +694,19 @@ class WindowsDesktop:
             raise DesktopError("That app only has one window and the user is working in it.")
         return next((w for w in found if w.handle != users), None)
 
-    def open_url(self, url: str, agents: frozenset[int] = frozenset()) -> Window:
-        if not url.lower().startswith(("https://", "http://")) or any(c in url for c in '"^&|<> \r\n%'):
+    def open_url(self, url: str, agents: frozenset[int] = frozenset(), window: int = 0) -> Window:
+        """``window`` is a browser window of this agent, which then goes there instead of opening one more."""
+        if not is_web_address(url):
             raise DesktopError("Only plain http(s) addresses can be opened.")
-        return self._launch(["explorer.exe", url], {"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe"}, agents)
+        self._com()
+        if window and self.types_quietly(window) and self._go_to(window, url):
+            return self._window(window)
+        browser = _browser()
+        name = os.path.basename(browser).lower()
+        opened = self._launch([browser, "--new-window", *(WHILE_COVERED if name in CHROMIUM else []), url], {name}, agents)
+        if name in CHROMIUM:
+            self._loaded(opened.handle)
+        return self._window(opened.handle)
 
     def _launch(self, command: list[str], processes: set[str], agents: frozenset[int]) -> Window:
         with self._launch_lock:  # so two agents never confuse each other's new window
@@ -543,7 +739,11 @@ class WindowsDesktop:
         if not real_mouse:
             pid = _pid(handle)
             with _user_keeps_focus(lambda front: _pid(front) == pid, linger=0.3):
+                was = self._face(handle) if self.types_quietly(handle) else None
+                link = control.ControlTypeName == "HyperlinkControl"
                 if self._quiet_click(control):
+                    if was:
+                        self._loaded(handle, was, 2.0 if link else 0.4)
                     return "Clicked through UI Automation (your mouse was not used)."
             if not borrow:
                 raise NeedsInput("This can only be clicked with your real mouse.")
@@ -621,6 +821,8 @@ class WindowsDesktop:
                         continue
                     with _user_keeps_focus(lambda front: _pid(front) == pid):
                         pattern.SetValue(text, waitTime=0.2)
+                        if self.types_quietly(handle):
+                            control.SetFocus()  # inside of the page, so that Enter means this field
                 elif attempt == "replace":
                     if read_only:
                         continue
@@ -669,6 +871,11 @@ class WindowsDesktop:
                 sequence += part
             else:
                 raise DesktopError(f"Unknown key '{part}'. Use forms such as ctrl+s or enter.")
+        if self.types_quietly(handle) and parts in (["enter"], ["return"], ["alt", "left"]):
+            pid = _pid(handle)
+            with _user_keeps_focus(lambda front: _pid(front) == pid, linger=0.2):
+                if self._go_back(handle) if len(parts) > 1 else self._enter(handle):
+                    return f"Pressed {keys} in that window, without using your keyboard."
         if not borrow:
             raise NeedsInput("Pressing keys needs your real keyboard.")
         self._wait_until_user_idle()

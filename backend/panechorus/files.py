@@ -250,6 +250,9 @@ class Files:
             raise FileError(f"{self.short(path)} could not go to the recycle bin: {exc}") from exc
 
     def picture(self, name: str) -> Path:
+        bare = name.strip().strip("'\"")
+        if not re.search(r"[/\\]", bare):  # the plain name of one that an agent drew
+            name = next((f"Pictures/PaneChorus/{n}" for n in (bare, f"{bare}.png") if self.find(f"Pictures/PaneChorus/{n}").is_file()), name)
         path = self._there(name)
         if path.suffix.lower() not in PICTURES:
             raise FileError(f"That is not a picture. These work: {', '.join(sorted(PICTURES))}.")

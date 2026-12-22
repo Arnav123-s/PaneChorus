@@ -29,7 +29,8 @@ from jeepney.io.blocking import open_dbus_connection
 
 from ..overlay import has_x11
 from ..safety import TERMINALS
-from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window
+from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address
+from .pages import on_lines
 from .rooms import Rooms
 
 A11Y = "org.a11y.atspi."
@@ -38,6 +39,7 @@ ROOT = ("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root")
 OWN_TITLE = "PaneChorus"
 MAX_ELEMENTS = 90
 MAX_VISITED = 1500
+MAX_PAGE = 6000  # parts of a web page, most of them out of view
 MAX_TEXT = 20_000
 GLIDE_STEPS = 45
 
@@ -73,12 +75,19 @@ KINDS = {
 # What reading a window needs to know about every element, and about the ones that show.
 BATCH = 40
 FIRST_QUESTIONS = ((A11Y + "Accessible", "GetRole", None, ()), (A11Y + "Accessible", "GetState", None, ()))
+WHERE = (A11Y + "Component", "GetExtents", "u", (0,))
 MORE_QUESTIONS = (
     (A11Y + "Accessible", "GetChildren", None, ()), (A11Y + "Accessible", "GetInterfaces", None, ()),
     (PROPERTIES, "Get", "ss", (A11Y + "Accessible", "Name")),
 )
-ACTIVE, CHECKED, EDITABLE, ENABLED, SENSITIVE, SHOWING, HAS_POPUP = 1, 4, 7, 8, 24, 25, 42
+ACTIVE, CHECKED, EDITABLE, ENABLED, FOCUSED, SENSITIVE, SHOWING, HAS_POPUP = 1, 4, 7, 8, 12, 24, 25, 42
 # What an application may call the action that a click does. Others, such as "clipboard.cut", are not a click.
+WEB, LINK, BUSY, ASKS = 95, 88, 3, (2, 16)  # an alert or a dialog of the browser asks something
+# Browsers and apps built on Chromium. Their pages take typing from a program only as keys, see ``_told_it_has_focus``.
+CHROMIUM = re.compile(r"chrom|brave|msedge|microsoft-edge|vivaldi|opera")
+# What the window belongs to when the browser was open already, and the command only asked it for one more.
+RUNS_AS = {"google-chrome": "chrome", "microsoft-edge": "msedge"}
+MODIFIERS = {"Shift_L": 1, "Control_L": 4, "Alt_L": 8, "Super_L": 64}
 CLICKS = ("click", "press", "activate", "toggle", "jump", "select", "open", "invoke", "do default", "check", "uncheck", "switch", "clickancestor")
 
 KEYS = {
@@ -95,6 +104,11 @@ def _process_name(pid: int) -> str:
         words = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace").split("\0")
     except OSError:
         return ""
+    if " " in words[0]:  # Chrome puts everything into one, with the address that it opened at the end
+        try:
+            words = [os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")]
+        except OSError:
+            words = [words[0].split(" ")[0]]
     name = os.path.basename(words[0]).lower()
     if re.match(r"(python|gjs|perl|bash|sh$|java|electron)", name):
         script = next((w for w in words[1:] if w and not w.startswith("-")), "")
@@ -186,6 +200,8 @@ class _Bus:
 
     def click_number(self, ref: Ref) -> int | None:
         names = [str(a[0]).lower() for a in self.call(ref, A11Y + "Action", "GetActions")[0]]
+        if len(names) > 1 and not any(names):  # Chrome only tells them one by one
+            names = [str(self.call(ref, A11Y + "Action", "GetName", "i", (n,))[0]).lower() for n in range(len(names))]
         return next((names.index(wanted) for wanted in CLICKS if wanted in names), 0 if names == [""] else None)
 
     def pid(self, bus_name: str) -> int:
@@ -338,18 +354,55 @@ class _Screen:
             self.display.sync()
             time.sleep(0.04)
 
-    def keys(self, names: list[str]) -> None:
+    def _stroke(self, kind: int, code: int, held: int, only: int) -> None:
+        """One key of the real keyboard, or one that only this window gets."""
+        if not only:
+            self.display.xtest_fake_input(kind, code)
+            return
+        from Xlib.protocol import event
+
+        window = self.window(only)
+        window.send_event((event.KeyPress if kind == self.X.KeyPress else event.KeyRelease)(
+            time=self.X.CurrentTime, root=self.root, window=window, same_screen=1, child=self.X.NONE,
+            root_x=0, root_y=0, event_x=0, event_y=0, state=held, detail=code))
+
+    def tell_focus(self, handle: int, has_it: bool) -> None:
+        """Chromium ignores keys while it thinks that its window is in the background. The user's focus stays where it is."""
+        from Xlib.protocol import event
+
+        window = self.window(handle)
+        message = (event.FocusIn if has_it else event.FocusOut)(window=window, mode=self.X.NotifyNormal, detail=self.X.NotifyNonlinear)
+        window.send_event(message, event_mask=self.X.FocusChangeMask)
+        self.display.sync()
+
+    def show_behind(self, handle: int) -> None:
+        """Bring back a minimized window, below all others."""
+        window = self.window(handle)
+        window.map()
+        window.configure(stack_mode=self.X.Below)
+        self.display.sync()
+
+    def tell_visible(self, handle: int) -> None:
+        """Chromium stops drawing a page, and saying what is on it, while other windows cover it. Then nobody could work there."""
+        from Xlib.protocol import event
+
+        window = self.window(handle)
+        window.send_event(event.VisibilityNotify(window=window, state=self.X.VisibilityUnobscured), event_mask=self.X.VisibilityChangeMask)
+        self.display.sync()
+
+    def keys(self, names: list[str], only: int = 0) -> None:
         """Hold all of these down together, then let go in reverse."""
         codes = [self.display.keysym_to_keycode(self.XK.string_to_keysym(n)) for n in names]
         if not all(codes):
             raise DesktopError("This keyboard does not have one of those keys.")
+        held = sum({MODIFIERS.get(n, 0) for n in names[:-1]})
         for kind, order in ((self.X.KeyPress, codes), (self.X.KeyRelease, codes[::-1])):
             for code in order:
-                self.display.xtest_fake_input(kind, code)
+                self._stroke(kind, code, held if code == codes[-1] else 0, only)
             self.display.sync()
             time.sleep(0.03)
 
-    def type(self, text: str) -> None:
+    def type(self, text: str, only: int = 0) -> None:
         """Type any text. Characters that the user's keyboard does not have borrow an unused key for a moment."""
         first, last = self.display.display.info.min_keycode, self.display.display.info.max_keycode
         table = self.display.get_keyboard_mapping(first, last - first + 1)
@@ -367,10 +420,12 @@ class _Screen:
                     time.sleep(0.02)  # applications read the new key first
                     code, level = spare, 0
                 strokes = [(self.X.KeyPress, code), (self.X.KeyRelease, code)]
-                if level:
+                if only and char == "\n":
+                    level = 1  # Enter alone would send a form or a message
+                if level and not only:
                     strokes = [(self.X.KeyPress, shift), *strokes, (self.X.KeyRelease, shift)]
                 for kind, key in strokes:
-                    self.display.xtest_fake_input(kind, key)
+                    self._stroke(kind, key, level, only)
                 self.display.sync()
                 time.sleep(0.005)
         finally:
@@ -705,7 +760,7 @@ class LinuxDesktop:
             raise DesktopError("Agents are not allowed to use the PaneChorus window.")
         return Window(handle, title, process, box)
 
-    def _frame(self, window: Window) -> Ref:
+    def _frame(self, window: Window, older: frozenset[Ref] = frozenset()) -> Ref:
         """The accessible object of a window. X11 and AT-SPI do not know of each other, so compare what both say."""
         if not self._x11:
             return self._known[window.handle]
@@ -727,6 +782,8 @@ class LinuxDesktop:
         if len(fits) > 1:
             left, top, right, bottom = window.rect
             fits = [f for f in fits if all(abs(a - b) <= 60 for a, b in zip(self._bus.box(f[0]), (left, top, right, bottom)))]
+        if len(fits) > 1:
+            fits = [f for f in fits if f[0] not in older] or fits  # the one that just opened
         if not fits:
             raise DesktopError("That app does not say what is in its window, or it has several that look the same. Use another window.")
         if len(fits) > 1:
@@ -746,29 +803,55 @@ class LinuxDesktop:
         root = self._frame(window)
         minimized = self._x11 and self._screen.minimized(handle)
         places = self._places(root, window)
+        web = self._x11 and self._in_browser(handle)
+        page = self._see(handle, root) if web else None
+        beyond: list[Ref] = []  # parts of the page that do not show right now
+        content = {page}  # the page and questions of the browser, but not its many buttons
+        view = bus.box(page) if page else None
+
+        def shows(ref: Ref, states: set[int]) -> bool:
+            if view and ref in content and ref != page:  # Chrome says it late after the page moved, but always knows the place
+                try:
+                    left, top, right, bottom = bus.box(ref)
+                except LookupError:
+                    return SHOWING in states
+                if right - left > 1 and bottom - top > 1:
+                    return left < view[2] - 1 and right > view[0] + 1 and top < view[3] - 1 and bottom > view[1] + 1
+            return SHOWING in states
+
         found: list[tuple[Ref, int, set[int], Element]] = []
         menus: list[tuple[Ref, int, set[int], Element]] = []
         stack: list[tuple[Ref, str, str]] = [(root, "", "")]
-        visited, truncated = 0, False
+        visited, truncated, deadline = 0, False, time.monotonic() + 4
         seen: set[Ref] = set()
         while stack:
+            if page and time.monotonic() > deadline:
+                truncated = True
+                break
             if stack[-1][0] not in seen:
                 batch = [item[0] for item in stack[:-BATCH - 1:-1] if item[0] not in seen]
                 seen.update(batch)
                 try:
-                    bus.look_ahead(batch, *FIRST_QUESTIONS)
-                    shown = [item[0] for item in stack[:-BATCH - 1:-1] if item[0] in batch and (item[2] or minimized or item[0] == root or SHOWING in bus.states(item[0]))]
+                    bus.look_ahead(batch, *FIRST_QUESTIONS, *([WHERE] if page else []))
+                    shown = [item[0] for item in stack[:-BATCH - 1:-1] if item[0] in batch and (item[2] or item[0] in content or minimized or item[0] == root or shows(item[0], bus.states(item[0])))]
                     bus.look_ahead(shown, *MORE_QUESTIONS)
                 except (LookupError, TimeoutError):
                     pass  # asked one by one below
             ref, above, menu = stack.pop()
             visited += 1
-            if visited > MAX_VISITED or len(found) >= MAX_ELEMENTS:
+            if visited > (MAX_PAGE if page else MAX_VISITED) or len(found) >= MAX_ELEMENTS * (3 if page else 1):
                 truncated = True
                 break
             try:
                 role, states = bus.role(ref), bus.states(ref)
-                if not (menu or minimized or SHOWING in states or ref == root):
+                if page and (ref in content or role in ASKS):
+                    content.update(bus.children(ref))
+                if not (menu or ref == root or (minimized and ref not in content) or shows(ref, states)):
+                    if not (page and ref in content):
+                        continue
+                    beyond.append(ref)  # what is in it can still show
+                    if len(content) < MAX_PAGE:
+                        stack.extend((child, above, "") for child in reversed(bus.children(ref)))
                     continue
                 name = " ".join(bus.name(ref).split()) if role in KINDS else ""
                 if menu:  # inside a closed menu. Its entries work without opening it, which would take the user's keyboard
@@ -782,19 +865,173 @@ class LinuxDesktop:
                 if role == MENU and name:
                     stack.extend((child, "", name) for child in reversed(bus.children(ref)))
                     continue
-                element = self._read(ref, role, states, name, above) if role in KINDS else None
+                element = self._read(ref, role, states, name, above, web) if role in KINDS else None
+                if element and page and element.type != "TabItem" and ref not in content:
+                    element = None
                 if element:
                     element.rect = places(ref)
+                    if page and element.type == "Text":
+                        element.name = " ".join(element.name.replace("\ufffc", " ").split())  # where a picture or a link is
                     found.append((ref, role, states, element))
                 stack.extend((child, element.name if element else above, "") for child in reversed(bus.children(ref)))
             except (LookupError, TimeoutError, ValueError):  # the element vanished while we were reading it
                 continue
+        if page:
+            found = on_lines(found, lambda item: item[3])
         truncated |= len(found) + len(menus) > MAX_ELEMENTS
         found = (found + menus)[:MAX_ELEMENTS]
         for number, item in enumerate(found, 1):
             item[3].index = number
         self._controls[owner] = (handle, {e.index: (ref, role, states) for ref, role, states, e in found})
-        return Snapshot(window, [item[3] for item in found], truncated)
+        return Snapshot(window, [item[3] for item in found], truncated, *(self._more(page, beyond) if page else (False, False)))
+
+    def _in_browser(self, handle: int) -> bool:
+        return bool(CHROMIUM.search(_process_name(self._screen.pid(handle))))
+
+    def _page(self, root: Ref, minimized: bool = False) -> Ref | None:
+        """The web page that shows in a window of Chromium, or would show if the window were not minimized."""
+        level, pages = [root], []
+        for _ in range(14):
+            below = []
+            for ref in level:
+                try:
+                    if minimized or ref == root or SHOWING in self._bus.states(ref):
+                        if self._bus.role(ref) == WEB:
+                            pages.append((self._bus.box(ref), ref))
+                        else:
+                            below += self._bus.children(ref)
+                except (LookupError, TimeoutError):
+                    continue
+            level = below[:200]
+        # The list under the address bar is a small page too.
+        return max(pages, key=lambda p: (p[0][2] - p[0][0]) * (p[0][3] - p[0][1]), default=(None, None))[1]
+
+    def _see(self, handle: int, root: Ref) -> Ref | None:
+        """The page of a browser window, also when other windows cover it."""
+        minimized = self._screen.minimized(handle) and not self._lay_behind(handle)
+        self._screen.tell_visible(handle)
+        for wait in (0.1, 0.2, 0.3, 0.4, 0):
+            page = self._page(root, minimized)
+            try:
+                if not page or self._bus.children(page):
+                    return page
+            except (LookupError, TimeoutError):
+                pass
+            time.sleep(wait)
+        return page
+
+    def _lay_behind(self, handle: int) -> bool:
+        """Chromium does not draw new pages in a minimized window. So it comes back, but behind everything that the user has open."""
+        others = [h for h in self._screen.stack() if h != handle]
+        with self._user_keeps_focus(lambda front: front == handle, lambda _pid: False, linger=0.2):
+            self._screen.show_behind(handle)
+            for _ in range(20):
+                if not self._screen.minimized(handle):
+                    break
+                time.sleep(0.05)
+            if others:
+                self._screen.show_behind(handle)
+        return not self._screen.minimized(handle)
+
+    def _more(self, page: Ref, beyond: list[Ref]) -> tuple[bool, bool]:
+        """Whether the page goes on above and below of what shows."""
+        above = below = False
+        try:
+            above = self._bus.box(self._bus.children(page)[0])[1] < self._bus.box(page)[1] - 3
+        except (LookupError, TimeoutError, IndexError):
+            pass
+        for ref in (*beyond[:6], *beyond[-12:]):
+            try:
+                bottom = self._bus.box(page)[3]
+                left, a, right, b = self._bus.box(ref)
+            except (LookupError, TimeoutError):
+                continue
+            if b - a > 1 and right - left > 1:
+                below = below or a >= bottom - 1
+        return above, below
+
+    def _whole_page(self, page: Ref) -> list[tuple[Ref, int, str, tuple[int, int, int, int]]]:
+        """Everything on a web page, also what does not show: reference, role, text and place."""
+        found, stack, deadline = [], [page], time.monotonic() + 4
+        ask = (*FIRST_QUESTIONS[:1], MORE_QUESTIONS[0], MORE_QUESTIONS[2], WHERE)
+        while stack and time.monotonic() < deadline:
+            batch = [stack.pop() for _ in range(min(BATCH, len(stack)))]
+            try:
+                self._bus.look_ahead(batch, *ask)
+            except (LookupError, TimeoutError):
+                break
+            for ref in batch:
+                try:
+                    box = self._bus.box(ref)
+                    if ref != page and box[3] - box[1] > 1 and box[2] - box[0] > 1:
+                        found.append((ref, self._bus.role(ref), " ".join(self._bus.name(ref).split()), box))
+                    stack.extend(self._bus.children(ref))
+                except (LookupError, TimeoutError):
+                    continue
+        self._bus.forget()
+        return found
+
+    def scroll(self, handle: int, where: str, words: str = "") -> str:
+        """Move a web page inside its window. The user's mouse wheel and focus are not used."""
+        window = self._window(handle)
+        page = self._see(handle, self._frame(window)) if self._x11 and self._in_browser(handle) else None
+        if not page:
+            raise DesktopError("Only web pages can be scrolled.")
+        parts = self._whole_page(page)
+        _, top, _, bottom = self._bus.box(page)
+        small = [p for p in parts if p[3][3] - p[3][1] < bottom - top]  # not what surrounds everything
+        edge = 2  # to the top of the view
+        if words:
+            wanted = " ".join(words.lower().split())
+            fits = [p for p in small if wanted in p[2].lower()]
+            if not fits:
+                raise DesktopError(f"{words!r} is not on this page.")
+            goal = min((p for p in fits if p[3][1] >= bottom - 1), key=lambda p: (p[3][1], len(p[2])), default=min(fits, key=lambda p: (p[3][1], len(p[2]))))
+        elif where in ("down", "bottom"):
+            under = [p for p in small if p[3][3] > bottom + 1]
+            if not under:
+                return "This is already the end of the page."
+            goal = min(under, key=lambda p: p[3][1]) if where == "down" else max(under, key=lambda p: p[3][3])
+            edge = 2 if where == "down" else 3
+        else:
+            over = [p for p in small if p[3][1] < top - 1]
+            if not over:
+                return "This is already the start of the page."
+            goal = max(over, key=lambda p: p[3][3]) if where == "up" else min(over, key=lambda p: p[3][1])
+            edge = 3 if where == "up" else 2
+        before = self._bus.box(goal[0])
+        with self._user_keeps_focus(lambda front: front == handle, lambda _pid: False):
+            self._bus.call(goal[0], A11Y + "Component", "ScrollTo", "u", (edge,))
+            last = before
+            for _ in range(20):
+                time.sleep(0.05)
+                now = self._bus.box(goal[0])
+                if now == last != before:
+                    break
+                last = now
+        return f"Went to {goal[2][:80]!r}." if words else f"Scrolled {'to the ' if where in ('top', 'bottom') else ''}{where}."
+
+    def _face(self, handle: int) -> tuple | None:
+        """What changes when a window goes to another page. None while that page is loading."""
+        try:
+            page = self._page(self._frame(self._window(handle)), self._screen.minimized(handle))
+            if not page or BUSY in self._bus.states(page):
+                return None
+            return page, self._screen.title(handle), len(self._bus.children(page)), self._bus.name(page)
+        except (DesktopError, LookupError, TimeoutError):
+            return None
+
+    def _loaded(self, handle: int, was: tuple | None = None, start: float = 0.0, patience: float = 8.0) -> None:
+        """Wait until the page is there. A person would not click on a half empty page either.
+
+        ``was`` is how the window looked before a step that may lead to another page, which gets ``start`` seconds to appear.
+        """
+        begun, calm, last = time.monotonic(), 0, None
+        self._screen.tell_visible(handle)
+        while (passed := time.monotonic() - begun) < patience and calm < 2:
+            time.sleep(0.12)
+            now = self._face(handle)
+            calm, last = calm + 1 if now and now == last and (now != was or passed > start) else 0, now
 
     def _places(self, root: Ref, window: Window) -> Callable[[Ref], tuple[int, int, int, int]]:
         """How to get positions on the screen. GTK 4 only knows them within its window."""
@@ -817,10 +1054,17 @@ class LinuxDesktop:
 
         return place
 
-    def _read(self, ref: Ref, role: int, states: set[int], name: str, above: str) -> Element | None:
+    def _is_web_field(self, ref: Ref) -> bool:
+        """A field of the page, and not the address bar, which would also run what is written there."""
+        try:
+            return "tag" in self._bus.call(ref, A11Y + "Accessible", "GetAttributes")[0]
+        except (LookupError, TimeoutError):
+            return False
+
+    def _read(self, ref: Ref, role: int, states: set[int], name: str, above: str, web: bool = False) -> Element | None:
         kind, value, able = KINDS[role], "", self._bus.interfaces(ref)
         if kind in ("Edit", "Document"):
-            writable = "EditableText" in able and EDITABLE in states
+            writable = EDITABLE in states and (self._is_web_field(ref) if web and kind == "Edit" else "EditableText" in able)
             value = self._bus.text(ref) if "Text" in able and role != PASSWORD else ""
             if not writable:
                 if kind == "Document" or not value.strip():
@@ -831,14 +1075,14 @@ class LinuxDesktop:
             value = "checked" if CHECKED in states else "not checked"
         elif kind == "Text":
             name = name or (self._bus.text(ref).strip() if "Text" in able else "")
-            if name == above:
+            if name == above or (web and name in above):
                 return None  # the label inside a button
         elif "Action" not in able or self._bus.click_number(ref) is None:
             if kind not in ("ListItem", "TabItem", "TreeItem"):
                 return None
         if not name and kind not in ("Edit", "Document"):
             return None
-        return Element(0, kind, name[:120], value[:MAX_TEXT], ENABLED in states or SENSITIVE in states)
+        return Element(0, kind, name[:400 if web and kind == "Text" else 120], value[:MAX_TEXT], ENABLED in states or SENSITIVE in states)
 
     def _control(self, owner: str, index: int) -> tuple[int, Ref, int]:
         handle, controls = self._controls.get(owner, (0, {}))
@@ -871,19 +1115,76 @@ class LinuxDesktop:
             command.append(str(path))
         return self._launch(command, agents)
 
-    def open_url(self, url: str, agents: frozenset[int] = frozenset()) -> Window:
-        if not url.lower().startswith(("https://", "http://")) or any(c in url for c in '"^&|<> \r\n%'):
+    def open_url(self, url: str, agents: frozenset[int] = frozenset(), window: int = 0) -> Window:
+        """``window`` is a browser window of this agent, which then goes there instead of opening one more."""
+        if not is_web_address(url):
             raise DesktopError("Only plain http(s) addresses can be opened.")
+        if window and self._go_to(window, url):
+            return self._window(window)
         command = next((c for c in APPS["browser"] if shutil.which(c[0])), None)
         if not command:
             raise DesktopError("No browser is installed.")
-        return self._launch([*command, url], agents)
+        opened = self._launch([*command, url], agents)
+        if self._x11 and self._in_browser(opened.handle):
+            blank = self._face(opened.handle)
+            self._loaded(opened.handle, blank if blank and not blank[3] else None, 5.0)
+        return self._window(opened.handle)
+
+    def _go_to(self, handle: int, url: str) -> bool:
+        """Type an address into the address bar of this window."""
+        if not self.types_quietly(handle):
+            return False
+        bar, level = None, [self._frame(self._window(handle))]
+        while level and not bar:  # it is above the page, so not far down
+            below = []
+            for ref in level[:200]:
+                try:
+                    role, states = self._bus.role(ref), self._bus.states(ref)
+                    if SHOWING not in states or role == WEB:
+                        continue
+                    if role in (79, 61, 52) and EDITABLE in states and not self._is_web_field(ref):
+                        bar = ref
+                        break
+                    below += self._bus.children(ref)
+                except (LookupError, TimeoutError):
+                    continue
+            level = below
+        if not bar:
+            return False
+        with self._told_it_has_focus(handle):
+            self._bus.call(bar, A11Y + "Component", "GrabFocus")
+            time.sleep(0.1)
+            self._screen.keys(["Control_L", "a"], handle)
+            self._screen.type(url, handle)
+            self._screen.keys(["Delete"], handle)  # what the browser added from its history
+            if not self._holds(bar, url):
+                return False
+            self._screen.keys(["Return"], handle)
+            self._loaded(handle)
+        return True
+
+    def types_quietly(self, handle: int) -> bool:
+        """Whether this window takes keys that only it gets, while the user goes on typing elsewhere."""
+        return bool(self._x11 and self._in_browser(handle))
+
+    @contextmanager
+    def _told_it_has_focus(self, handle: int) -> Iterator[None]:
+        before = set(self._screen.stack())
+        with self._user_keeps_focus(lambda front: front == handle or front not in before, lambda _pid: False, linger=0.1):
+            self._screen.tell_focus(handle, True)
+            time.sleep(0.05)
+            try:
+                yield
+            finally:
+                if self._screen.front() != handle:
+                    self._screen.tell_focus(handle, False)
 
     def _launch(self, command: list[str], agents: frozenset[int]) -> Window:
         with self._launch_lock:  # so two agents never confuse each other's new window
             before = {w.handle for w in self.windows()}
             there = before | set(self._screen.stack() if self._x11 else ())  # also those that agents never see, such as PaneChorus
-            names = {command[0], command[0].split("-")[0]}
+            older = frozenset(ref for ref, _, _ in self._bus.frames())
+            names = {command[0], command[0].split("-")[0], RUNS_AS.get(command[0], command[0])}
             # The time 0 tells the window manager that the user did not ask for this window, so it does not get the focus.
             env = {**_clean_env(), "DESKTOP_STARTUP_ID": f"panechorus-{time.monotonic_ns()}_TIME0"}
             with self._user_keeps_focus(lambda handle: handle not in there, lambda pid: any(n in _process_name(pid) for n in names), 0.3, agents):
@@ -895,7 +1196,7 @@ class LinuxDesktop:
                     time.sleep(0.15)
                     fresh = [w for w in self.windows() if w.handle not in before]
                     ours = [w for w in fresh if any(n in w.process for n in names)] or (fresh if program.poll() is None and len(fresh) == 1 else [])
-                    if ours and self._answers(ours[0]):
+                    if ours and self._answers(ours[0], older):
                         return self._window(ours[0].handle)
             same = [w for w in self.windows() if any(n in w.process for n in names)]
             users = 0 if self.user_window() in agents else self.user_window()
@@ -905,10 +1206,10 @@ class LinuxDesktop:
                 return window
         raise DesktopError("The app did not open a window in time.")
 
-    def _answers(self, window: Window) -> bool:
+    def _answers(self, window: Window, older: frozenset[Ref]) -> bool:
         """The window is there a moment before its contents are."""
         try:
-            return bool(self._bus.children(self._frame(window)))
+            return bool(self._bus.children(self._frame(window, older)))
         except (DesktopError, LookupError, TimeoutError):
             return False
 
@@ -937,8 +1238,12 @@ class LinuxDesktop:
             raise NeedsInput("Opening this menu takes the keyboard for a moment.")
         before = set(self._screen.stack()) if self._x11 else set()
         app = self._screen.pid(handle) if self._x11 else 0
+        browser = self.types_quietly(handle)
+        was = self._face(handle) if browser else None
         with self._user_keeps_focus(lambda front: front == handle or front not in before, lambda pid: pid == app, linger=0.3):
             if self._quiet_click(ref):
+                if browser:
+                    self._loaded(handle, was, 2.0 if role == LINK else 0.4)
                 return "Clicked through the accessibility service (your mouse was not used)."
         if not self._x11:
             raise DesktopError("That element cannot be clicked. Try another one.")
@@ -1004,7 +1309,7 @@ class LinuxDesktop:
                 self._bus.call(ref, A11Y + "EditableText", "SetTextContents", "s", (wanted,))
             except LookupError:
                 pass
-            if self._holds(ref, wanted):
+            if self._holds(ref, wanted) or (self.types_quietly(handle) and self._type_there(handle, ref, wanted)):
                 return f"Wrote {len(text)} characters without using your keyboard, and read them back to check."
         if not self._x11:
             raise DesktopError("The text could not be written there. Try another element.")
@@ -1022,6 +1327,17 @@ class LinuxDesktop:
         if self._holds(ref, wanted):
             return f"Wrote {len(text)} characters typed with the real keyboard, and read them back to check."
         raise DesktopError("The text could not be written there. Try another element.")
+
+    def _type_there(self, handle: int, ref: Ref, wanted: str) -> bool:
+        """Into a field of a web page, with keys that only this window gets."""
+        with self._told_it_has_focus(handle):
+            self._bus.call(ref, A11Y + "Component", "GrabFocus")
+            time.sleep(0.1)
+            if FOCUSED not in self._bus.states(ref):
+                return False
+            self._screen.keys(["Control_L", "a"], handle)
+            self._screen.type(wanted, handle) if wanted else self._screen.keys(["Delete"], handle)
+            return self._holds(ref, wanted)
 
     def _holds(self, ref: Ref, wanted: str) -> bool:
         for _ in range(10):
@@ -1043,12 +1359,19 @@ class LinuxDesktop:
                 raise DesktopError(f"Unknown key '{part}'. Use forms such as ctrl+s or enter.")
         if not self._x11:
             raise DesktopError("On Wayland, agents cannot press keys. Click or write instead.")
+        names = [KEYS.get(part, part) for part in parts]
+        if self.types_quietly(handle) and set(names[:-1]) <= MODIFIERS.keys():
+            was = self._face(handle)
+            with self._told_it_has_focus(handle):
+                self._screen.keys(names, handle)
+                self._loaded(handle, was, 2.5 if names[-1] == "Return" else 0.8 if "Alt_L" in names else 0.2)
+            return f"Pressed {keys} in that window, without using your keyboard."
         if not borrow:
             raise NeedsInput("Pressing keys needs your real keyboard.")
         self._wait_until_user_idle()
         previous = self._screen.front()
         self._bring_to_front(handle)
-        self._screen.keys([KEYS.get(part, part) for part in parts])
+        self._screen.keys(names)
         time.sleep(0.4)
         if previous and previous != handle and self._screen.front() == handle:
             self._screen.activate(previous)
