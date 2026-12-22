@@ -387,8 +387,8 @@ class Demo:
         self.go("Group Chat")
         time.sleep(4)
         api("POST", "/agents/all/pause", {"paused": False})
-        got = wait_for(lambda: holds(last_tasks(1)[0]), 200)
-        wait_for(lambda: all(t["status"] in DONE for t in last_tasks(2)), 120)
+        got = wait_for(lambda: keep_input() or holds(last_tasks(1)[0]), 200)
+        wait_for(lambda: keep_input() or all(t["status"] in DONE for t in last_tasks(2)), 120)
         said = [f"{m['senderName']} to {m['to']}: {m['text']}" for m in api("GET", "/state")["messages"] if m.get("to")]
         wrote = any("I was here first" in text for text in notepad_texts())
         report("Agents that need the same window write to each other and take turns", bool(waited and got and wrote) and len(said) >= 2,

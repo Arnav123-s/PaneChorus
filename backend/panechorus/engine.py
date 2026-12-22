@@ -144,6 +144,9 @@ ENDING = re.compile(r"[\s,.;]*(?:(?:and |then |and then )(?:finish|stop)|nothing
 ONE_COMMAND = re.compile(r"\s*(?:please )?run (?:this|the)(?: powershell)? command:\s*([a-z]+-[a-z]+\b[^\n]*?)\s*", re.I)
 ONE_WINDOW_ONLY = re.compile(
     r"\s*(?:please )?(?:switch|go|change) to the window (?:(?:with|called|named) )?['\"]?([^'\",]+?)['\"]?(?: in (?:its|the) title)?", re.I)
+EXACT_TEXT = re.compile(r"\bwrite(?: the (?:sentence|text|words?))?:\s*(.+?)\s*$", re.I | re.S)
+NAMED_WINDOW = re.compile(r"\bthe window (?:with|called|named) ['\"]?([^'\",]+?)['\"]?(?: in (?:its|the) title)?(?=[,.]|\s+(?:and|then)\b|\s*$)", re.I)
+MORE_THAN_OPENING = re.compile(r"\b(?:click|press|save|close|send|copy|run|search|delete|write|twice|both|each)\b", re.I)
 OTHER_WORK = re.compile(r"\b(?:then|after|click|press|save|close|send|copy|run|search|delete|switch|twice|again|both|each)\b", re.I)
 MORE_WORK = re.compile(r"\b(?:then|and (?:open|write|tell|show|save|click))\b", re.I)
 ABOUT_WEB = re.compile(r"https?:|www\.|\.(?:com|org|net|io)\b|\b(?:web|website|site|page|online|internet|url|link|browser?|google|search)\b", re.I)
@@ -185,6 +188,7 @@ class Task:
     started: float = field(default_factory=time.time)
     started_iso: str = field(default_factory=now_iso)
     written: set[str] = field(default_factory=set)
+    last_text: str = ""
     apps: dict[int, str] = field(default_factory=dict)  # which app each window it opened belongs to
     did: list[str] = field(default_factory=list)  # what it did, in plain words
     labels: dict[str, int] = field(default_factory=dict)  # how a local model names the elements on the screen
@@ -454,6 +458,18 @@ class Engine:
                 return
         task.status, task.summary = "failed", f"Stopped after {settings['maxStepsPerTask']} steps."
 
+    @staticmethod
+    def _exact_text_is_there(task: Task) -> bool:
+        """The task ends with "write: ..." and exactly that was written, in the app or window that it names."""
+        match = EXACT_TEXT.search(task.text)
+        if not match or not task.window or not task.written or MORE_THAN_OPENING.search(before := task.text[: match.start()]):
+            return False
+        named = {a for a in APPS if re.search(rf"\b{a}\b", before.lower())}
+        window = NAMED_WINDOW.search(before)
+        if not named <= set(task.apps.values()) or (window and window[1].lower() not in task.window.title.lower()):
+            return False
+        return task.last_text == _plain(match[1])
+
     async def _finished(self, task: Task) -> bool:
         """Small local models do a task well but often miss that it is done. One plain question helps them."""
         if not providers.is_local(task.agent):
@@ -463,6 +479,8 @@ class Engine:
         if wanted := ONE_WINDOW_ONLY.fullmatch(ENDING.sub("", task.text)):
             if not MORE_WORK.search(wanted[1]):
                 return bool(task.window) and wanted[1].lower() in task.window.title.lower()
+        if self._exact_text_is_there(task):
+            return True
         if "write_text" in task.blocked and not OTHER_WORK.search(task.text):
             # It wants to write the same text again, which is there already. If all named apps are open too, nothing is left.
             named = {a for a in APPS if re.search(rf"\b{a}\b", task.text.lower())}
@@ -759,7 +777,8 @@ class Engine:
             )
         if kind == "write_text":
             result = await self._on_ui(self.desktop.write_text, task.id, action.element, action.text, borrow)
-            task.written.add(_plain(action.text))
+            task.last_text = _plain(action.text)
+            task.written.add(task.last_text)
             return result
         if kind == "press_keys":
             return await self._on_ui(self.desktop.press_keys, task.window.handle, action.target, borrow)

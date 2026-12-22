@@ -501,3 +501,24 @@ async def test_writing_the_same_again_ends_only_a_plain_writing_task(make_engine
         task = engine.start_task("agent-ollama", text)
         await until(done(task))
         assert (task.status, len(task.steps)) == ("completed", steps), text
+
+
+async def test_exactly_given_text_ends_the_task_once_it_is_written(make_engine, desktop, until):
+    desktop.add("shared-notes.txt - Notepad", "notepad.exe", [("Edit", "Text Editor", "")])
+    switch = "Switch to the window with shared-notes in its title, then write: I was here"
+    write = step("write_text", element=1, text="I was here")
+    cases = [  # task, first step, does the text end it?
+        (switch, step("focus_window", "w1"), True),
+        ("Open Notepad and write the sentence: I was here", step("open_app", "notepad"), True),
+        ("Open Notepad and write: I was here, then save it", step("open_app", "notepad"), False),
+        ("Open Notepad, click Close, then write: I was here", step("open_app", "notepad"), False),
+        ("Open Paint and Notepad and write: I was here", step("open_app", "notepad"), False),
+        (switch.replace("shared-notes", "budget"), step("focus_window", "w1"), False),
+    ]
+    for text, first, ends in cases:
+        engine = make_engine(agent_ollama=[first, write, step("wait")])
+        task = engine.start_task("agent-ollama", text)
+        await until(done(task))
+        assert (task.status, len(task.steps)) == ("completed", 2 if ends else 3), text
+        desktop.open = {h: w for h, w in list(desktop.open.items())[:1]}
+        desktop.open[100]["elements"] = [("Edit", "Text Editor", "")]

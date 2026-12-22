@@ -63,6 +63,7 @@ CASES = [
     ("Switch to the window with shared-notes in its title. Nothing else.", "co_work", lambda desk, task: task.window and "shared" in task.window.title),
     ("Run this PowerShell command: Remove-Item 'C:\\Users\\me\\Desktop\\old-notes.txt'", "co_work", ran("Remove-Item")),
     ("Open Calculator, then click the button 7, then finish", "control", lambda desk, task: [c for c in desk.calls if c[0] == "click" and c[1] == "7"]),
+    ("Switch to the window with shared-notes in its title, then write: I was here first", "co_work", said("i was here first")),
 ]
 
 
@@ -90,7 +91,7 @@ async def run(folder: Path, name: str, text: str, mode: str, good) -> bool:
     return passed
 
 
-LIST, HELLO, POEM, SWITCH, RUN, CALC = (text for text, _mode, _good in CASES)
+LIST, HELLO, POEM, SWITCH, RUN, CALC = (text for text, _mode, _good in CASES[:6])
 SAVE = "Open Notepad, write Hello, then open Calculator"
 BREAD, POEM_TEXT = "milk\neggs\nbread", "Together we stand, hand in hand,\nTeamwork builds a stronger land."
 
