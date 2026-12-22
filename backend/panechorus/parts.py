@@ -116,6 +116,11 @@ def named_items(part: str) -> list[str]:
     return [w.strip() for w in re.split(r",\s*(?:and\s+)?|\s+and\s+", match[1]) if w.strip()]
 
 
+def plain_list(part: str) -> str:
+    """A shopping list and such, one thing per line, if the user named everything on it. No model has to make anything up then."""
+    return "\n".join(named_items(part)) if re.search(r"\b(?:shopping|grocery|packing|to-?do|check) ?list with\b", part, re.I) else ""
+
+
 def left_out(part: str, text: str) -> list[str]:
     """Things that a list should have and does not: "a shopping list with milk, eggs and bread"."""
     match = re.search(r"\blist (?:with|of|for)\s+(.+?)[.!]?$", part, re.I)

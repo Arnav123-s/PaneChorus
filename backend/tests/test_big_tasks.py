@@ -87,7 +87,7 @@ async def test_exact_steps_need_no_model(engine, desktop, until):
 
 async def test_writing_is_one_short_question_and_nothing_may_be_missing(engine, desktop, until):
     engine = engine(agent_ollama=[{"text": "milk"}, {"text": "milk\neggs\nbread"}])
-    task = engine.start_task("agent-ollama", "Open Notepad and write a shopping list with milk, eggs and bread")
+    task = engine.start_task("agent-ollama", "Open Notepad and write a list with milk, eggs and bread")
     await until(over(task))
     assert task.status == "completed" and ("write_text", "milk\neggs\nbread") in desktop.calls
     assert len(engine.ask.prompts) == 2 and "<screen>" not in engine.ask.prompts[0][1] and "eggs, bread" in engine.ask.prompts[1][1]
@@ -110,9 +110,16 @@ async def test_the_part_before_says_where_to_write(engine, desktop, until, first
 ])
 async def test_a_list_has_what_the_user_named_whatever_the_model_says(engine, desktop, until, answers):
     engine = engine(agent_ollama=[{"text": a} for a in answers])
-    task = engine.start_task("agent-ollama", "Open Notepad and write a shopping list with milk, eggs and bread")
+    task = engine.start_task("agent-ollama", "Open Notepad and write a list with milk, eggs and bread")
     await until(over(task))
     assert task.status == "completed" and desktop.calls[-1] == ("write_text", "milk\neggs\nbread")
+
+
+async def test_a_shopping_list_with_named_things_needs_no_model(engine, desktop, until):
+    engine = engine(agent_ollama=[])
+    task = engine.start_task("agent-ollama", "Open Notepad and write a shopping list with milk, eggs and bread")
+    await until(over(task))
+    assert desktop.calls[-1] == ("write_text", "milk\neggs\nbread") and engine.ask.prompts == [] and task.tokens == 0
 
 
 async def test_code_is_only_written_when_the_user_wants_it(engine, desktop, until):

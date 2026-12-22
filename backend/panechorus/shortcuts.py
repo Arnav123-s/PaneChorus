@@ -159,7 +159,7 @@ async def next_step(engine: Any, task: Any) -> tuple[dict, bool] | None:
     if WRITES.match(part) and not task.last_text:
         if engine._writes_now(task):
             fields = [e for e in task.snapshot.elements if e.enabled and _takes_much_text(e)]
-            text = parts.exact_words(part) or await compose(engine, task, part)
+            text = parts.exact_words(part) or parts.plain_list(part) or await compose(engine, task, part)
             return ({"action": "write_text", "element": fields[0].index, "text": text}, True) if text else None
         if not task.window and re.fullmatch(r"notepad|", _app_in(part)) and not (ABOUT_FILES.search(part) or _asks_something(task, part)):
             return {"action": "open_app", "target": "notepad"}, False
