@@ -439,3 +439,34 @@ async def test_voice_can_be_switched_off_for_good(client):
     assert await setting(voice=True) == 200
     assert (await client.delete("/api/agents/agent-gemini", headers=AUTH)).status == 200
     assert client.engine.store.data["settings"]["voiceHears"] == "app"
+
+
+def use_program(monkeypatch, code, *args):
+    async def find(_program):
+        return "claude"
+
+    monkeypatch.setattr(providers, "find_cli", find)
+    monkeypatch.setattr(providers, "cli_command", lambda _agent, _path: [sys.executable, "-c", code, *map(str, args)])
+    return {"name": "Claude", "provider": "claude_cli", "model": ""}
+
+
+async def test_stopping_an_agent_ends_everything_that_its_cli_started(monkeypatch, tmp_path):
+    inner = "import sys, time, pathlib; p = pathlib.Path(sys.argv[1]); (p / 'started').touch(); time.sleep(1.5); (p / 'went on').touch()"
+    outer = "import subprocess, sys; subprocess.run([sys.executable, '-c', sys.argv[1], sys.argv[2]])"
+    asking = asyncio.create_task(providers._cli(use_program(monkeypatch, outer, inner, tmp_path), "", "", {}))
+    for _ in range(100):
+        if (tmp_path / "started").exists():
+            break
+        await asyncio.sleep(0.1)
+    asking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    await asyncio.sleep(2)
+    assert [f.name for f in tmp_path.iterdir()] == ["started"]
+
+
+async def test_an_answer_counts_even_if_the_cli_still_uses_its_folder(monkeypatch, tmp_path):
+    """Windows cannot remove such a folder. Seen with Gemini."""
+    left = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3)'], stdin=-3, stdout=-3, stderr=-3)"
+    agent = use_program(monkeypatch, left + """; print('{"result": "{\\\\"action\\\\": \\\\"wait\\\\"}"}')""")
+    assert (await providers._cli(agent, "", "", {})).data == {"action": "wait"}

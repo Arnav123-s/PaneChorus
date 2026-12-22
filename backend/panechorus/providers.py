@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -298,6 +300,20 @@ def cli_command(agent: dict, path: str) -> list[str]:
     return command
 
 
+async def _end(process: asyncio.subprocess.Process) -> None:
+    """With everything that it started: most CLIs are a small starter, and the rest would go on and use up the plan."""
+    if sys.platform == "win32":
+        killer = await asyncio.create_subprocess_exec(
+            "taskkill", "/F", "/T", "/PID", str(process.pid), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, **_NO_CONSOLE)
+        await killer.wait()
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+    with contextlib.suppress(ProcessLookupError):
+        process.kill()
+    await process.wait()
+
+
 async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
     program = CLI_PROGRAMS[agent["provider"]]
     command = cli_command(agent, await find_cli(program))
@@ -307,7 +323,8 @@ async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
         if sys.platform == "win32" and len(full_prompt) > 30_000:
             raise ProviderError("That was too much text for Hermes on Windows. Use another agent for this task.")
     report: dict[str, Any] = {}
-    with tempfile.TemporaryDirectory(prefix="panechorus-cli-") as cwd:
+    # Windows does not remove a folder that some part of the CLI still has open, and that must not spoil the answer.
+    with tempfile.TemporaryDirectory(prefix="panechorus-cli-", ignore_cleanup_errors=True) as cwd:
         process = await asyncio.create_subprocess_exec(
             *command,
             stdin=asyncio.subprocess.PIPE,
@@ -315,6 +332,7 @@ async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
             stderr=asyncio.subprocess.PIPE,
             cwd=cwd,
             env=_cli_environment(),
+            start_new_session=sys.platform != "win32",
             **_NO_CONSOLE,
         )
         try:
@@ -323,10 +341,11 @@ async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
             raise ProviderError(f"{agent['name']} did not answer within {REQUEST_TIMEOUT} seconds.") from exc
         finally:
             if process.returncode is None:
-                process.kill()
-                await process.wait()
+                await _end(process)
         if (usage_file := Path(cwd) / "usage.json").is_file():
             report = json.loads(usage_file.read_text("utf-8") or "{}")
+    if os.path.exists(cwd):
+        asyncio.get_running_loop().call_later(10, shutil.rmtree, cwd, True)
     text = out.decode("utf-8", "replace")
     if process.returncode:
         detail = (err.decode("utf-8", "replace") or text).strip()[-300:]

@@ -1041,6 +1041,15 @@ async def test_a_small_model_writes_when_the_place_for_its_text_is_open(make_eng
     assert not engine._writes_now(task)  # it may look for another way
 
 
+def test_a_small_model_opens_the_second_app_and_runs_no_command_for_it(make_engine):
+    engine = make_engine(agent_ollama=[])
+    for text, commands in (("Open Notepad, write Hello, then open Calculator", False), ("Open Notepad and write how much free space there is", True)):
+        task = Task("t", engine.store.agent("agent-ollama"), text, "co_work", "studio")
+        task.windows, task.apps, task.last_text = [], {5: "notepad"}, "Hello"
+        offered = json.dumps(engine._schema(task))
+        assert ("run_command" in offered) is commands
+
+
 def test_a_small_model_runs_no_command_before_the_editor_is_open(make_engine):
     engine = make_engine(agent_ollama=[])
     task = Task("t", engine.store.agent("agent-ollama"), "Open Notepad and write the sentence: My pointer can be hidden", "co_work", "studio")

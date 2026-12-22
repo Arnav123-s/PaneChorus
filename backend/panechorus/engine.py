@@ -206,6 +206,7 @@ NAMED_WINDOW = re.compile(r"\bthe window (?:with|called|named) ['\"]?([^'\",]+?)
 MORE_THAN_OPENING = re.compile(r"\b(?:click|press|save|close|send|copy|run|search|delete|write|twice|both|each)\b", re.I)
 OTHER_WORK = re.compile(r"\b(?:then|after|click|press|save|close|send|copy|run|search|delete|switch|twice|again|both|each)\b", re.I)
 MORE_WORK = re.compile(r"\b(?:then|and (?:open|write|tell|show|save|click))\b", re.I)
+ABOUT_COMMANDS = re.compile(r"\b(?:run|commands?|powershell|bash|shell|terminal|free space|disk|folders?|files?)\b", re.I)
 ABOUT_WEB = re.compile(r"https?:|www\.|\.(?:com|org|net|io)\b|\b(?:web|website|site|page|online|internet|url|link|browser?|google|search)\b", re.I)
 PATIENCE = 60  # seconds that an agent waits for a pause in the user's typing
 RESERVED_NAMES = {"you", "me", "user", "owner", "admin", "system", "windows", "linux", "panechorus", "all", "everyone", "auto", "yes", "no"}
@@ -788,7 +789,8 @@ class Engine:
             return schema_for(actions)
         if not ABOUT_WEB.search(task.text):
             actions = [a for a in actions if a != "open_url"]
-        if self._only_writes(task) and ("write_text" in actions or self._knows_where_to_write(task)):
+        in_apps = not ABOUT_COMMANDS.search(task.text) and bool(named_apps(task.text) or NAMED_WINDOW.search(task.text))
+        if in_apps or (self._only_writes(task) and "write_text" in actions):  # or they run a command called "calculator"
             actions = [a for a in actions if a != "run_command"]
         if "write_text" in actions and self._writes_now(task):
             actions = ["write_text"]  # or they say that they are done, or wait
@@ -804,7 +806,7 @@ class Engine:
     def _only_writes(task: Task) -> bool:
         """For small local models: their text is still to be written, and the task says nothing about commands."""
         return (not task.last_text and bool(re.search(r"\b(?:write|type)\b", task.text, re.I))
-                and not re.search(r"\b(?:run|command|powershell|bash|shell|terminal|free space|disk|folder|file)\b", task.text, re.I))
+                and not ABOUT_COMMANDS.search(task.text))
 
     @staticmethod
     def _knows_where_to_write(task: Task) -> bool:
