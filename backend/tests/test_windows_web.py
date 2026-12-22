@@ -42,7 +42,7 @@ def desktop(tmp_path, monkeypatch):
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(windows_module._pid(window.handle))], capture_output=True)
 
 
-def outline(window, most=160):
+def outline(window, most=60):
     """What Windows says about the inside of a window, for when a test fails."""
     lines, stack = [], [(auto.ControlFromHandle(window.handle), 0)]
     while stack and len(lines) < most:
@@ -75,9 +75,9 @@ def test_an_agent_uses_a_website(desktop, shop, covered):
     seen = [(e.type, e.name) for e in see(desktop, window).elements]
     if ("Edit", "Search") not in seen:
         first = outline(window)
-        time.sleep(3)
+        time.sleep(8)
         later = [(e.type, e.name) for e in see(desktop, window).elements]
-        pytest.fail(f"Seen: {seen}\n3 seconds later: {later}\nFace: {desktop._face(window.handle)}\n{first}")
+        pytest.fail(f"Seen: {seen}\n8 seconds later: {later}\nFace: {desktop._face(window.handle)}\n{first}")
     assert ("Edit", "Search") in seen and ("Button", "Go") in seen and ("Text", "We sell kites: from 12 €") in seen
     if covered:
         cover = subprocess.Popen([sys.executable, "-c", "import tkinter; r = tkinter.Tk(); r.title('Cover'); r.state('zoomed'); r.attributes('-topmost', True); r.mainloop()"])

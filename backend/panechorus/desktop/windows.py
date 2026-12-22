@@ -558,7 +558,8 @@ class WindowsDesktop:
         while (passed := time.monotonic() - begun) < patience and calm < 2:
             time.sleep(0.15)
             now = self._face(handle)
-            calm, last = calm + 1 if now and now[3] and now == last and (now != was or passed > start) else 0, now
+            blank = not now or not now[2] or now[2].startswith("about:")  # a new window shows this while the page still comes
+            calm, last = calm + 1 if now and now[3] and now == last and ((now != was and not blank) or passed > start) else 0, now
         return bool(last) and last != was
 
     def scroll(self, handle: int, where: str, words: str = "") -> str:
@@ -705,7 +706,7 @@ class WindowsDesktop:
         name = os.path.basename(browser).lower()
         opened = self._launch([browser, "--new-window", *(WHILE_COVERED if name in CHROMIUM else []), url], {name}, agents)
         if name in CHROMIUM:
-            self._loaded(opened.handle)
+            self._loaded(opened.handle, start=9, patience=12)
         return self._window(opened.handle)
 
     def _launch(self, command: list[str], processes: set[str], agents: frozenset[int]) -> Window:

@@ -185,3 +185,15 @@ def test_bringing_a_browser_back_costs_the_user_no_letter(desktop, user, chrome,
     finally:
         typed = typing.stop()
     assert len(typed) > 60 and path.read_text() == typed
+
+
+def test_no_letter_is_lost_while_browsers_open(desktop, user, chrome, shop):
+    letter, path = user
+    screen = _Screen()
+    typing = Typing(0.01)
+    try:
+        for _ in range(3):
+            desktop.open_url(shop)
+    finally:
+        typed = typing.stop()
+    assert len(typed) > 60 and path.read_text() == typed and screen.front() == letter.handle

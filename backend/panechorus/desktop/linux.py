@@ -541,8 +541,10 @@ class _FocusGuard:
     is the one that keeps it.
     """
 
-    def __init__(self, previous: int, is_agents: Callable[[int], bool], is_agents_app: Callable[[int], bool], agents: frozenset[int], returning: int = 0) -> None:
-        """``returning`` is a minimized window of the agent that is about to come back."""
+    def __init__(self, previous: int, is_agents: Callable[[int], bool], is_agents_app: Callable[[int], bool], agents: frozenset[int], returning: int = 0, by_app: bool = False) -> None:
+        """``returning`` is a minimized window of the agent that is about to come back. With ``by_app``, new windows of other apps are the user's."""
+        self._by_app = by_app
+        self._from_app: dict[int, bool] = {}
         self._returning = returning
         self._previous, self._is_agents, self._is_agents_app, self._agents = previous, is_agents, is_agents_app, agents
         self._timeless: set[int] = set()
@@ -640,8 +642,17 @@ class _FocusGuard:
         if focus is not None:
             focus.change_attributes(event_mask=self._screen.X.FocusChangeMask)
 
+    def _is_the_agents(self, handle: int) -> bool:
+        """The user can open something as well just now, and that must not lose the keyboard."""
+        if not self._is_agents(handle) or not self._by_app:
+            return self._is_agents(handle)
+        if handle not in self._from_app:
+            pid = self._screen.made_by(handle)
+            self._from_app[handle] = not pid or self._is_agents_app(pid)
+        return self._from_app[handle]
+
     def _is_users(self, handle: int) -> bool:
-        return bool(handle) and not self._is_agents(handle) and handle not in self._agents
+        return bool(handle) and not self._is_the_agents(handle) and handle not in self._agents
 
     def _watch_hands(self) -> None:
         """A click says where the user wants to be, before the window manager gets there. With other keys they may be on their way too."""
@@ -662,7 +673,7 @@ class _FocusGuard:
                 and screen.made_by(focus.id) == screen.made_by(now) and not self._is_agents_app(screen.made_by(now)):
             self._follow(now, focus)
         users = not isinstance(focus, int) and focus == self._users_focus
-        wrong = bool(now) and now != self._previous and (self._is_agents(now) or clicked)
+        wrong = bool(now) and now != self._previous and (self._is_the_agents(now) or clicked)
         if users and not self._kwin and (clock < self._appearing_until or wrong) and clock > self._leaving_until:
             # X11 refuses a request for the focus that is older than the last time it was set, so set it again just now.
             # Not right after the user pressed a mouse button, Alt or such: that would beat their own way to another window.
@@ -686,8 +697,8 @@ class _FocusGuard:
         if (since := screen._get(window, "_NET_WM_USER_TIME")) is None or since[0]:
             window.change_property(self._user_time, self._cardinal, 32, [0])
         screen.display.flush()
-        if hints is None or len(hints) < 2:
-            return
+        if hints is None or len(hints) < 2:  # Chrome says nothing about it, and then gets the keyboard
+            hints = [1, 1, 0, 0, 0, 0, 0, 0, 0]
         if protocols is not None and self._take_focus in protocols:
             said[self._protocols] = (self._atom, list(protocols))
             window.change_property(self._protocols, said[self._protocols][0], 32, [a for a in protocols if a != self._take_focus])
@@ -1223,11 +1234,7 @@ class LinuxDesktop:
             def is_agents_app(pid: int) -> bool:
                 return any(n in _process_name(pid) for n in names) or bool(program and _comes_from(pid, program.pid))
 
-            def is_agents(handle: int) -> bool:
-                """The user can open something as well just now, and that must not lose the keyboard."""
-                return handle not in there and (not (pid := self._screen.made_by(handle)) or is_agents_app(pid))
-
-            with self._user_keeps_focus(is_agents, is_agents_app, 0.3, agents):
+            with self._user_keeps_focus(lambda handle: handle not in there, is_agents_app, 0.3, agents, by_app=True):
                 program = subprocess.Popen(command, env=env, cwd=str(Path.home()), start_new_session=True,
                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 threading.Thread(target=program.wait, daemon=True).start()  # or it stays behind as a zombie
@@ -1255,13 +1262,13 @@ class LinuxDesktop:
 
     @contextmanager
     def _user_keeps_focus(self, is_agents: Callable[[int], bool], is_agents_app: Callable[[int], bool], linger: float = 0.0,
-                          agents: frozenset[int] = frozenset(), returning: int = 0) -> Iterator[None]:
+                          agents: frozenset[int] = frozenset(), returning: int = 0, by_app: bool = False) -> Iterator[None]:
         """While an agent works, hand focus straight back whenever one of its windows takes it."""
         previous = self._screen.front() if self._x11 else 0
         if not previous or is_agents(previous):
             yield  # the user is not in a window of their own
             return
-        guard = _FocusGuard(previous, is_agents, is_agents_app, agents, returning)
+        guard = _FocusGuard(previous, is_agents, is_agents_app, agents, returning, by_app)
         try:
             yield
             time.sleep(linger)  # dialogs can open a moment later
@@ -1280,11 +1287,8 @@ class LinuxDesktop:
         app = self._screen.pid(handle) if self._x11 else 0
         browser = self.types_quietly(handle)
         was = self._face(handle) if browser else None
-
-        def is_agents(front: int) -> bool:  # a click in a browser opens windows of that browser. Others can start any app
-            return front == handle or (front not in before and (not browser or self._screen.pid(front) == app))
-
-        with self._user_keeps_focus(is_agents, lambda pid: pid == app, linger=0.3):
+        # A click in a browser opens windows of that browser. Others can start any app.
+        with self._user_keeps_focus(lambda front: front == handle or front not in before, lambda pid: pid == app, linger=0.3, by_app=browser):
             if self._quiet_click(ref):
                 if browser:
                     self._loaded(handle, was, 2.0 if role == LINK else 0.4)
