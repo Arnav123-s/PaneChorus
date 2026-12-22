@@ -16,6 +16,7 @@ import ctypes
 import io
 import os
 import platform
+import re
 import subprocess
 import threading
 import time
