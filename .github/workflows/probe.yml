@@ -13,7 +13,7 @@ jobs:
         with: { python-version: "3.13" }
       - run: pip install -q pyobjc-framework-Cocoa pyobjc-framework-Quartz pyobjc-framework-ApplicationServices mss
       - run: which ffmpeg || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q ffmpeg 2>&1 | tail -2
-      - run: python probe/mac.py
+      - run: python probe/mac2.py
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "mac-${{ matrix.os }}", path: "probe*.*", retention-days: 3 }
