@@ -11,13 +11,11 @@ import pytest
 if sys.platform != "win32":
     pytest.skip("needs a real Windows desktop", allow_module_level=True)
 
-import uiautomation as auto
-
 from shop import Shop
 
 from panechorus.desktop import DesktopError, NeedsInput
 from panechorus.desktop import windows as windows_module
-from panechorus.desktop.windows import WindowsDesktop
+from panechorus.desktop.windows import WindowsDesktop, auto
 
 
 @pytest.fixture

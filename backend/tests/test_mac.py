@@ -68,7 +68,7 @@ def quit_app(name):
 def plain_apps():
     """No question about iCloud, and no documents of the last time."""
     for words in (("com.apple.TextEdit", "NSShowAppCentricOpenPanelInsteadOfUntitledFile", "-bool", "false"), ("com.apple.TextEdit", "NSQuitAlwaysKeepsWindows", "-bool", "false"),
-                  ("com.apple.TextEdit", "ApplePersistenceIgnoreState", "-bool", "true"), ("com.apple.TextEdit", "NSAutomaticCapitalizationEnabled", "-bool", "false")):
+                  ("com.apple.TextEdit", "ApplePersistenceIgnoreState", "-bool", "true")):
         subprocess.run(["defaults", "write", *words], check=True)
 
 
@@ -392,7 +392,8 @@ def test_the_user_works_in_another_window_of_the_same_app(desktop, notepad):
         assert not [e.name for e in desktop.snapshot(notepad.handle, "t").elements if e.type == "MenuItem"]  # they would work on the user's window
     finally:
         typed = typing.stop()
-    assert editor(desktop, mine).value == typed and editor(desktop, notepad).value == "line 5 by the agent"
+    # TextEdit makes the first letter a capital by itself.
+    assert editor(desktop, mine).value.lower() == typed and editor(desktop, notepad).value == "line 5 by the agent"
     assert mac_module._focus()[1] == mine.handle
 
 

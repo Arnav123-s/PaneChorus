@@ -678,11 +678,8 @@ class MacDesktop(Commands):
         if after is not None and _normal(str(ask(ref, "AXValue", ""))) != _normal(after):
             raise DesktopError("Somebody else wrote there at the same moment. Look again before you write.")
         with self._user_keeps_focus(self._frames[handle][0], {handle}):
-            if self.types_quietly(handle):
-                done = self._type_there(handle, ref, wanted)
-            else:
-                done = mac.put(ref, "AXValue", wanted) and self._holds(ref, wanted)
-            if done:
+            done = mac.put(ref, "AXValue", wanted) and self._holds(ref, wanted)
+            if done or (self.types_quietly(handle) and self._type_there(handle, ref, wanted)):
                 return f"Wrote {len(text)} characters without using your keyboard, and read them back to check."
         if not borrow:
             raise NeedsInput("This field only accepts text from your real keyboard.")

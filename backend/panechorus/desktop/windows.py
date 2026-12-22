@@ -29,7 +29,7 @@ from typing import Callable, Iterator
 import mss
 
 # Threads share what the accessibility service gives them. Windows only allows that in this mode, which it also asks programs like this one to use.
-# In the other one, their calls may fail at any time.
+# In the usual one, two agents in one window sometimes got "The parameter is incorrect" until the window closed.
 sys.coinit_flags = 0
 import uiautomation as auto  # noqa: E402
 import winreg
