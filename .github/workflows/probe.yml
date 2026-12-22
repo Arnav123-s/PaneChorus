@@ -4,7 +4,7 @@ on:
 permissions: { contents: read }
 jobs:
   mac:
-    strategy: { fail-fast: false, matrix: { os: [macos-latest, macos-15] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-latest] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -15,24 +15,21 @@ jobs:
       - run: sudo xattr -dr com.apple.quarantine '/Applications/Google Chrome.app'
       - run: python probe/facts.py
         timeout-minutes: 11
-      - run: python -m pytest -q --tb=short tests/test_mac.py tests/test_mac_web.py -k "user or letter or finder or lines or safari"
+      - run: python -m pytest -q --tb=short tests/test_mac.py tests/test_mac_web.py
         working-directory: backend
         if: always()
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "facts-${{ matrix.os }}", path: "*.png", retention-days: 2 }
-  focus:
-    strategy: { fail-fast: false, matrix: { guard: [old, new], n: [1, 2, 3] } }
+  letters:
+    strategy: { fail-fast: false, matrix: { mode: [scroll, links, both] } }
     runs-on: windows-latest
-    timeout-minutes: 15
-    defaults: { run: { shell: bash, working-directory: backend } }
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 5 }
       - uses: actions/setup-python@v5
         with: { python-version: "3.13", cache: pip, cache-dependency-path: "backend/requirements*.txt" }
-      - run: pip install -q -r requirements-dev.txt
-      - run: if [ ${{ matrix.guard }} = old ]; then git show 873d4d2:backend/panechorus/desktop/windows.py > panechorus/desktop/windows.py; fi; grep -c whereabouts panechorus/desktop/windows.py || true
-      - run: |
-          end=$((SECONDS+480)); n=0; bad=0
-          while [ $SECONDS -lt $end ]; do n=$((n+1)); python -m pytest -q --tb=short tests/test_windows_web.py -k 'one_browser or begins_while' > out.txt 2>&1 || { bad=$((bad+1)); grep "^E  \|^FAILED" out.txt | cut -c1-1500; }; done; echo "RUNS $n BAD $bad"
+      - run: pip install -q -r backend/requirements-dev.txt
+      - run: python probe/letters.py ${{ matrix.mode }}
+      - run: python probe/letters.py ${{ matrix.mode }}
+        if: always()

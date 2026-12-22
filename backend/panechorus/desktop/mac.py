@@ -29,6 +29,8 @@ from .posix import Commands, _clean_env, _normal
 OWN_TITLE = "PaneChorus"
 MAX_ELEMENTS = 90
 MAX_VISITED = 1500
+# A browser goes on working in windows that are covered or minimized. This only counts if it is started like this.
+WHILE_COVERED = ["--force-renderer-accessibility", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"]
 MAX_PAGE = 5000  # parts of a web page, most of them out of view
 MAX_TEXT = 20_000
 GLIDE_STEPS = 45
@@ -228,9 +230,15 @@ class MacDesktop(Commands):
         title, process = str(about["AXTitle"] or ""), _process_name(pid)
         if about["AXSubrole"] == "AXUnknown":
             title = ""  # a hint or a menu
+        elif not title and about["AXSubrole"] == "AXStandardWindow":
+            title = os.path.basename(mac.program(pid))  # System Settings does not name its window
         if _is_own(title, pid, process):
             raise DesktopError("Agents are not allowed to use the PaneChorus window.")
         return Window(handle, title, process, mac.box_of(listed))
+
+    def _pid(self, handle: int) -> int:
+        """0 if the window is gone, which another thread may have noticed just now."""
+        return self._frames.get(handle, (0, None))[0]
 
     def user_window(self) -> int:
         """The window the user is working in right now, or 0 if they have not touched the computer for a while."""
@@ -299,6 +307,8 @@ class MacDesktop(Commands):
     def _read(self, ref: Any, about: dict, over: str, inside: bool) -> Element | None:
         role, part, value = about["AXRole"], about["AXSubrole"] or "", about["AXValue"]
         kind = KINDS.get(role)
+        if role == "AXImage" and about["AXTitle"] and not inside:
+            kind = "ListItem"  # a file in the Finder
         if not kind:
             return None
         words = value if isinstance(value, str) else ""
@@ -501,7 +511,7 @@ class MacDesktop(Commands):
             if url != "about:blank" and not self._go_to(opened.handle, url):
                 raise DesktopError("The browser did not go to that address.")
             return opened
-        return self._launch(bundle, agents, ["--new-window", "--force-renderer-accessibility", "--no-first-run", url], program=True)
+        return self._launch(bundle, agents, ["--new-window", *WHILE_COVERED, "--no-first-run", "--no-default-browser-check", url], program=True)
 
     def _launch(self, bundle: str, agents: frozenset[int], what: list[str], several_windows: bool = False, program: bool = False) -> Window:
         """``what``: files to open, or with ``program`` words for the command line, which also reach a browser that runs already."""
@@ -529,7 +539,7 @@ class MacDesktop(Commands):
                 deadline = time.monotonic() + PATIENCE
                 begun = time.monotonic()
                 while time.monotonic() < deadline:
-                    fresh = [w for w in self.windows() if w.handle not in before and of_app(self._frames[w.handle][0])]
+                    fresh = [w for w in self.windows() if w.handle not in before and of_app(self._pid(w.handle))]
                     ready = [w for w in fresh if self._is_ready(w.handle)]
                     if ready:
                         return ready[0]
@@ -541,11 +551,11 @@ class MacDesktop(Commands):
             finally:
                 if late:
                     # It may still come, and then it must not take the keyboard either.
-                    came = lambda: any(w.handle not in before and of_app(self._frames[w.handle][0]) for w in self.windows())  # noqa: E731
+                    came = lambda: any(w.handle not in before and of_app(self._pid(w.handle)) for w in self.windows())  # noqa: E731
                     threading.Thread(target=keep_guard, args=(guard, came), name="late window", daemon=True).start()
                 else:
                     guard.__exit__(None, None, None)
-            same = [w for w in self.windows() if of_app(self._frames[w.handle][0])]
+            same = [w for w in self.windows() if of_app(self._pid(w.handle))]
             users = 0 if self.user_window() in agents else self.user_window()
             if same and all(w.handle == users for w in same):
                 raise DesktopError("That app only has one window and the user is working in it.")

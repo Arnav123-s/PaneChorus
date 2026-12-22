@@ -265,7 +265,7 @@ def test_an_agent_that_begins_while_another_one_has_the_keyboard_gives_it_back_t
         fronts = []
         try:
             for _ in range(3):
-                windows_module._give_focus_back(b)
+                auto.ControlFromHandle(b).SetFocus()  # brings that window to the front
                 time.sleep(0.3)
                 fronts.append(windows_module._title(real()))
         finally:

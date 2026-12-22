@@ -34,7 +34,10 @@ def browser(request, monkeypatch):
         pytest.skip(f"needs {names[0]}")
     monkeypatch.setitem(mac_module.APPS, "browser", names)
     yield request.param
-    subprocess.run(["pkill", "-9", "-f", f"/{names[0]}.app/Contents/MacOS/"], capture_output=True)
+    program = f"/{names[0]}.app/Contents/MacOS/{names[0]}"
+    subprocess.run(["pkill", "-TERM", "-f", program], capture_output=True)  # it quits like when a user quits it
+    if not wait_for(lambda: subprocess.run(["pgrep", "-f", program], capture_output=True).returncode, 8):
+        subprocess.run(["pkill", "-9", "-f", program], capture_output=True)
     time.sleep(1)
 
 
