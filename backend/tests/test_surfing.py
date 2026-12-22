@@ -70,6 +70,14 @@ async def test_search_open_the_second_result_and_write_about_it(engine, desktop,
     assert [s["action"] for s in task.steps] == ["open_url", "write_text", "press_keys", "click", "open_app", "write_text"]
 
 
+async def test_the_name_is_the_one_of_the_opened_result(engine, desktop, until):
+    """The page has the name of the shop as well, and a small model took that one."""
+    engine = engine(text=lambda prompt: {"text": "Kite Falcon, 42 euros" if "name all of these: Kite Falcon" in prompt else "Its name is the Little shop, and its price is 42 euros."})
+    task = await run(engine, until, "Open shop.example.com and search for kites, then open the second result and write its name and price in Notepad")
+    assert task.status == "completed" and told(desktop) == ["Kite Falcon, 42 euros"], (task.steps, engine.asked)
+    assert "Its name: Kite Falcon\n" in engine.asked[0][1]
+
+
 async def test_two_results_are_compared(engine, desktop, until):
     engine = engine(text=lambda prompt: {"text": "Falcon costs more."} if "Price: 42" in prompt and "Price: 18" in prompt else {"text": "wrong"})
     task = await run(engine, until, f"Search {SHOP} for kites, open the first result, go back, open the second result, then write a comparison of both in Notepad")

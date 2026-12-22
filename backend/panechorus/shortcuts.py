@@ -20,6 +20,7 @@ WRITES = re.compile(r"^(?:please\s+)?(?:write|type)\b", re.I)
 DRAWS = re.compile(r"^(?:please\s+)?(?:(?:draw|sketch|paint)\b|(?:make|create)\s+(?:me\s+)?an?\s+(?:\w+\s+){0,3}?(?:picture|drawing|wallpaper|card|poster|background)\b)", re.I)
 OPENS = re.compile(r"(?:please\s+)?open\s+(?:the\s+|a\s+|an\s+|my\s+)?(.+?)(?:\s+app)?[.!]?", re.I)
 PLACE = re.compile(r"\s+(?:(?:down\s+)?in|into|on|to)\s+(?:the\s+|a\s+|my\s+|new\s+)*(?:notepad|wordpad|text editor|editor|document|note|window)\b", re.I)
+ITS_NAME = re.compile(r"\b(?:its|the|their) (?:\w+ )?(?:name|title)\b", re.I)
 LONG = re.compile(r"\b(?:long|longer|detailed|essay|story|article|report|speech|chapter|pages?|\d{3,}[ -]words?)\b", re.I)
 DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 
@@ -74,10 +75,13 @@ async def compose(engine: Any, task: Any, part: str) -> str:
     question = f"Write this: {WRITES.sub('', PLACE.sub('', part)).strip(' .:') or part}"
     facts = surfing.facts_for(task, part)
     if facts:
+        # The page also has the name of the shop, and a small model may take that one.
+        named = surfing.opened(task) if ITS_NAME.search(part) else ""
+        facts = f"Its name: {named}\n{facts}" if named else facts
         question = f"<facts>\n{facts}\n</facts>\n\n{question}\nUse only the facts above."
     # Now and then a small model repeats itself without end. A short text must not take minutes then.
     writer = {**task.agent, "maxTokens": 1500 if LONG.search(part) else 350}
-    text, missing = "", []
+    text, missing, named = "", [], named if facts else ""
     for attempt in range(2):
         agent = {**writer, "temperature": 0.6} if attempt else writer
         try:
@@ -89,6 +93,8 @@ async def compose(engine: Any, task: Any, part: str) -> str:
         if not answer or (CODE.match(answer) and not WANTS_CODE.search(part)):
             continue
         text, missing = answer, parts.left_out(part, answer) or ([] if facts else parts.off_topic(part, answer))
+        if named and named.lower() not in answer.lower():
+            missing = [*missing, named]
         if not missing:
             break
     if (missing or not text) and (items := parts.named_items(part)):

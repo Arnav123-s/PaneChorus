@@ -558,6 +558,11 @@ def test_a_window_that_comes_too_late_does_not_get_the_keyboard(desktop, tmp_pat
         assert seen and all(fronts[-20:]) and fronts.count(False) <= 10, (seen, fronts.count(False), len(fronts))
     finally:
         mine.kill()
+        until = time.monotonic() + 15
+        while time.monotonic() < until and (user32.FindWindowW(None, "Slow app") or user32.FindWindowW(None, "My own work") or any(t.name == "late window" for t in threading.enumerate())):
+            if left := user32.FindWindowW(None, "Slow app"):
+                user32.PostMessageW(wintypes.HWND(left), 0x0010, 0, 0)  # close it, the next test takes a window of the same program
+            time.sleep(0.1)
 
 
 def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path, monkeypatch):

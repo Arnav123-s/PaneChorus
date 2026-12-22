@@ -104,6 +104,15 @@ def facts_for(task: Any, part: str) -> str:
     return "\n\n".join(shorter(fact, part, max(MOST_TEXT // len(several), 1100)) for fact in several)
 
 
+def opened(task: Any) -> str:
+    """The name of the thing whose page the agent has opened last, such as a product."""
+    head = task.facts[-1].split("\n")[0].lower() if task.facts else ""
+    for step in reversed(task.steps):
+        if step["status"] == "completed" and (match := re.fullmatch(r'Click hyperlink "(.+)"', step["title"], re.I)):
+            return match[1] if len(match[1]) > 2 and match[1].lower() in head else ""
+    return ""
+
+
 def note(task: Any) -> None:
     """Remember what the page says before the agent leaves it."""
     head, *lines = as_text(task).split("\n")
