@@ -620,12 +620,12 @@ class WindowsDesktop:
         def tell(message: int, value: int) -> None:
             user32.SendMessageTimeoutW(window, message, value, 0, 2, 1000, ctypes.byref(answer))
 
-        tell(WM_ACTIVATE, 1)
-        tell(WM_SETFOCUS, 0)
         try:
             if field:
-                field.SetFocus()
-                time.sleep(0.1)
+                field.SetFocus()  # this can bring the browser to the front, and then the user gets the focus back
+                time.sleep(0.15)
+            tell(WM_ACTIVATE, 1)  # so only after that. It goes on in the field that had the focus last
+            tell(WM_SETFOCUS, 0)
             for message, value in ((WM_KEYDOWN, VK_RETURN), (WM_CHAR, 13), (WM_KEYUP, VK_RETURN)):
                 user32.PostMessageW(window, message, value, 0x001C0001 if message != WM_KEYUP else 0xC01C0001)
             return self._loaded(handle, was, 2.5)
@@ -682,9 +682,12 @@ class WindowsDesktop:
                     if control.ControlTypeName == "EditControl":
                         pid = _pid(handle)
                         with _user_keeps_focus(lambda front: _pid(front) == pid, linger=0.2):
-                            control.SetFocus()
-                            control.GetPattern(auto.PatternId.ValuePattern).SetValue(url, waitTime=0.1)
-                            return self._enter(handle, control)
+                            for _ in range(3):
+                                control.SetFocus()
+                                control.GetPattern(auto.PatternId.ValuePattern).SetValue(url, waitTime=0.15)
+                                if self._enter_by_keys(handle) or (self._face(handle) or ("", "", ""))[2].rstrip("/") == url.rstrip("/"):
+                                    return True
+                        return False
                     if control.ControlTypeName != "DocumentControl":
                         below += control.GetChildren()
                 except Exception:

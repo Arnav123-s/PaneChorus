@@ -110,7 +110,7 @@ def find(desktop, window, kind, name):
 
 
 @pytest.mark.parametrize("covered", [False, True])
-def test_an_agent_uses_a_website(desktop, shop, covered):
+def test_an_agent_uses_a_website(desktop, shop, covered, capsys):
     window = desktop.open_url(shop)
     seen = [(e.type, e.name) for e in see(desktop, window).elements]
     if ("Edit", "Search") not in seen:
@@ -164,9 +164,16 @@ def test_an_agent_uses_a_website(desktop, shop, covered):
         desktop.press_keys(window.handle, "alt+left")
         assert see(desktop, window).window.title.startswith("red kite by price")
         now("go to an address")
-        again = desktop.open_url(f"{shop}/search?q=big%20ball&sort=size", frozenset(), window.handle)
-        assert see(desktop, again).window.title.startswith("big ball by size") and again.handle == window.handle
-        now("end")
+        took = []
+        for what in ("big ball", "blue hat", "green cup", "red kite", "big ball"):
+            began = time.monotonic()
+            again = desktop.open_url(f"{shop}/search?q={what.replace(' ', '%20')}&sort=size", frozenset(), window.handle)
+            took.append(round(time.monotonic() - began, 1))
+            title = see(desktop, again).window.title
+            assert title.startswith(f"{what} by size") and again.handle == window.handle, f"{what}: {title!r}, in the same window: {again.handle == window.handle}, seconds: {took}\n{fronts}"
+            now(f"after {what}")
+        with capsys.disabled():
+            print(f"\n::notice title=Browser on Windows, covered={covered}::Seconds to go to an address: {took}. In front: {'; '.join(map(str, fronts.seen))}")
     finally:
         fronts.on = False
         if cover:
