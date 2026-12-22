@@ -592,10 +592,11 @@ class Engine:
         policy = self.store.data["policy"]
         kind = action.action
         if kind in ("open_app", "open_url"):
+            agents = frozenset(t.window.handle for t in self.running() if t.window)
             if kind == "open_app":
-                opened = await self.in_background(self.desktop.open_app, action.target, action.text)
+                opened = await self.in_background(self.desktop.open_app, action.target, action.text, agents)
             else:
-                opened = await self.in_background(self.desktop.open_url, action.target)
+                opened = await self.in_background(self.desktop.open_url, action.target, agents)
             # Some apps reuse a window they already have.
             await self._take_turns(task, opened)
             task.window = opened

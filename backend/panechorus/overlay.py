@@ -6,9 +6,21 @@ is acting; the user's own pointer is separate and stays theirs.
 
 from __future__ import annotations
 
+import functools
 import queue
 import sys
 import threading
+
+
+@functools.cache
+def _user32():
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32")  # an own copy, so these types do not affect other modules
+    user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
+    user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
+    return user32
 
 
 class NullOverlay:
@@ -126,12 +138,9 @@ class Overlay:
     def _can_be_seen(window: int, point: tuple[int, int]) -> bool:
         if not window:
             return True
-        import ctypes
         from ctypes import wintypes
 
-        user32 = ctypes.WinDLL("user32")  # an own copy, so these types do not affect other modules
-        user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
-        user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
+        user32 = _user32()
         if user32.IsIconic(wintypes.HWND(window)):
             return False
         there = user32.WindowFromPoint(wintypes.POINT(*(round(v) for v in point)))

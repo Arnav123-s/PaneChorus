@@ -44,7 +44,7 @@ class FakeDesktop:
         item = self.open[handle]
         return Snapshot(item["window"], [Element(i, *e, rect=(60, 90, 640, 440)) for i, e in enumerate(item["elements"], 1)])
 
-    def open_app(self, name, folder=""):
+    def open_app(self, name, folder="", agents=frozenset()):
         self.calls.append(("open_app", name))
         for item in self.open.values():
             if name == self.single_window and item["window"].process == f"{name}.exe":
@@ -52,7 +52,7 @@ class FakeDesktop:
         handle = self.add(f"Untitled - {name.title()}", f"{name}.exe", [("Document", "Text editor", ""), ("Button", "Close", "")])
         return self.open[handle]["window"]
 
-    def open_url(self, url):
+    def open_url(self, url, agents=frozenset()):
         self.calls.append(("open_url", url))
         return self.open[self.add(url, "msedge.exe", [])]["window"]
 

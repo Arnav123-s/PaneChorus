@@ -214,11 +214,18 @@ class Me:
 
     def start(self) -> None:
         wait_for(self.saved.exists, 20)
-        time.sleep(1)
-        user32.SetCursorPos(700, 820)
-        user32.mouse_event(0x0002, 0, 0, 0, 0)
-        user32.mouse_event(0x0004, 0, 0, 0, 0)
-        time.sleep(0.5)
+
+        def in_front() -> bool:
+            user32.SetCursorPos(700, 820)
+            user32.mouse_event(0x0002, 0, 0, 0, 0)
+            user32.mouse_event(0x0004, 0, 0, 0, 0)
+            time.sleep(0.5)
+            title = ctypes.create_unicode_buffer(80)
+            user32.GetWindowTextW(wintypes.HWND(user32.GetForegroundWindow()), title, 80)
+            return title.value == "My own work"
+
+        if not wait_for(in_front, 15):
+            raise RuntimeError("My own window did not come to the front.")
         self.hands.start()
 
     def _work(self) -> None:
@@ -290,9 +297,9 @@ class Demo:
         self.go("Live Studio")
         self.say("2. Co-Work: two agents and me, at the same time on the same screen. Each agent has its own cursor.")
         me = Me(self.out)
+        me.start()  # before the agents, and then without a break
         self.give("Qwen", "Open Notepad and write a shopping list with milk, eggs and bread")
         self.give("Llama", "Open Notepad and write the sentence: Hello from the second agent")
-        me.start()
         both = wait_for(lambda: sum(t["status"] in ("thinking", "acting") for t in last_tasks(2)) == 2, 20)
         try:
             tasks = finished(2)

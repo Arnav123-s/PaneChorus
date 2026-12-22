@@ -249,14 +249,44 @@ def test_the_user_and_two_agents_work_at_the_same_time(desktop, tmp_path):
         assert [t.status for t in tasks] == ["completed"] * 2, [t.steps for t in tasks]
         assert both and texts == ["from agent A again", "from agent B again"]
         assert not moved, f"the mouse was moved: {moved[:3]}"
-        timeout = wintypes.DWORD()
-        user32.SystemParametersInfoW(0x2000, 0, ctypes.byref(timeout), 0)
-        assert not stolen, f"another window was in front {len(stolen)} times: {stolen[:6]}; lock time-out {timeout.value}"
+        assert not stolen, f"another window was in front {len(stolen)} times: {stolen[:6]}"
         assert saved.read_text() == "".join(typed)
     finally:
         process.kill()
         for app in ("notepad.exe", "mspaint.exe", "win32calc.exe", "CalculatorApp.exe"):
             subprocess.run(["taskkill", "/F", "/IM", app], capture_output=True, check=False)
+
+
+def test_writing_does_not_activate_the_field_and_counts_as_a_change(desktop, notepad):
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    front, seen, done = user32.GetForegroundWindow(), [], threading.Event()
+
+    def watch():
+        while not done.is_set():
+            seen.append(user32.GetForegroundWindow())
+            time.sleep(0.001)
+
+    watcher = threading.Thread(target=watch)
+    field = editor(desktop, notepad)
+    watcher.start()
+    desktop.write_text("t", field.index, "one\ntwo")
+    done.set()
+    watcher.join()
+    assert set(seen) == {front}
+    assert editor(desktop, notepad).value.strip().splitlines() == ["one", "two"]
+    changed = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def child(inner, _):
+        name = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(wintypes.HWND(inner), name, 64)
+        if "edit" in name.value.lower():
+            changed.append(user32.SendMessageW(wintypes.HWND(inner), 0x00B8, 0, 0))  # EM_GETMODIFY
+        return True
+
+    user32.EnumChildWindows(wintypes.HWND(notepad.handle), child, 0)
+    assert any(changed)  # so Notepad asks before closing
 
 
 def test_agents_keep_working_behind_other_windows_and_minimized(desktop, notepad):
@@ -312,7 +342,9 @@ def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path
     try:
         first, second, waited, said = asyncio.run(work())
         assert (first.status, second.status) == ("completed", "completed"), (first.steps, second.steps)
-        assert waited and first.window.handle == second.window.handle and first.window.process == "systemsettings.exe"
+        assert waited, (first.steps, second.steps)
+        assert first.window.handle == second.window.handle
+        assert first.window.process == "systemsettings.exe"
         assert said == [("b", "a"), ("a", "b")]
     finally:
         subprocess.run(["taskkill", "/F", "/IM", "SystemSettings.exe"], capture_output=True, check=False)

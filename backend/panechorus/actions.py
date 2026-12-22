@@ -73,7 +73,7 @@ def exact_schema(actions: list[str], apps: list[str], windows: int, agents: list
         if any(v.get("enum") == [] for v in shape.values()):
             continue
         properties = {
-            "thought": {"type": "string", "maxLength": 200}, "action": {"type": "string", "enum": [name]},
+            "thought": {"type": "string"}, "action": {"type": "string", "enum": [name]},
             "target": {"type": "string", "enum": [""]}, "element": {"type": "integer", "enum": [0]},
             "text": {"type": "string"} if name == "open_app" else {"type": "string", "enum": [""]},
             "last": {"type": "boolean"} if name in CAN_BE_LAST else {"type": "boolean", "enum": [False]},

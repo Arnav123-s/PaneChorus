@@ -42,7 +42,7 @@ user32.GetAncestor.restype = wintypes.HWND
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 user32.IsWindow.argtypes = [wintypes.HWND]
 user32.SendMessageTimeoutW.argtypes = [
-    wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPCWSTR,
+    wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_void_p,  # a text or a number
     wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t),
 ]
 kernel32.OpenProcess.restype = wintypes.HANDLE
@@ -53,6 +53,7 @@ kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 
 CREATE_NO_WINDOW = 0x08000000
 WM_SETTEXT = 0x000C
+EM_SETSEL, EM_REPLACESEL = 0x00B1, 0x00C2
 GA_ROOT = 2
 GLIDE_STEPS = 45
 MAX_ELEMENTS = 90
@@ -198,23 +199,6 @@ def _user_keeps_focus(is_agents: Callable[[int], bool], linger: float = 0.0) -> 
         watcher.join()
 
 
-@contextmanager
-def _focus_is_locked() -> Iterator[None]:
-    """Make sure Windows itself refuses focus to new windows while the user is typing.
-
-    That is the normal behaviour, but some PCs have it switched off (a time-out
-    of 0). It is then on only while an app starts, and nothing is saved.
-    """
-    before = wintypes.DWORD()
-    user32.SystemParametersInfoW(0x2000, 0, ctypes.byref(before), 0)  # GETFOREGROUNDLOCKTIMEOUT
-    changed = before.value < 200_000 and user32.SystemParametersInfoW(0x2001, 0, ctypes.c_void_p(200_000), 0)
-    try:
-        yield
-    finally:
-        if changed:
-            user32.SystemParametersInfoW(0x2001, 0, ctypes.c_void_p(before.value), 0)
-
-
 def _is_own(title: str, pid: int, process: str) -> bool:
     # Agents must never see or click PaneChorus itself, or one could approve its own request.
     if pid == os.getpid() or title.startswith(OWN_TITLE):
@@ -344,34 +328,36 @@ class WindowsDesktop:
         return handle, control
 
     # -- opening ----------------------------------------------------------
-    def open_app(self, name: str, folder: str = "") -> Window:
+    def open_app(self, name: str, folder: str = "", agents: frozenset[int] = frozenset()) -> Window:
         key = name.lower().strip()
         key = APP_ALIASES.get(key, key)
         if key not in APPS:
             raise DesktopError(f"'{name}' is not on the allowed app list: {', '.join(APPS)}.")
         command, processes = APPS[key]
         command = list(command)
-        if key in ONE_WINDOW and (window := self._already_open(processes)):
+        if key in ONE_WINDOW and (window := self._already_open(processes, agents)):
             return window
         if folder and key == "explorer":
             path = Path(os.path.expandvars(folder)).expanduser()
             if str(path).startswith("\\\\") or not path.is_dir():
                 raise DesktopError(f"'{folder}' is not a local folder.")
             command.append(str(path))
-        return self._launch(command, processes)
+        return self._launch(command, processes, agents)
 
-    def _already_open(self, processes: set[str]) -> Window | None:
+    def _already_open(self, processes: set[str], agents: frozenset[int]) -> Window | None:
+        """A window of this app that is not the user's. Windows in ``agents`` are used by agents, even if they are in front."""
         found, users = [w for w in self.windows() if w.process in processes], self.user_window()
+        users = 0 if users in agents else users
         if found and all(w.handle == users for w in found):
             raise DesktopError("That app only has one window and the user is working in it.")
         return next((w for w in found if w.handle != users), None)
 
-    def open_url(self, url: str) -> Window:
+    def open_url(self, url: str, agents: frozenset[int] = frozenset()) -> Window:
         if not url.lower().startswith(("https://", "http://")) or any(c in url for c in '"^&|<> \r\n%'):
             raise DesktopError("Only plain http(s) addresses can be opened.")
-        return self._launch(["explorer.exe", url], {"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe"})
+        return self._launch(["explorer.exe", url], {"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe"}, agents)
 
-    def _launch(self, command: list[str], processes: set[str]) -> Window:
+    def _launch(self, command: list[str], processes: set[str], agents: frozenset[int]) -> Window:
         with self._launch_lock:  # so two agents never confuse each other's new window
             before = {w.handle for w in self.windows()}
             quiet = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)  # do not activate
@@ -379,7 +365,7 @@ class WindowsDesktop:
             def is_new(handle: int) -> bool:
                 return handle not in before and _process_name(handle)[1] in processes | {STORE_HOST}
 
-            with _focus_is_locked(), _user_keeps_focus(is_new):
+            with _user_keeps_focus(is_new):
                 subprocess.Popen(command, creationflags=CREATE_NO_WINDOW, close_fds=True, startupinfo=quiet)
                 deadline = time.monotonic() + 12
                 while time.monotonic() < deadline:
@@ -388,7 +374,7 @@ class WindowsDesktop:
                     if fresh:
                         time.sleep(0.5)  # let its controls load
                         return self._window(fresh[0].handle)
-            if window := self._already_open(processes):
+            if window := self._already_open(processes, agents):
                 return window
         raise DesktopError("The app did not open a window in time.")
 
@@ -458,18 +444,31 @@ class WindowsDesktop:
         wanted = _normal(text)
         native = control.NativeWindowHandle
         pid = _pid(handle)
-        for attempt in ("value", "message", "keyboard"):
+        kind = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(wintypes.HWND(native or 0), kind, 64)
+        # The accessibility call activates classic text fields before it fills them, which would take the user's focus.
+        # A message does not, and unlike WM_SETTEXT this one can be undone and counts as an unsaved change.
+        classic = "edit" in kind.value.lower()
+        for attempt in ("replace", "message", "value", "keyboard") if classic else ("value", "message", "keyboard"):
             if attempt == "keyboard" and not borrow:
                 raise NeedsInput("This field only accepts text from your real keyboard.")
             try:
+                pattern = control.GetPattern(auto.PatternId.ValuePattern)
+                read_only = bool(pattern and pattern.IsReadOnly)
                 if attempt == "value":
-                    pattern = control.GetPattern(auto.PatternId.ValuePattern)
-                    if not pattern or pattern.IsReadOnly:
+                    if not pattern or read_only:
                         continue
                     with _user_keeps_focus(lambda front: _pid(front) == pid):
                         pattern.SetValue(text, waitTime=0.2)
+                elif attempt == "replace":
+                    if read_only:
+                        continue
+                    result = ctypes.c_size_t()
+                    for message, first, second in (EM_SETSEL, 0, -1), (EM_REPLACESEL, 1, text.replace("\r\n", "\n").replace("\n", "\r\n")):
+                        user32.SendMessageTimeoutW(native, message, first, second, 2, 3000, ctypes.byref(result))
+                    time.sleep(0.2)
                 elif attempt == "message":
-                    if not native:
+                    if not native or read_only:
                         continue
                     result = ctypes.c_size_t()
                     user32.SendMessageTimeoutW(
