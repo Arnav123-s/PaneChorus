@@ -76,6 +76,12 @@ def main() -> None:
 
     if sys.platform == "win32":
         make_dpi_aware()
+        import ctypes
+
+        # Below normal: when the PC is busy, the user's own apps go first. Commands started by agents inherit it.
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel32.SetPriorityClass(ctypes.c_void_p(kernel32.GetCurrentProcess()), 0x4000)
     # A fresh secret on every start. PANECHORUS_TOKEN exists for development and tests.
     token = os.environ.pop("PANECHORUS_TOKEN", "") or secrets.token_urlsafe(32)
     url = f"http://127.0.0.1:{options.port}/#token={token}"

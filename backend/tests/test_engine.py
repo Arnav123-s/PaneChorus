@@ -3,6 +3,8 @@ import asyncio
 import pytest
 
 from fakes import step
+from panechorus.actions import exact_schema
+from panechorus.desktop import DesktopError
 from panechorus.engine import EngineError
 from panechorus.providers import ProviderError
 
@@ -96,8 +98,6 @@ async def test_agents_work_in_parallel_but_never_in_the_same_window(make_engine,
     assert "Shared" not in engine.ask.prompts[-1][1]
     assert second.steps[0]["status"] == "failed"
     with pytest.raises(EngineError):
-        engine.start_task("agent-ollama", "again")
-    with pytest.raises(EngineError):
         engine.start_task("agent-claude", "c", "control")
     engine.stop_all()
     await until(done(first))
@@ -189,7 +189,7 @@ async def test_models_are_steered_away_from_dead_ends(make_engine, desktop, unti
     answer = engine.ask
 
     async def watch(agent, system, prompt, schema, image=None):
-        offered.append(schema["properties"]["action"]["enum"])
+        offered.append([v["properties"]["action"]["enum"][0] for v in schema["anyOf"]])
         return await answer(agent, system, prompt, schema, image)
 
     engine.ask = watch
@@ -239,3 +239,111 @@ async def test_the_window_the_user_is_in_stays_theirs(make_engine, desktop, unti
     await until(done(task))
     assert "My letter" not in engine.ask.prompts[0][1]
     assert task.window is None and task.steps[0]["status"] == "failed"
+
+
+async def test_one_agent_can_work_on_several_tasks_up_to_the_limit(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("run_powershell", "Stop-Service x")] * 3)
+    engine.store.data["settings"]["maxAgentsAtOnce"] = 2
+    first, second = (engine.start_task("agent-ollama", x) for x in "ab")
+    assert (first.name, second.name, second.tag) == ("Local Ollama", "Local Ollama (2)", "Ollama 2")
+    with pytest.raises(EngineError, match="already working"):
+        engine.start_task("agent-gemini", "c")
+    with pytest.raises(EngineError, match="already working"):
+        engine.start_all("c")
+    with pytest.raises(EngineError, match="one real mouse"):
+        engine.start_all("c", "control")
+    engine.stop_all()
+    await until(lambda: not engine.running())
+    desktop.memory_is_low = True
+    with pytest.raises(EngineError, match="low on memory"):
+        engine.start_task("agent-ollama", "d")
+    desktop.memory_is_low = False
+    engine.store.agent("agent-gemini")["paused"] = True
+    assert [t.agent["id"] for t in engine.start_all("e")] == ["agent-ollama", "agent-claude"]  # ready and not paused, two at most
+    await until(lambda: engine.approvals)
+    engine.stop_all()
+    await until(lambda: not engine.running())
+
+
+async def test_one_agent_can_be_paused_while_others_go_on(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("wait"), step("open_app", "notepad")], agent_gemini=[step("open_app", "paint")])
+    held = engine.start_task("agent-ollama", "a")
+    engine.pause_agent("agent-ollama", True)
+    free = engine.start_task("agent-gemini", "b")
+    await until(done(free))
+    await until(lambda: held.status == "paused")
+    asked = len(engine.ask.prompts)
+    await asyncio.sleep(0.3)
+    assert len(engine.ask.prompts) == asked and desktop.calls == [("open_app", "paint")]
+    assert held.public()["pausedBy"] == "you"
+    with pytest.raises(EngineError, match="paused"):
+        engine.start_task("agent-ollama", "c")
+    with pytest.raises(EngineError, match="Nobody"):
+        await engine.chat("hi", chat_id=engine.save_chat("", "Only one", ["agent-ollama"])["id"])
+    engine.pause_agent("agent-ollama", False)
+    await until(done(held))
+    assert held.status == "completed" and ("open_app", "notepad") in desktop.calls
+
+
+async def test_agents_message_each_other_and_take_turns_when_they_clash(make_engine, desktop, until):
+    desktop.single_window = "settings"
+    engine = make_engine(
+        agent_ollama=[step("open_app", "settings"), step("run_powershell", "Stop-Service x"), step("message_agent", "gemini", text="Almost done.")],
+        agent_gemini=[step("open_app", "settings")],
+    )
+    first = engine.start_task("agent-ollama", "a")
+    await until(lambda: engine.approvals)
+    assert "message_agent" not in engine._possible(first)  # no reason to talk yet
+    second = engine.start_task("agent-gemini", "b")
+    await until(lambda: second.status == "waiting")
+    assert second.window is None
+    engine.decide(next(iter(engine.approvals)), True)
+    await until(done(second))
+    assert first.status == second.status == "completed" and second.window.handle == first.window.handle
+    said = [(m["senderName"], m["to"], m["automatic"]) for m in engine.store.data["messages"]]
+    assert said == [("Gemini", "Local Ollama", True), ("Local Ollama", "Gemini", False), ("Local Ollama", "Gemini", True)]
+    prompts = {agent: prompt for agent, prompt in engine.ask.prompts}
+    assert "I will wait" in prompts["agent-ollama"] and "Almost done." in prompts["agent-gemini"]
+
+
+async def test_two_agents_waiting_for_each_other_do_not_hang(make_engine, desktop, until):
+    engine = make_engine()
+    a, b = (engine.start_task(x, "t") for x in ("agent-ollama", "agent-gemini"))
+    a.window, b.window = desktop.open_app("one"), desktop.open_app("two")
+    a.waiting_for = b
+    with pytest.raises(DesktopError, match="waits for yours"):
+        await engine._take_turns(b, a.window)
+    engine.stop_all()
+
+
+async def test_chats_with_chosen_members_stay_separate(make_engine, until):
+    engine = make_engine(agent_gemini=[{"text": "Only me.", "proposedTask": ""}])
+    chat = engine.save_chat("", "Gemini and me", ["agent-gemini", "gone"])
+    assert chat["members"] == ["agent-gemini"]
+    await engine.chat("Hello @ollama", chat_id=chat["id"])
+    await until(lambda: not engine.chat_busy)
+    assert [p[0] for p in engine.ask.prompts] == ["agent-gemini"]
+    assert {m["chatId"] for m in engine.store.data["messages"]} == {chat["id"]}
+    with pytest.raises(EngineError):
+        engine.save_chat("", "Empty", [])
+    engine.clear_chat("all")
+    assert len(engine.store.data["messages"]) == 2
+    engine.clear_chat(chat["id"], remove=True)
+    assert [c["id"] for c in engine.store.data["chats"]] == ["all"] and not engine.store.data["messages"]
+
+
+async def test_a_step_can_be_marked_as_the_last_one(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[
+        {**step("open_app", "notepad"), "last": False}, {**step("write_text", element=1, text="Hi"), "last": True}, step("write_text", element=1, text="again"),
+    ])
+    task = engine.start_task("agent-ollama", "Write Hi")
+    await until(done(task))
+    assert task.status == "completed" and len(engine.ask.prompts) == 2 and "Wrote 2 characters" in task.summary
+
+
+def test_the_exact_schema_only_allows_what_exists():
+    schema = exact_schema(["open_app", "focus_window", "click", "write_text", "finish"], ["notepad"], 2, [], [3], [])
+    by_name = {v["properties"]["action"]["enum"][0]: v["properties"] for v in schema["anyOf"]}
+    assert list(by_name) == ["open_app", "focus_window", "write_text", "finish"]  # nothing to click, so no click
+    assert by_name["focus_window"]["target"]["enum"] == ["w1", "w2"]
+    assert by_name["write_text"]["element"]["enum"] == [3] and by_name["write_text"]["text"]["minLength"] == 1

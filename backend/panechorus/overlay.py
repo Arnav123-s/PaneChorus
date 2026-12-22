@@ -30,8 +30,9 @@ class Overlay:
         self._thread = threading.Thread(target=self._run, name="overlay", daemon=True)
         self._thread.start()
 
-    def show(self, agent_id: str, label: str, color: str, rect: tuple[int, int, int, int], outline: bool = False) -> None:
-        self._queue.put(("show", agent_id, label, color, rect, outline))
+    def show(self, agent_id: str, label: str, color: str, rect: tuple[int, int, int, int], outline: bool = False, window: int = 0) -> None:
+        """``window``: only draw while that window can be seen there, so agents behind the user's windows stay out of the way."""
+        self._queue.put(("show", agent_id, label, color, rect, outline, window))
 
     def hide(self, agent_id: str) -> None:
         self._queue.put(("hide", agent_id))
@@ -50,6 +51,7 @@ class Overlay:
         self._root.title("PaneChorus overlay")
         self._cursors: dict[str, dict] = {}
         self._outlines: dict[str, object] = {}
+        self._ticks = 0
         self._root.after(15, self._tick)
         self._root.mainloop()
 
@@ -83,7 +85,7 @@ class Overlay:
         canvas.configure(width=right + 12, height=bottom + 8)
         canvas.pack()
         self._click_through(window)
-        return {"window": window, "label": label, "color": color, "x": None, "y": None, "to": (0, 0)}
+        return {"window": window, "label": label, "color": color, "x": None, "y": None, "to": (0, 0), "behind": 0, "seen": True}
 
     def _drop(self, agent_id: str) -> None:
         cursor = self._cursors.pop(agent_id, None)
@@ -113,10 +115,29 @@ class Overlay:
             else:
                 cursor["x"] += (goal_x - cursor["x"]) * 0.18
                 cursor["y"] += (goal_y - cursor["y"]) * 0.18
-            cursor["window"].geometry(f"+{round(cursor['x'])}+{round(cursor['y'])}")
+            if self._ticks % 10 == 0:
+                cursor["seen"] = self._can_be_seen(cursor["behind"], cursor["to"])
+            x, y = (round(cursor["x"]), round(cursor["y"])) if cursor["seen"] else (-9000, -9000)
+            cursor["window"].geometry(f"+{x}+{y}")
+        self._ticks += 1
         self._root.after(15, self._tick)
 
-    def _place(self, agent_id: str, label: str, color: str, rect: tuple[int, int, int, int], outline: bool) -> None:
+    @staticmethod
+    def _can_be_seen(window: int, point: tuple[int, int]) -> bool:
+        if not window:
+            return True
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")  # an own copy, so these types do not affect other modules
+        user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
+        user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
+        if user32.IsIconic(wintypes.HWND(window)):
+            return False
+        there = user32.WindowFromPoint(wintypes.POINT(*(round(v) for v in point)))
+        return bool(there) and int(user32.GetAncestor(there, 3) or 0) == window  # the window itself or one of its dialogs
+
+    def _place(self, agent_id: str, label: str, color: str, rect: tuple[int, int, int, int], outline: bool, window: int) -> None:
         cursor = self._cursors.get(agent_id)
         if cursor and (cursor["label"], cursor["color"]) != (label, color):
             self._drop(agent_id)
@@ -126,6 +147,8 @@ class Overlay:
         left, top, right, bottom = rect
         # Large areas such as a document: point near the top left, where text starts.
         cursor["to"] = (min((left + right) // 2, left + 160), min((top + bottom) // 2, top + 70))
+        cursor["behind"] = window
+        cursor["seen"] = self._can_be_seen(window, cursor["to"])
         cursor["window"].lift()
 
         old = self._outlines.pop(agent_id, None)

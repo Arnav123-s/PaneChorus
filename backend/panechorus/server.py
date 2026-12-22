@@ -102,8 +102,10 @@ async def screen(request):
 @routes.post("/api/tasks")
 async def start(request):
     data = await body(request)
-    task = request.app[ENGINE].start_task(str(data.get("agentId", "")), str(data.get("task", "")), data.get("mode"))
-    return web.json_response(task.public())
+    engine, text = request.app[ENGINE], str(data.get("task", ""))
+    if data.get("agentId") == "all":
+        return web.json_response({"started": len(engine.start_all(text, data.get("mode")))})
+    return web.json_response(engine.start_task(str(data.get("agentId", "")), text, data.get("mode")).public())
 
 
 @routes.post("/api/tasks/clear")
@@ -155,16 +157,35 @@ async def answer_suggestion(request):
 @routes.post("/api/chat")
 async def chat(request):
     data = await body(request)
-    await request.app[ENGINE].chat(str(data.get("text", "")), str(data.get("replyTo", ""))[:80])
+    await request.app[ENGINE].chat(str(data.get("text", "")), str(data.get("replyTo", ""))[:80], str(data.get("chatId") or "all"))
     return ok()
 
 
 @routes.delete("/api/chat")
 async def clear_chat(request):
-    engine = request.app[ENGINE]
-    engine.store.data["messages"] = []
-    engine.store.save()
-    engine.on_change()
+    request.app[ENGINE].clear_chat(request.query.get("id", "all"))
+    return ok()
+
+
+@routes.put("/api/chats")
+async def save_chat(request):
+    data = await body(request)
+    members = data.get("members")
+    if not isinstance(members, list):
+        raise EngineError("Choose who is in the chat.")
+    return web.json_response(request.app[ENGINE].save_chat(str(data.get("id") or ""), str(data.get("name") or ""), [str(m) for m in members]))
+
+
+@routes.delete("/api/chats/{id}")
+async def delete_chat(request):
+    request.app[ENGINE].clear_chat(request.match_info["id"], remove=True)
+    return ok()
+
+
+@routes.post("/api/agents/{id}/pause")
+async def pause_agent(request):
+    data = await body(request)
+    request.app[ENGINE].pause_agent(request.match_info["id"], data.get("paused") is True)
     return ok()
 
 
@@ -196,7 +217,7 @@ async def bridge_agents(request):
     busy = {t.agent["id"] for t in engine.running()}
     return web.json_response([
         {"id": a["id"], "name": a["name"], "model": a["model"], "goodAt": a["notes"],
-         "ready": a["lastStatus"] == "ready", "busy": a["id"] in busy}
+         "ready": a["lastStatus"] == "ready" and not a.get("paused"), "busy": a["id"] in busy}
         for a in engine.store.agents
     ])
 
@@ -217,10 +238,10 @@ async def bridge_check(request):
     if not task:
         raise EngineError("That task is no longer listed.")
     for _ in range(100):
-        if task.status not in ("thinking", "acting"):
+        if task.status not in ("thinking", "acting", "waiting"):
             break
         await asyncio.sleep(0.2)
-    waiting = {"awaiting_approval": "The user has to answer in PaneChorus first.", "paused": "The user moved the mouse. They can press Resume in PaneChorus."}
+    waiting = {"awaiting_approval": "The user has to answer in PaneChorus first.", "paused": "The user paused this agent. They can resume it in PaneChorus."}
     return web.json_response({
         "status": task.status, "note": waiting.get(task.status, ""), "summary": task.summary,
         "steps": [{"step": s["title"], "status": s["status"], "result": s["result"][:1000]} for s in task.steps],
@@ -239,7 +260,7 @@ CHOICES = {
     "snapshotMode": {"ui_tree", "active_window", "full_frame"},
     "contextWindow": {"compact", "balanced"},
 }
-LIMITS = {"maxGroupAutoTurns": (1, 4), "maxStepsPerTask": (1, 60), "maxTokensPerTask": (5_000, 5_000_000)}
+LIMITS = {"maxAgentsAtOnce": (1, 8), "maxGroupAutoTurns": (1, 4), "maxStepsPerTask": (1, 60), "maxTokensPerTask": (5_000, 5_000_000)}
 
 
 @routes.put("/api/settings")
@@ -335,6 +356,11 @@ async def delete_agent(request):
     engine.store.agents.remove(agent)
     if agent.get("isDefault"):
         engine.store.agents[0]["isDefault"] = True
+    for chat in list(engine.store.data["chats"]):
+        if agent["id"] in chat["members"]:
+            chat["members"].remove(agent["id"])
+            if not chat["members"]:  # an empty list would mean everyone
+                engine.store.data["chats"].remove(chat)
     for key, value in engine.store.data["routing"].items():
         if value == agent["id"]:
             engine.store.data["routing"][key] = ""

@@ -109,25 +109,29 @@ def arrange_windows(stop: threading.Event) -> None:
         time.sleep(0.15)
 
 
-def notepad_texts() -> list[str]:
-    """Read the text of every open Notepad directly from Windows, not through PaneChorus."""
+def notepads() -> list[tuple[int, str]]:
+    """Read every open Notepad directly from Windows, not through PaneChorus: (window, text)."""
     texts = []
     for handle, _title, kind in top_windows():
         if kind != "Notepad":
             continue
 
         @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-        def child(inner, _):
+        def child(inner, _, window=handle):
             name = ctypes.create_unicode_buffer(256)
             user32.GetClassNameW(wintypes.HWND(inner), name, 256)
             if name.value in ("Edit", "RichEditD2DPT"):
                 buffer = ctypes.create_unicode_buffer(20_000)
                 user32.SendMessageW(wintypes.HWND(inner), 0x000D, 20_000, buffer)
-                texts.append(buffer.value)
+                texts.append((window, buffer.value))
             return True
 
         user32.EnumChildWindows(wintypes.HWND(handle), child, 0)
     return texts
+
+
+def notepad_texts() -> list[str]:
+    return [text for _window, text in notepads()]
 
 
 def close_notepads() -> None:
@@ -138,6 +142,7 @@ def close_notepads() -> None:
 def reset() -> None:
     """Start every scene from the same point, so that one problem does not cause the next."""
     api("POST", "/stop-all")
+    api("POST", "/agents/all/pause", {"paused": False})
     wait_for(lambda: all(t["status"] in DONE for t in api("GET", "/state")["tasks"]), 20)
     api("POST", "/tasks/clear")
     close_notepads()
@@ -304,6 +309,57 @@ class Demo:
         if good and kept:
             self.say("Both agents finished. Every letter I typed stayed in my window, and nobody moved my mouse.", 6)
 
+    def pause_and_background(self) -> None:
+        """Pause one of two agents, minimize its window, and let it go on behind the scenes."""
+        self.go("Live Studio")
+        self.say("3. We pause one agent. The other one goes on.")
+        self.give("Qwen", "Open Notepad and write: Written in the background")
+        opened = wait_for(lambda: any(s["action"] == "open_app" and s["status"] == "completed" for s in last_tasks(1)[0]["steps"]), 120)
+        self.page.get_by_role("button", name="Pause Qwen").click()
+        paused = opened and wait_for(lambda: last_tasks(1)[0]["status"] == "paused", 120)
+        steps = len(last_tasks(1)[0]["steps"])
+        window = next((w for w, _ in notepads()), 0)
+        self.give("Llama", "Open Notepad and write: I went on")
+        other = wait_for(lambda: last_tasks(1)[0]["status"] in DONE, 200)
+        held = last_tasks(2)[0]
+        still = bool(paused) and held["status"] == "paused" and len(held["steps"]) == steps
+        report("A paused agent stands still while another works", still and bool(other), story(last_tasks(2)))
+
+        self.say("Now I minimize the paused agent's window and press Resume. It works on behind the scenes.", 2)
+        user32.ShowWindow(wintypes.HWND(window), 7)
+        time.sleep(2)
+        self.page.get_by_role("button", name="Resume Qwen").click()
+        done = wait_for(lambda: last_tasks(2)[0]["status"] in DONE, 200)
+        hidden = bool(window) and bool(user32.IsIconic(wintypes.HWND(window)))
+        text = dict(notepads()).get(window, "")
+        report("An agent works in a minimized window", bool(done) and hidden and "written in the background" in text.lower(),
+               f"{story(last_tasks(2))}\nStill minimized: {hidden}. Its Notepad contains: {text!r}")
+        self.say("It is done, and the window never popped up. I open it to check.", 1)
+        user32.ShowWindow(wintypes.HWND(window), 4)
+        time.sleep(5)
+
+    def clash(self) -> None:
+        """Both agents need Settings, which has only one window."""
+        self.go("Live Studio")
+        self.say("4. Both agents need the Settings window, and Windows has only one.")
+        self.give("Qwen", "Open Settings")
+        opened = wait_for(lambda: any(s["action"] == "open_app" and s["status"] == "completed" for s in last_tasks(1)[0]["steps"]), 120)
+        api("POST", f"/agents/{last_tasks(1)[0]['agentId']}/pause", {"paused": True})  # keep it busy for as long as we want to look
+        self.give("Llama", "Open Settings")
+        waited = opened and wait_for(lambda: last_tasks(1)[0]["status"] == "waiting", 120)
+        self.say("The second agent does not grab it. It writes to the first one and waits.", 3)
+        self.go("Group Chat")
+        time.sleep(4)
+        api("POST", "/agents/all/pause", {"paused": False})
+        wait_for(lambda: all(t["status"] in DONE for t in last_tasks(2)), 200)
+        said = [f"{m['senderName']} to {m['to']}: {m['text']}" for m in api("GET", "/state")["messages"] if m.get("to")]
+        tasks = last_tasks(2)
+        report("Agents that need the same window write to each other and take turns",
+               bool(waited) and len(said) >= 2 and all(t["status"] == "completed" for t in tasks), story(tasks) + "\n" + "\n".join(said))
+        self.say("The first agent is done and hands the window over.", 5)
+        subprocess.run(["taskkill", "/F", "/IM", "SystemSettings.exe"], capture_output=True, check=False)
+        api("DELETE", "/chat")
+
     def approval(self) -> None:
         target = Path.home() / "Desktop" / "old-notes.txt"
         target.parent.mkdir(exist_ok=True)
@@ -312,7 +368,7 @@ class Demo:
         task = f"Run this PowerShell command: Remove-Item '{target}'"
         card = self.page.get_by_label("Waiting for you")
 
-        self.say("3. Safety: an agent wants to delete a real file on the desktop. It has to ask first.")
+        self.say("5. Safety: an agent wants to delete a real file on the desktop. It has to ask first.")
         self.give("Qwen", task)
         expect(card.get_by_text("Approval needed")).to_be_visible(timeout=120_000)
         waiting = target.exists()
@@ -333,11 +389,11 @@ class Demo:
 
     def chat(self) -> None:
         self.go("Group Chat")
-        self.say("4. Group chat: every answer comes from that agent's own model.")
+        self.say("6. Group chat: every answer comes from that agent's own model.")
         box = self.page.get_by_role("textbox", name="Message")
         box.press_sequentially("Can one of you open Notepad and write a two-line poem about teamwork?", delay=18)
         self.page.get_by_role("button", name="Send").click()
-        wait_for(lambda: not api("GET", "/state")["chatBusy"] and len(api("GET", "/state")["messages"]) >= 3, 180)
+        wait_for(lambda: not any(api("GET", "/state")["chatBusy"].values()) and len(api("GET", "/state")["messages"]) >= 3, 180)
         messages = api("GET", "/state")["messages"]
         answers = [m for m in messages if m["senderType"] == "agent"]
         report(
@@ -359,7 +415,7 @@ class Demo:
 
     def control(self) -> None:
         self.go("Live Studio")
-        self.say("5. Control mode: the agent uses the real mouse. We grab the mouse halfway to take over.")
+        self.say("7. Control mode: the agent uses the real mouse. We grab the mouse halfway to take over.")
         self.give("Qwen", "Open Calculator, then click the button 7, then finish", "Control")
 
         def cursor() -> tuple[int, int]:
@@ -385,7 +441,7 @@ class Demo:
 
     def history(self) -> None:
         self.go("History")
-        self.say("6. Every task is recorded with its real steps, results, time and tokens.", 3)
+        self.say("8. Every task is recorded with its real steps, results, time and tokens.", 3)
         self.page.locator("tbody button").last.click()
         time.sleep(5)
         self.page.get_by_role("dialog").get_by_label("Close").click()
@@ -463,7 +519,7 @@ def main() -> None:
             time.sleep(1)
             # Only from here on, so that it cannot move the app itself while its title is still loading.
             threading.Thread(target=arrange_windows, args=(stop,), daemon=True).start()
-            for scene in (demo.agents, demo.parallel, demo.approval, demo.chat, demo.control, demo.history):
+            for scene in (demo.agents, demo.parallel, demo.pause_and_background, demo.clash, demo.approval, demo.chat, demo.control, demo.history):
                 try:
                     reset()
                     scene()

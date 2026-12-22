@@ -19,10 +19,13 @@ ACTIONS = (
     "write_text",
     "press_keys",
     "run_powershell",
+    "message_agent",
     "wait",
     "finish",
     "fail",
 )
+
+CAN_BE_LAST = ("click", "write_text", "press_keys", "open_app", "open_url")  # their result needs no answer
 
 ACTION_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -31,12 +34,13 @@ ACTION_SCHEMA: dict[str, Any] = {
         "action": {"type": "string", "enum": list(ACTIONS)},
         "target": {
             "type": "string",
-            "description": "App name, window id, URL, keys or PowerShell command. Empty if unused.",
+            "description": "App name, window id, URL, keys, PowerShell command or agent. Empty if unused.",
         },
         "element": {"type": "integer", "description": "Element number from the screen, or 0 if unused."},
         "text": {"type": "string", "description": "Text to write, folder to open, or the final summary. Empty if unused."},
+        "last": {"type": "boolean", "description": "True only if the whole task is done once this step has worked."},
     },
-    "required": ["thought", "action", "target", "element", "text"],
+    "required": ["thought", "action", "target", "element", "text", "last"],
     "additionalProperties": False,
 }
 
@@ -45,6 +49,38 @@ def schema_for(actions: list[str]) -> dict[str, Any]:
     """The schema limited to what is possible right now, so a model cannot pick a dead end."""
     properties = {**ACTION_SCHEMA["properties"], "action": {"type": "string", "enum": actions}}
     return {**ACTION_SCHEMA, "properties": properties}
+
+
+def exact_schema(actions: list[str], apps: list[str], windows: int, agents: list[str], fields: list[int], elements: list[int]) -> dict[str, Any]:
+    """One shape per action, listing every valid target.
+
+    Local servers turn this into a grammar, so a small model cannot leave out a
+    target or invent an element. Hosted services do not accept schemas like this.
+    """
+    some = {"type": "string", "minLength": 1}
+    shapes: dict[str, dict[str, Any]] = {
+        "open_app": {"target": {"type": "string", "enum": apps}},
+        "focus_window": {"target": {"type": "string", "enum": [f"w{n}" for n in range(1, windows + 1)]}},
+        "message_agent": {"target": {"type": "string", "enum": agents}, "text": some},
+        "click": {"element": {"type": "integer", "enum": elements}},
+        "write_text": {"element": {"type": "integer", "enum": fields}, "text": some},
+        "open_url": {"target": some}, "press_keys": {"target": some}, "run_powershell": {"target": some},
+        "finish": {"text": some}, "fail": {"text": some},
+    }
+    variants = []
+    for name in actions:
+        shape = shapes.get(name, {})
+        if any(v.get("enum") == [] for v in shape.values()):
+            continue
+        properties = {
+            "thought": {"type": "string", "maxLength": 200}, "action": {"type": "string", "enum": [name]},
+            "target": {"type": "string", "enum": [""]}, "element": {"type": "integer", "enum": [0]},
+            "text": {"type": "string"} if name == "open_app" else {"type": "string", "enum": [""]},
+            "last": {"type": "boolean"} if name in CAN_BE_LAST else {"type": "boolean", "enum": [False]},
+            **shape,
+        }
+        variants.append({"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False})
+    return {"anyOf": variants}
 
 
 class InvalidAction(ValueError):
@@ -58,6 +94,7 @@ class Action:
     target: str = ""
     element: int = 0
     text: str = ""
+    last: bool = False
 
     def signature(self) -> tuple[str, str, int, str]:
         return (self.action, self.target, self.element, self.text)
@@ -97,10 +134,11 @@ def parse_action(data: dict[str, Any]) -> Action:
         target=str(data.get("target") or "").strip(),
         element=element,
         text=str(data.get("text") or ""),
+        last=data.get("last") is True and name in CAN_BE_LAST,
     )
     if name == "run_powershell" and not action.target and action.text.strip():
         action.target, action.text = action.text.strip(), ""  # common small-model slip
-    if name in ("open_app", "open_url", "focus_window", "press_keys", "run_powershell") and not action.target:
+    if name in ("open_app", "open_url", "focus_window", "press_keys", "run_powershell", "message_agent") and not action.target:
         raise InvalidAction(f"'{name}' needs a 'target'.")
     if name in ("click", "write_text") and action.element <= 0:
         raise InvalidAction(f"'{name}' needs an 'element' number from the screen list.")

@@ -1,8 +1,8 @@
-import { CornerUpLeft, Play, Send, Trash2, X } from 'lucide-react';
+import { CornerUpLeft, Play, Plus, Send, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { send, type Run } from '../api';
 import { AGENT_STATUS, completeMention, formatTime, handleOf, initials, mentionMatches } from '../labels';
-import type { ChatMessage, StudioState } from '../types';
+import type { Chat, ChatMessage, StudioState } from '../types';
 import { Avatar, Button, Card, Field, IconButton, INPUT, Toggle } from './ui';
 
 export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState; run: Run; onOpenStudio: () => void }) {
@@ -11,20 +11,26 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
   const [sending, setSending] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
-  const members = state.agents.filter((a) => a.permissions.groupDiscuss);
+  const [chatId, setChatId] = useState('all');
+  const [creating, setCreating] = useState(false);
+  const chat = state.chats.find((c) => c.id === chatId) ?? state.chats[0];
+  const messages = state.messages.filter((m) => (m.chatId ?? 'all') === chat.id);
+  const answering = state.chatBusy[chat.id] ?? [];
+  const inChat = state.agents.filter((a) => chat.members.length === 0 || chat.members.includes(a.id));
+  const members = inChat.filter((a) => a.permissions.groupDiscuss && !a.paused);
   const matches = mentionMatches(text, members);
-  const busy = state.chatBusy.length > 0;
+  const busy = answering.length > 0;
 
   useEffect(() => {
     // Braces matter: newer browsers return a promise here, which React would treat as a cleanup function.
     end.current?.scrollIntoView({ block: 'nearest' });
-  }, [state.messages.length, state.chatBusy.length]);
+  }, [chat.id, messages.length, answering.length]);
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     if (!text.trim() || busy || sending) return;
     setSending(true);
-    if (await run(send('POST', '/chat', { text, replyTo: replyTo?.id ?? '' }))) {
+    if (await run(send('POST', '/chat', { text, replyTo: replyTo?.id ?? '', chatId: chat.id }))) {
       setText('');
       setReplyTo(null);
     }
@@ -44,8 +50,17 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:h-[calc(100vh-112px)] lg:min-h-[560px]">
       <div className="lg:col-span-8 flex flex-col min-h-[560px] lg:min-h-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <ChatTabs
+          chats={state.chats}
+          active={chat.id}
+          onSelect={(id) => {
+            setChatId(id);
+            setReplyTo(null);
+          }}
+          onNew={() => setCreating(true)}
+        />
         <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-[#FAFBFD] dark:bg-[#0D131F]">
-          {state.messages.length === 0 && !busy && (
+          {messages.length === 0 && !busy && (
             <div className="h-full grid place-items-center text-center">
               <div className="max-w-sm">
                 <p className="text-sm font-semibold">Talk to your agents together</p>
@@ -56,7 +71,7 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
               </div>
             </div>
           )}
-          {state.messages.map((message) => (
+          {messages.map((message) => (
             <Message key={message.id} message={message} state={state} run={run} onOpenStudio={onOpenStudio} onReply={() => {
               setReplyTo(message);
               const agent = state.agents.find((a) => a.id === message.senderId);
@@ -64,7 +79,7 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
               input.current?.focus();
             }} />
           ))}
-          {state.chatBusy.map((id) => {
+          {answering.map((id) => {
             const agent = state.agents.find((a) => a.id === id);
             return (
               agent && (
@@ -130,9 +145,22 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
       </div>
 
       <aside className="lg:col-span-4 space-y-5 overflow-y-auto">
-        <Card title="Members" hint="Turn off agents that should stay out of the chat.">
+        {creating && (
+          <NewChat
+            state={state}
+            onClose={() => setCreating(false)}
+            onCreate={async (name, ids) => {
+              const request = send('PUT', '/chats', { name, members: ids });
+              if (await run(request)) {
+                setChatId(((await request) as Chat).id);
+                setCreating(false);
+              }
+            }}
+          />
+        )}
+        <Card title="Members" hint="Turn off agents that should not speak in chats.">
           <ul className="space-y-3">
-            {state.agents.map((agent) => (
+            {inChat.map((agent) => (
               <li key={agent.id} className="flex items-center gap-3">
                 <Avatar tag={initials(agent.shortTag)} color={agent.cursorColor} />
                 <div className="min-w-0 flex-1 text-xs">
@@ -140,7 +168,7 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
                   <p className={AGENT_STATUS[agent.lastStatus].tone}>{AGENT_STATUS[agent.lastStatus].label}</p>
                 </div>
                 <Toggle
-                  label={`${agent.name} may speak in group chat`}
+                  label={`${agent.name} may speak in chats`}
                   checked={agent.permissions.groupDiscuss}
                   onChange={(groupDiscuss) => run(send('PUT', '/agents', { ...agent, permissions: { ...agent.permissions, groupDiscuss } }))}
                 />
@@ -172,13 +200,84 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
                 ))}
               </select>
             </Field>
-            <Button disabled={!state.messages.length || busy} onClick={() => run(send('DELETE', '/chat'))}>
-              <Trash2 className="h-3.5 w-3.5" /> Clear chat
-            </Button>
+            <div className="flex gap-2">
+              <Button disabled={!messages.length || busy} onClick={() => run(send('DELETE', `/chat?id=${chat.id}`))}>
+                <Trash2 className="h-3.5 w-3.5" /> Clear chat
+              </Button>
+              {chat.id !== 'all' && (
+                <Button disabled={busy} onClick={() => run(send('DELETE', `/chats/${chat.id}`))}>
+                  Delete chat
+                </Button>
+              )}
+            </div>
           </div>
         </Card>
       </aside>
     </div>
+  );
+}
+
+function ChatTabs({ chats, active, onSelect, onNew }: { chats: Chat[]; active: string; onSelect: (id: string) => void; onNew: () => void }) {
+  return (
+    <div className="flex items-center gap-1 px-3 h-12 shrink-0 border-b border-slate-200 dark:border-slate-800 overflow-x-auto">
+      {chats.map((chat) => (
+        <button
+          key={chat.id}
+          type="button"
+          aria-pressed={chat.id === active}
+          onClick={() => onSelect(chat.id)}
+          className={`h-8 px-3 rounded-md text-xs font-medium whitespace-nowrap ${
+            chat.id === active ? 'bg-[#0067C0]/10 text-[#0067C0] dark:text-sky-300' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          {chat.name}
+        </button>
+      ))}
+      <IconButton label="New chat" onClick={onNew}>
+        <Plus className="h-4 w-4" />
+      </IconButton>
+    </div>
+  );
+}
+
+function NewChat({ state, onClose, onCreate }: { state: StudioState; onClose: () => void; onCreate: (name: string, members: string[]) => Promise<void> }) {
+  const [name, setName] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
+  const names = state.agents.filter((a) => picked.includes(a.id)).map((a) => a.name);
+  return (
+    <Card title="New chat" hint="Pick one agent for a private chat, or several for a group.">
+      <form
+        className="space-y-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void onCreate(name.trim() || names.join(', ').slice(0, 48), picked);
+        }}
+      >
+        <Field label="Chat name">
+          <input value={name} maxLength={48} onChange={(e) => setName(e.target.value)} placeholder={names.join(', ') || 'Optional'} className={INPUT} />
+        </Field>
+        <ul className="space-y-1.5 max-h-56 overflow-y-auto">
+          {state.agents.map((agent) => (
+            <li key={agent.id}>
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={picked.includes(agent.id)}
+                  onChange={(e) => setPicked(e.target.checked ? [...picked, agent.id] : picked.filter((id) => id !== agent.id))}
+                />
+                {agent.name}
+              </label>
+            </li>
+          ))}
+        </ul>
+        <div className="flex gap-2">
+          <Button type="submit" variant="primary" disabled={!picked.length}>
+            Create chat
+          </Button>
+          <Button onClick={onClose}>Cancel</Button>
+        </div>
+      </form>
+    </Card>
   );
 }
 
@@ -200,7 +299,10 @@ function Message({ message, state, run, onReply, onOpenStudio }: {
       {!mine && <Avatar tag={initials(agent?.shortTag ?? message.senderName)} color={message.color} />}
       <div className="max-w-[85%] min-w-0">
         <p className={`text-[11px] text-slate-500 dark:text-slate-400 ${mine ? 'text-right' : ''}`}>
-          <span className="font-semibold text-slate-700 dark:text-slate-200">{message.senderName}</span>
+          <span className="font-semibold text-slate-700 dark:text-slate-200">
+            {message.senderName}
+            {message.to && ` to ${message.to}`}
+          </span>
           {message.model && <span className="font-mono"> {message.model}</span>} {formatTime(message.timestamp)}
           {message.tokens !== undefined && ` · ${message.tokens.toLocaleString()} tokens`}
         </p>

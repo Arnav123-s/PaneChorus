@@ -68,6 +68,10 @@ def _endpoint(agent: dict) -> str:
     return endpoint
 
 
+def is_local(agent: dict) -> bool:
+    return agent["provider"] == "openai_compatible" and urlsplit(agent.get("endpoint") or "").hostname in ("127.0.0.1", "localhost", "::1")
+
+
 def _headers(agent: dict) -> dict[str, str]:
     key = get_key(agent)
     if not key and agent["provider"] == "gemini":
@@ -88,7 +92,7 @@ async def _openai_compatible(agent: dict, system: str, prompt: str, schema: dict
             "json_schema": {"name": "reply", "strict": True, "schema": schema},
         },
     }
-    if urlsplit(_endpoint(agent)).hostname in ("127.0.0.1", "localhost", "::1"):
+    if is_local(agent):
         # Small local models sometimes never stop. Hosted reasoning models need the room, and some reject these.
         body.update(temperature=0, max_tokens=LOCAL_MAX_TOKENS)
     url = f"{_endpoint(agent)}/chat/completions"

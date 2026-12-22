@@ -20,6 +20,7 @@ export const DEFAULT_PERMISSIONS: AgentPermissions = {
   groupDiscuss: true,
   delegateTasks: false,
   requireConfirmRisky: true,
+  messageAgents: true,
 };
 
 export const PROVIDER_LABELS: Record<AgentProvider, string> = {
@@ -65,6 +66,7 @@ export const TASK_STATUS: Record<TaskStatus, { label: string; tone: string }> = 
   acting: { label: 'Working', tone: BLUE },
   awaiting_approval: { label: 'Waiting for you', tone: AMBER },
   paused: { label: 'Paused', tone: AMBER },
+  waiting: { label: 'Waiting for another agent', tone: AMBER },
   completed: { label: 'Completed', tone: GREEN },
   failed: { label: 'Failed', tone: RED },
   denied: { label: 'Denied', tone: AMBER },
@@ -80,7 +82,7 @@ export const AGENT_STATUS: Record<AgentStatus, { label: string; tone: string }> 
 };
 
 export const isActive = (task: AgentTask) =>
-  ['thinking', 'acting', 'awaiting_approval', 'paused'].includes(task.status);
+  ['thinking', 'acting', 'awaiting_approval', 'paused', 'waiting'].includes(task.status);
 
 /** The name used for @mentions. Must match handle_of() in the service. */
 export const handleOf = (agent: Pick<AgentProfile, 'shortTag'>) =>

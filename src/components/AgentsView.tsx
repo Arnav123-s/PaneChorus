@@ -1,4 +1,4 @@
-import { Check, Copy, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Check, Copy, Pause, Pencil, Play, Plus, Trash2, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { send, type Run } from '../api';
 import { AGENT_STATUS, CURSOR_PALETTE, DEFAULT_PERMISSIONS, filterAgents, PROVIDER_LABELS } from '../labels';
@@ -37,7 +37,8 @@ const EMPTY: Draft = {
 const PERMISSIONS: [keyof AgentPermissions, string][] = [
   ['readScreen', 'See open windows and read the one it works in'],
   ['virtualInput', 'Click, type, open apps and run commands'],
-  ['groupDiscuss', 'Speak in group chat'],
+  ['groupDiscuss', 'Speak in chats with you'],
+  ['messageAgents', 'Message other agents while working, and get their messages'],
   ['proactiveSuggest', 'Suggest tasks when you ask for ideas'],
   ['delegateTasks', 'Split a goal between agents'],
   ['requireConfirmRisky', 'Always ask before risky steps'],
@@ -93,11 +94,17 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
                 </div>
               </div>
               <div className="flex-1 min-w-0">
-                <p className={`font-semibold ${status.tone}`}>{testing === agent.id ? 'Testing…' : status.label}</p>
+                <p className={`font-semibold ${status.tone}`}>{testing === agent.id ? 'Testing…' : agent.paused ? `${status.label}, paused` : status.label}</p>
                 <p className="text-slate-500 dark:text-slate-400 break-words">{agent.lastMessage || agent.notes}</p>
               </div>
               <div className="flex items-center gap-1">
                 <Button onClick={() => void test(agent.id)} disabled={testing !== ''}>Test</Button>
+                <IconButton
+                  label={agent.paused ? `Resume ${agent.name}` : `Pause ${agent.name}`}
+                  onClick={() => run(send('POST', `/agents/${agent.id}/pause`, { paused: !agent.paused }))}
+                >
+                  {agent.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                </IconButton>
                 {!agent.isDefault && (
                   <IconButton label={`Make ${agent.name} the default`} onClick={() => run(send('POST', `/agents/${agent.id}/default`))}>
                     <Check className="h-4 w-4" />

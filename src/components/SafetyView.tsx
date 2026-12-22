@@ -49,6 +49,11 @@ export function SafetyView({ state, run, dark, onDark }: { state: StudioState; r
               <option value="low">Pause only at a large movement</option>
             </select>
           </Field>
+          <Field label="Most agents working at once" hint="Protects this PC. New agents also wait when memory is nearly full.">
+            <select value={settings.maxAgentsAtOnce} onChange={(e) => save({ settings: { maxAgentsAtOnce: Number(e.target.value) } })} className={INPUT}>
+              {[1, 2, 3, 4, 6, 8].map((n) => <option key={n}>{n}</option>)}
+            </select>
+          </Field>
         </div>
         <div className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
           <Row title="Start tasks straight after dictation" hint="Off: you can read the text first.">

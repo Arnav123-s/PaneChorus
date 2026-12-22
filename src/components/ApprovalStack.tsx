@@ -6,7 +6,7 @@ import { Button } from './ui';
 
 /** Everything that waits for the user. Shown on every page, because agents stand still until it is answered. */
 export function ApprovalStack({ approvals, tasks, run }: { approvals: Approval[]; tasks: AgentTask[]; run: Run }) {
-  const paused = tasks.filter((t) => t.status === 'paused');
+  const paused = tasks.filter((t) => t.status === 'paused' && t.pausedBy === 'mouse');
   if (!approvals.length && !paused.length) return null;
   const decide = (id: string, approve: boolean) => run(send('POST', `/approvals/${id}`, { approve }));
 

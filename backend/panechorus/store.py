@@ -16,6 +16,7 @@ DEFAULT_PERMISSIONS = {
     "groupDiscuss": True,
     "delegateTasks": False,
     "requireConfirmRisky": True,
+    "messageAgents": True,
 }
 
 PROVIDERS = ("gemini", "anthropic", "openai_compatible", "codex_cli", "claude_cli", "gemini_cli", "copilot_cli")
@@ -138,8 +139,10 @@ DEFAULT_STATE: dict[str, Any] = {
         "maxStepsPerTask": 20,
         "maxTokensPerTask": 200_000,
         "allowOtherApps": False,
+        "maxAgentsAtOnce": 4,
     },
     "routing": {"visionAgentId": "", "terminalAgentId": "", "safetyReviewAgentId": ""},
+    "chats": [{"id": "all", "name": "Everyone", "members": []}],  # no members means every agent
     "messages": [],
     "sessions": [],
 }
@@ -168,9 +171,13 @@ class Store:
             return
         for key in ("policy", "settings", "routing"):
             self.data[key].update({k: v for k, v in saved.get(key, {}).items() if k in self.data[key]})
-        for key in ("agents", "messages", "sessions"):
+        for key in ("agents", "chats", "messages", "sessions"):
             if isinstance(saved.get(key), list):
                 self.data[key] = saved[key]
+        for agent in self.data["agents"]:
+            agent["permissions"] = {**DEFAULT_PERMISSIONS, **agent["permissions"]}
+        if not any(c["id"] == "all" for c in self.data["chats"]):
+            self.data["chats"] = copy.deepcopy(DEFAULT_STATE["chats"]) + self.data["chats"]
         if not self.data["agents"]:
             self.data["agents"] = copy.deepcopy(DEFAULT_STATE["agents"])
 
@@ -197,7 +204,7 @@ class Store:
         return next((a for a in self.agents if a.get("isDefault")), self.agents[0])
 
     def add_message(self, message: dict[str, Any]) -> None:
-        self.data["messages"] = (self.data["messages"] + [message])[-200:]
+        self.data["messages"] = (self.data["messages"] + [message])[-500:]
         self.save()
 
     def add_session(self, session: dict[str, Any]) -> None:

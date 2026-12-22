@@ -20,6 +20,8 @@ class FakeDesktop:
         self.override_once = False
         self.background_clicks = True
         self.users = 0
+        self.memory_is_low = False
+        self.single_window = ""
 
     def add(self, title: str, process: str, elements: list[tuple[str, str, str]]) -> int:
         handle = 100 + len(self.open)
@@ -32,6 +34,9 @@ class FakeDesktop:
     def user_window(self):
         return self.users
 
+    def low_memory(self):
+        return self.memory_is_low
+
     def snapshot(self, handle, owner):
         if handle not in self.open:
             raise DesktopError("That window is closed.")
@@ -41,6 +46,9 @@ class FakeDesktop:
 
     def open_app(self, name, folder=""):
         self.calls.append(("open_app", name))
+        for item in self.open.values():
+            if name == self.single_window and item["window"].process == f"{name}.exe":
+                return item["window"]
         handle = self.add(f"Untitled - {name.title()}", f"{name}.exe", [("Document", "Text editor", ""), ("Button", "Close", "")])
         return self.open[handle]["window"]
 

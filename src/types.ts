@@ -10,6 +10,7 @@ export type TaskStatus =
   | 'acting'
   | 'awaiting_approval'
   | 'paused'
+  | 'waiting'
   | 'completed'
   | 'failed'
   | 'denied'
@@ -22,6 +23,7 @@ export interface AgentPermissions {
   groupDiscuss: boolean;
   delegateTasks: boolean;
   requireConfirmRisky: boolean;
+  messageAgents: boolean;
 }
 
 export interface AgentProfile {
@@ -36,6 +38,7 @@ export interface AgentProfile {
   envVarName: string;
   supportsVision: boolean;
   isDefault: boolean;
+  paused?: boolean;
   notes: string;
   permissions: AgentPermissions;
   lastStatus: AgentStatus;
@@ -64,6 +67,7 @@ export interface AgentTask {
   mode: DesktopMode;
   source: TaskSource;
   status: TaskStatus;
+  pausedBy: 'you' | 'mouse';
   steps: TaskStep[];
   summary: string;
   tokens: number;
@@ -96,8 +100,20 @@ export interface Suggestion {
   reason: string;
 }
 
+export interface Chat {
+  id: string;
+  name: string;
+  /** Empty means every agent. */
+  members: string[];
+}
+
 export interface ChatMessage {
   id: string;
+  /** Missing on messages from before there were several chats. */
+  chatId?: string;
+  /** Set when one agent wrote to another while working. */
+  to?: string;
+  automatic?: boolean;
   senderId: string;
   senderName: string;
   senderType: 'user' | 'agent' | 'system';
@@ -128,6 +144,7 @@ export interface StudioSettings {
   maxStepsPerTask: number;
   maxTokensPerTask: number;
   allowOtherApps: boolean;
+  maxAgentsAtOnce: number;
 }
 
 export interface RoutingConfig {
@@ -162,12 +179,14 @@ export interface StudioState {
   policy: SafetyPolicy;
   settings: StudioSettings;
   routing: RoutingConfig;
+  chats: Chat[];
   messages: ChatMessage[];
   sessions: SessionRecord[];
   tasks: AgentTask[];
   approvals: Approval[];
   suggestions: Suggestion[];
-  chatBusy: string[];
+  /** Chat id to the agents that are answering in it. */
+  chatBusy: Record<string, string[]>;
 }
 
 export interface SettingsPatch {

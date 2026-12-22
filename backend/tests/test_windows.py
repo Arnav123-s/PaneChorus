@@ -180,8 +180,8 @@ def test_the_user_and_two_agents_work_at_the_same_time(desktop, tmp_path):
     saved = tmp_path / "typed.txt"
     process = subprocess.Popen([sys.executable, "-c", USERS_WINDOW, str(saved)])
     engine = Engine(Store(tmp_path / "home"), desktop, Overlay(), Script(
-        agent_a=[step("open_app", "notepad"), step("write_text", element=1, text="from agent A"), step("wait"), step("write_text", element=1, text="from agent A again")],
-        agent_b=[step("open_app", "notepad"), step("write_text", element=1, text="from agent B"), step("wait"), step("write_text", element=1, text="from agent B again")],
+        agent_a=[*[step("open_app", "notepad"), step("open_app", "paint")] * 2, step("open_app", "notepad"), step("write_text", element=1, text="from agent A"), step("write_text", element=1, text="from agent A again")],
+        agent_b=[*[step("open_app", "calculator"), step("open_app", "notepad")] * 2, step("open_app", "notepad"), step("write_text", element=1, text="from agent B"), step("write_text", element=1, text="from agent B again")],
     ))
     base = engine.store.agents[0]
     engine.store.data["agents"] = [{**base, "id": f"agent-{x}", "name": x, "shortTag": x, "lastStatus": "ready"} for x in "ab"]
@@ -201,7 +201,10 @@ def test_the_user_and_two_agents_work_at_the_same_time(desktop, tmp_path):
                 moved.append((at, (point.x, point.y)))
             front = int(user32.GetForegroundWindow() or 0)
             if front != mine:
-                stolen.append(front)
+                title, kind = ctypes.create_unicode_buffer(80), ctypes.create_unicode_buffer(80)
+                user32.GetWindowTextW(wintypes.HWND(front), title, 80)
+                user32.GetClassNameW(wintypes.HWND(front), kind, 80)
+                stolen.append((number, title.value, kind.value))
             at = (200 + number % 40, 600 + number % 25)
             user32.SetCursorPos(*at)
             letter = "the user keeps typing "[number % 22]
@@ -246,7 +249,74 @@ def test_the_user_and_two_agents_work_at_the_same_time(desktop, tmp_path):
         assert [t.status for t in tasks] == ["completed"] * 2, [t.steps for t in tasks]
         assert both and texts == ["from agent A again", "from agent B again"]
         assert not moved, f"the mouse was moved: {moved[:3]}"
-        assert saved.read_text() == "".join(typed), f"focus was taken {len(stolen)} times while typing"
+        timeout = wintypes.DWORD()
+        user32.SystemParametersInfoW(0x2000, 0, ctypes.byref(timeout), 0)
+        assert not stolen, f"another window was in front {len(stolen)} times: {stolen[:6]}; lock time-out {timeout.value}"
+        assert saved.read_text() == "".join(typed)
     finally:
         process.kill()
-        subprocess.run(["taskkill", "/F", "/IM", "notepad.exe"], capture_output=True, check=False)
+        for app in ("notepad.exe", "mspaint.exe", "win32calc.exe", "CalculatorApp.exe"):
+            subprocess.run(["taskkill", "/F", "/IM", app], capture_output=True, check=False)
+
+
+def test_agents_keep_working_behind_other_windows_and_minimized(desktop, notepad):
+    user32 = ctypes.windll.user32
+    user32.ShowWindow(wintypes.HWND(notepad.handle), 7)  # minimized, without changing what is in front
+    time.sleep(0.5)
+    assert user32.IsIconic(wintypes.HWND(notepad.handle))
+    desktop.write_text("t", editor(desktop, notepad).index, "written while minimized")
+    assert editor(desktop, notepad).value.strip() == "written while minimized"
+    assert user32.IsIconic(wintypes.HWND(notepad.handle))  # and it did not pop up
+
+
+def test_cursor_stays_away_from_windows_in_front_of_its_own(desktop, notepad):
+    user32 = ctypes.windll.user32
+    user32.SetWindowPos(wintypes.HWND(notepad.handle), 0, 300, 300, 500, 400, 0x0010)
+    time.sleep(0.3)
+    assert Overlay._can_be_seen(notepad.handle, (500, 500))
+    front = desktop.open_app("paint")
+    try:
+        user32.SetWindowPos(wintypes.HWND(front.handle), 0, 250, 250, 700, 600, 0)
+        time.sleep(0.5)
+        assert not Overlay._can_be_seen(notepad.handle, (500, 500))
+        user32.ShowWindow(wintypes.HWND(front.handle), 7)
+        user32.ShowWindow(wintypes.HWND(notepad.handle), 7)
+        assert not Overlay._can_be_seen(notepad.handle, (500, 500))
+    finally:
+        subprocess.run(["taskkill", "/F", "/IM", "mspaint.exe"], capture_output=True, check=False)
+
+
+def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path):
+    engine = Engine(Store(tmp_path / "home"), desktop, Overlay(), Script(
+        agent_a=[step("open_app", "settings"), *[step("run_powershell", f"Get-Date -Day {n}") for n in range(1, 8)]],
+        agent_b=[step("open_app", "settings")],
+    ))
+    base = engine.store.agents[0]
+    engine.store.data["agents"] = [{**base, "id": f"agent-{x}", "name": x, "shortTag": x, "lastStatus": "ready"} for x in "ab"]
+
+    async def work():
+        first = engine.start_task("agent-a", "x")
+        while first.window is None and first in engine.running():
+            await asyncio.sleep(0.05)
+        second = engine.start_task("agent-b", "y")
+        waited = False
+        for _ in range(1200):
+            waited |= second.status == "waiting"
+            if not engine.running():
+                break
+            await asyncio.sleep(0.05)
+        said = [(m["senderName"], m["to"]) for m in engine.store.data["messages"]]
+        await engine.close()
+        return first, second, waited, said
+
+    try:
+        first, second, waited, said = asyncio.run(work())
+        assert (first.status, second.status) == ("completed", "completed"), (first.steps, second.steps)
+        assert waited and first.window.handle == second.window.handle and first.window.process == "systemsettings.exe"
+        assert said == [("b", "a"), ("a", "b")]
+    finally:
+        subprocess.run(["taskkill", "/F", "/IM", "SystemSettings.exe"], capture_output=True, check=False)
+
+
+def test_memory_check_answers(desktop):
+    assert desktop.low_memory() is False

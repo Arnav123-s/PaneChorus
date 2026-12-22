@@ -1,4 +1,4 @@
-import { AlertCircle, Menu, Moon, OctagonX, PlugZap, Sun } from 'lucide-react';
+import { AlertCircle, Menu, Moon, OctagonX, Pause, Play, PlugZap, Sun } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { send, useStudio } from './api';
 import { AgentsView } from './components/AgentsView';
@@ -53,6 +53,7 @@ export default function App() {
   }
 
   const working = state.tasks.filter(isActive).length;
+  const allPaused = state.agents.every((a) => a.paused);
 
   return (
     <div className="min-h-screen flex bg-[#F3F6FA] dark:bg-[#0B1019] text-slate-900 dark:text-slate-100">
@@ -79,6 +80,11 @@ export default function App() {
             <h1 className="text-sm font-semibold truncate">{TITLES[section]}</h1>
           </div>
           <div className="flex items-center gap-2">
+            {(working > 0 || allPaused) && (
+              <Button onClick={() => run(send('POST', '/agents/all/pause', { paused: !allPaused }))}>
+                {allPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />} {allPaused ? 'Resume all' : 'Pause all'}
+              </Button>
+            )}
             {working > 0 && (
               <Button variant="danger" onClick={() => run(send('POST', '/stop-all'))}>
                 <OctagonX className="h-3.5 w-3.5" /> Stop all

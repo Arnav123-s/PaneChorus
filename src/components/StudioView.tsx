@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Lightbulb, Loader2, Mic, MicOff, Play, Square, Users, X } from 'lucide-react';
+import { Check, ChevronDown, Lightbulb, Loader2, Mic, MicOff, Pause, Play, Square, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { fetchScreen, send, type Run } from '../api';
 import { isActive, MODE_LABELS, TASK_STATUS } from '../labels';
@@ -23,7 +23,7 @@ export function StudioView({ state, run, onOpenAgents }: { state: StudioState; r
   const [text, setText] = useState('');
   const [busy, setBusy] = useState<'run' | 'team' | 'ideas' | null>(null);
   const ready = state.agents.filter((a) => a.lastStatus === 'ready');
-  const chosen = state.agents.some((a) => a.id === agentId) ? agentId : 'auto';
+  const chosen = agentId === 'all' || state.agents.some((a) => a.id === agentId) ? agentId : 'auto';
   const tasks = [...state.tasks].reverse();
 
   const start = async (kind: 'run' | 'team', value = text) => {
@@ -65,10 +65,11 @@ export function StudioView({ state, run, onOpenAgents }: { state: StudioState; r
           <div className="flex flex-wrap items-center gap-3">
             <select aria-label="Agent" value={chosen} onChange={(e) => setAgentId(e.target.value)} className={`${INPUT} !w-auto min-w-44`}>
               <option value="auto">Auto: best agent for the task</option>
+              <option value="all">Every ready agent, same task</option>
               {state.agents.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
-                  {a.lastStatus === 'ready' ? '' : ' (not ready)'}
+                  {a.paused ? ' (paused)' : a.lastStatus === 'ready' ? '' : ' (not ready)'}
                 </option>
               ))}
             </select>
@@ -166,7 +167,9 @@ export function StudioView({ state, run, onOpenAgents }: { state: StudioState; r
               </div>
             </Card>
           ) : (
-            tasks.map((task) => <TaskCard key={task.id} task={task} run={run} />)
+            tasks.map((task) => (
+              <TaskCard key={task.id} task={task} paused={state.agents.find((a) => a.id === task.agentId)?.paused === true} run={run} />
+            ))
           )}
         </div>
       </div>
@@ -182,7 +185,7 @@ function Notice({ children }: { children: React.ReactNode }) {
   );
 }
 
-function TaskCard({ task, run }: { task: AgentTask; run: Run }) {
+function TaskCard({ task, paused, run }: { task: AgentTask; paused: boolean; run: Run }) {
   const active = isActive(task);
   const [open, setOpen] = useState(true);
   const status = TASK_STATUS[task.status];
@@ -202,9 +205,17 @@ function TaskCard({ task, run }: { task: AgentTask; run: Run }) {
           </p>
         </div>
         {active ? (
-          <IconButton label={`Stop ${task.agentName}`} onClick={() => run(send('POST', `/tasks/${task.id}/stop`))}>
-            <Square className="h-3.5 w-3.5" />
-          </IconButton>
+          <div className="flex">
+            <IconButton
+              label={paused ? `Resume ${task.agentName}` : `Pause ${task.agentName}`}
+              onClick={() => run(send('POST', `/agents/${task.agentId}/pause`, { paused: !paused }))}
+            >
+              {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+            </IconButton>
+            <IconButton label={`Stop ${task.agentName}`} onClick={() => run(send('POST', `/tasks/${task.id}/stop`))}>
+              <Square className="h-3.5 w-3.5" />
+            </IconButton>
+          </div>
         ) : (
           <IconButton label={open ? 'Hide steps' : 'Show steps'} onClick={() => setOpen((o) => !o)}>
             <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />

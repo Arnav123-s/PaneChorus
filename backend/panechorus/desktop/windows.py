@@ -62,13 +62,15 @@ OWN_TITLE = "PaneChorus"
 # name -> (command, process names its window can belong to)
 APPS: dict[str, tuple[list[str], set[str]]] = {
     "notepad": (["notepad.exe"], {"notepad.exe"}),
-    "calculator": (["calc.exe"], {"calculatorapp.exe", "applicationframehost.exe", "win32calc.exe", "calc.exe"}),
+    "calculator": (["calc.exe"], {"calculatorapp.exe", "win32calc.exe", "calc.exe"}),
     "paint": (["mspaint.exe"], {"mspaint.exe"}),
     "wordpad": (["write.exe"], {"wordpad.exe"}),
     "explorer": (["explorer.exe"], {"explorer.exe"}),
-    "settings": (["explorer.exe", "ms-settings:"], {"systemsettings.exe", "applicationframehost.exe"}),
+    "settings": (["explorer.exe", "ms-settings:"], {"systemsettings.exe"}),
     "browser": (["cmd.exe", "/c", "start", "", "msedge", "--new-window", "about:blank"], {"msedge.exe"}),
 }
+ONE_WINDOW = {"settings"}  # starting these again only brings their window to the front
+STORE_HOST = "applicationframehost.exe"  # Windows draws the frame of every Store app with this process
 APP_ALIASES = {
     "notepad.exe": "notepad", "calc": "calculator", "calc.exe": "calculator", "mspaint": "paint",
     "file explorer": "explorer", "explorer.exe": "explorer", "windows settings": "settings",
@@ -93,6 +95,12 @@ KEYS = {
 }
 
 
+class _Memory(ctypes.Structure):
+    _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD)] + [
+        (name, ctypes.c_uint64) for name in ("total", "available", "totalPage", "availablePage", "totalVirtual", "availableVirtual", "extended")
+    ]
+
+
 class _LastInput(ctypes.Structure):
     _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
 
@@ -111,6 +119,28 @@ def _process_name(handle: int) -> tuple[int, str]:
         return pid.value, os.path.basename(buffer.value).lower()
     finally:
         kernel32.CloseHandle(process)
+
+
+def _app_name(handle: int, process: str) -> str:
+    """For a Store app, the app inside the shared frame. While it is minimized Windows takes it out, so remember it."""
+    if process != STORE_HOST:
+        return process
+    inside: list[str] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def child(inner, _):
+        name = _process_name(inner)[1]
+        if name and name != STORE_HOST:
+            inside.append(name)
+        return not inside
+
+    user32.EnumChildWindows(wintypes.HWND(handle), child, 0)
+    if inside:
+        _store_apps[handle] = inside[0]
+    return _store_apps.get(handle, process)
+
+
+_store_apps: dict[int, str] = {}
 
 
 def _title(handle: int) -> str:
@@ -168,6 +198,23 @@ def _user_keeps_focus(is_agents: Callable[[int], bool], linger: float = 0.0) -> 
         watcher.join()
 
 
+@contextmanager
+def _focus_is_locked() -> Iterator[None]:
+    """Make sure Windows itself refuses focus to new windows while the user is typing.
+
+    That is the normal behaviour, but some PCs have it switched off (a time-out
+    of 0). It is then on only while an app starts, and nothing is saved.
+    """
+    before = wintypes.DWORD()
+    user32.SystemParametersInfoW(0x2000, 0, ctypes.byref(before), 0)  # GETFOREGROUNDLOCKTIMEOUT
+    changed = before.value < 200_000 and user32.SystemParametersInfoW(0x2001, 0, ctypes.c_void_p(200_000), 0)
+    try:
+        yield
+    finally:
+        if changed:
+            user32.SystemParametersInfoW(0x2001, 0, ctypes.c_void_p(before.value), 0)
+
+
 def _is_own(title: str, pid: int, process: str) -> bool:
     # Agents must never see or click PaneChorus itself, or one could approve its own request.
     if pid == os.getpid() or title.startswith(OWN_TITLE):
@@ -210,7 +257,7 @@ class WindowsDesktop:
                 return True
             pid, process = _process_name(handle)
             if not _is_own(title, pid, process):
-                found.append(Window(int(handle), title, process))
+                found.append(Window(int(handle), title, _app_name(int(handle), process)))
             return True
 
         user32.EnumWindows(visit, 0)
@@ -219,6 +266,12 @@ class WindowsDesktop:
     def user_window(self) -> int:
         """The window the user is working in right now, or 0 if they have not touched the PC for a while."""
         return _front() if self._idle_ms() < 30_000 else 0
+
+    def low_memory(self) -> bool:
+        """True when starting more work could make the whole PC stall."""
+        memory = _Memory(dwLength=ctypes.sizeof(_Memory))
+        kernel32.GlobalMemoryStatusEx(ctypes.byref(memory))
+        return memory.available < 400 * 1024**2 or memory.availablePage < 400 * 1024**2
 
     def _window(self, handle: int) -> Window:
         if not user32.IsWindow(wintypes.HWND(handle)):
@@ -229,7 +282,7 @@ class WindowsDesktop:
             raise DesktopError("Agents are not allowed to use the PaneChorus window.")
         rect = wintypes.RECT()
         user32.GetWindowRect(wintypes.HWND(handle), ctypes.byref(rect))
-        return Window(handle, title, process, (rect.left, rect.top, rect.right, rect.bottom))
+        return Window(handle, title, _app_name(handle, process), (rect.left, rect.top, rect.right, rect.bottom))
 
     def snapshot(self, handle: int, owner: str) -> Snapshot:
         self._com()
@@ -240,6 +293,7 @@ class WindowsDesktop:
         elements: list[Element] = []
         controls: dict[int, auto.Control] = {}
         stack, visited, truncated = [root], 0, False
+        minimized = bool(user32.IsIconic(wintypes.HWND(handle)))  # then everything counts as off screen, yet still works
         while stack:
             control = stack.pop()
             visited += 1
@@ -248,7 +302,7 @@ class WindowsDesktop:
                 break
             try:
                 kind = INTERESTING.get(control.ControlTypeName)
-                if kind and not control.IsOffscreen:
+                if kind and (minimized or not control.IsOffscreen):
                     name = (control.Name or "").strip()
                     value = "" if control.IsPassword else self._read(control, kind)
                     if name or value or kind in ("Edit", "Document"):
@@ -297,12 +351,20 @@ class WindowsDesktop:
             raise DesktopError(f"'{name}' is not on the allowed app list: {', '.join(APPS)}.")
         command, processes = APPS[key]
         command = list(command)
+        if key in ONE_WINDOW and (window := self._already_open(processes)):
+            return window
         if folder and key == "explorer":
             path = Path(os.path.expandvars(folder)).expanduser()
             if str(path).startswith("\\\\") or not path.is_dir():
                 raise DesktopError(f"'{folder}' is not a local folder.")
             command.append(str(path))
         return self._launch(command, processes)
+
+    def _already_open(self, processes: set[str]) -> Window | None:
+        found, users = [w for w in self.windows() if w.process in processes], self.user_window()
+        if found and all(w.handle == users for w in found):
+            raise DesktopError("That app only has one window and the user is working in it.")
+        return next((w for w in found if w.handle != users), None)
 
     def open_url(self, url: str) -> Window:
         if not url.lower().startswith(("https://", "http://")) or any(c in url for c in '"^&|<> \r\n%'):
@@ -312,13 +374,12 @@ class WindowsDesktop:
     def _launch(self, command: list[str], processes: set[str]) -> Window:
         with self._launch_lock:  # so two agents never confuse each other's new window
             before = {w.handle for w in self.windows()}
-            users = self.user_window()
             quiet = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)  # do not activate
 
             def is_new(handle: int) -> bool:
-                return handle not in before and _process_name(handle)[1] in processes
+                return handle not in before and _process_name(handle)[1] in processes | {STORE_HOST}
 
-            with _user_keeps_focus(is_new):
+            with _focus_is_locked(), _user_keeps_focus(is_new):
                 subprocess.Popen(command, creationflags=CREATE_NO_WINDOW, close_fds=True, startupinfo=quiet)
                 deadline = time.monotonic() + 12
                 while time.monotonic() < deadline:
@@ -327,11 +388,8 @@ class WindowsDesktop:
                     if fresh:
                         time.sleep(0.5)  # let its controls load
                         return self._window(fresh[0].handle)
-            reused = [w for w in self.windows() if w.process in processes]
-            if any(w.handle != users for w in reused):
-                return next(w for w in reused if w.handle != users)
-            if reused:
-                raise DesktopError("That app only has one window and the user is working in it.")
+            if window := self._already_open(processes):
+                return window
         raise DesktopError("The app did not open a window in time.")
 
     # -- acting -----------------------------------------------------------
