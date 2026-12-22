@@ -36,5 +36,5 @@ jobs:
           ollama pull ${{ matrix.model.id }} > pull.log 2>&1 || (tail -c 600 pull.log ollama.log; exit 1)
           ollama list
       - run: python demo/model_check.py ${{ matrix.model.name }} ${{ matrix.part }}
-      - run: python demo/question_lab.py ${{ matrix.model.id }} ${{ matrix.part == '1/2' && 'now,bool,next' || 'parts,wanted' }}
+      - run: python demo/question_lab.py ${{ matrix.model.id }} ${{ matrix.part == '1/2' && 'now,now+examples' || 'parts,parts+examples' }}
         if: always()

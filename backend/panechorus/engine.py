@@ -155,6 +155,8 @@ class Task:
     started: float = field(default_factory=time.time)
     started_iso: str = field(default_factory=now_iso)
     written: set[str] = field(default_factory=set)
+    apps: dict[int, str] = field(default_factory=dict)  # which app each window it opened belongs to
+    did: list[str] = field(default_factory=list)  # what it did, in plain words
     labels: dict[str, int] = field(default_factory=dict)  # how a local model names the elements on the screen
     commands: set[str] = field(default_factory=set)  # finished without an error
     blocked: set[str] = field(default_factory=set)  # had no effect just now, so not offered next
@@ -409,9 +411,12 @@ class Engine:
             if repeats[action.signature()] > 3:
                 task.status, task.summary = "failed", "Stopped: the agent kept repeating the same step."
                 return
+            element = self._element(task, action)
             if not await self._step(task, action):
                 return
             worked = task.steps[-1]["status"] == "completed" and action.action not in ("wait", "message_agent")
+            if worked and (did := in_plain_words(action, element, task)) not in task.did[-1:]:
+                task.did.append(did)
             if worked and (action.last or await self._finished(task)):
                 task.status, task.summary = "completed", f"{task.steps[-1]['title']}: {task.steps[-1]['result']}"
                 return
@@ -421,8 +426,7 @@ class Engine:
         """Small local models do a task well but often miss that it is done. One plain question helps them."""
         if not providers.is_local(task.agent):
             return False
-        lines = [f"Task: {task.text}", "", "Done so far:"]
-        lines += [f"- {s['title']}: {s['result'][:300]}" for s in task.steps if s["status"] == "completed"]
+        lines = [f"Task: {task.text}", "", "Done so far:", *[f"- {did}" for did in task.did]]
         if task.window and task.agent["permissions"].get("readScreen"):
             try:
                 shot = await self._on_ui(self.desktop.snapshot, task.window.handle, task.id)
@@ -496,9 +500,17 @@ class Engine:
             return schema_for(actions)
         usable = [(label, e.type) for label, e in zip(task.labels, task.snapshot.elements if task.snapshot else []) if e.enabled]
         return exact_schema(
-            actions, APPS, self._sensible_windows(task), [t.tag for t in self.running() if t is not task],
+            actions, self._sensible_apps(task), self._sensible_windows(task), [t.tag for t in self.running() if t is not task],
             [label for label, kind in usable if kind in ("Edit", "Document", "ComboBox")], [label for label, kind in usable if kind != "Text"],
         )
+
+    @staticmethod
+    def _sensible_apps(task: Task) -> list[str]:
+        """For small local models: not the app they are working in, and none while a command is still to be run."""
+        if re.search(r"\bpowershell\b", task.text, re.I) and not task.commands and not any(a in task.text.lower() for a in APPS):
+            return []
+        current = task.apps.get(task.window.handle) if task.window else None
+        return [a for a in APPS if a != current or a == "explorer"]
 
     @staticmethod
     def _sensible_windows(task: Task) -> list[int]:
@@ -658,6 +670,7 @@ class Engine:
             await self._take_turns(task, opened)
             task.window = opened
             task.opened.add(opened.handle)
+            task.apps[opened.handle] = action.target.strip().lower()
             self._point(task, None)
             return f"Opened {task.window.title!r}."
         if kind == "focus_window":
@@ -1048,6 +1061,20 @@ def _value(element: Element) -> str:
         shown = value[:600] + (f"... ({len(value)} characters)" if len(value) > 600 else "")
         line += f" contains {shown!r}" if value else " (empty)"
     return line if element.enabled else line + " (disabled)"
+
+
+def in_plain_words(action: Action, element: Element | None, task: Task) -> str:
+    """What a step did. Small models cannot tell from "Wrote 15 characters" that the shopping list is there."""
+    name = f"{element.type} {element.name!r}" if element else "the field"
+    return {
+        "open_app": f"Opened {action.target}.",
+        "open_url": f"Opened the page {action.target}",
+        "focus_window": f"Switched to the window {task.window.title if task.window else ''!r}.",
+        "click": f"Clicked {name}.",
+        "write_text": f"Wrote this text into {name}: {action.text[:600]!r}",
+        "press_keys": f"Pressed {action.target}.",
+        "run_powershell": f"Ran this PowerShell command, and it finished: {action.target}",
+    }.get(action.action, action.action)
 
 
 def step_title(action: Action, element: Element | None) -> str:

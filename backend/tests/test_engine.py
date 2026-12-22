@@ -422,3 +422,22 @@ async def test_a_failed_check_does_not_end_the_task(make_engine, desktop, until)
     task = engine.start_task("agent-ollama", "Open Notepad")
     await until(done(task))
     assert (task.status, task.summary) == ("completed", "Opened.")
+
+
+async def test_a_local_model_is_not_offered_the_app_it_has_open(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("finish", text="Done.")])
+    answer, offered, checks = engine.ask, [], []
+
+    async def ask(agent, system, prompt, schema, image=None):
+        if "anyOf" in schema:
+            offered.append([v["properties"]["target"]["enum"] for v in schema["anyOf"] if v["properties"]["action"]["enum"] == ["open_app"]])
+        else:
+            checks.append(prompt)
+        return await answer(agent, system, prompt, schema, image)
+
+    engine.ask = ask
+    await until(done(engine.start_task("agent-ollama", "Write a poem")))
+    assert "notepad" in offered[0][0] and "notepad" not in offered[1][0] and "paint" in offered[1][0]
+    assert "- Opened notepad." in checks[0]
+    await until(done(engine.start_task("agent-ollama", "Run this PowerShell command: Get-Date")))
+    assert offered[-1] == []
