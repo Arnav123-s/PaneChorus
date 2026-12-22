@@ -95,6 +95,15 @@ async def test_a_text_about_something_else_is_asked_for_again(engine, desktop, u
     assert task.status == "completed" and ("write_text", "I bring the drinks.") in desktop.calls, task.steps
 
 
+async def test_a_small_model_sees_what_was_wrong_with_its_text(engine, desktop, until):
+    engine = engine(agent_ollama=[{"text": "I am a skilled bartender."}, {"text": "Refreshing beverages for all."}, {"text": "I bring the drinks."}])
+    task = engine.start_task("agent-ollama", "Open Notepad, then write one short sentence about me bringing the drinks")
+    await until(over(task))
+    assert ("write_text", "I bring the drinks.") in desktop.calls, task.steps
+    first, second, third = (prompt for _, prompt in engine.ask.prompts)
+    assert "Use the word 'drinks'" in first and "bartender" in second and "beverages" in third and "bartender" not in third
+
+
 async def test_exact_steps_need_no_model(engine, desktop, until):
     engine = engine(agent_ollama=[])
     task = engine.start_task("agent-ollama", "Open Notepad, write Hello, then open Calculator")

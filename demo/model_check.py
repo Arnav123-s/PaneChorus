@@ -16,13 +16,14 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.stdout.reconfigure(encoding="utf-8")  # texts from the web can contain any letter
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend" / "tests")]
 
 from website import SHOP, Web  # noqa: E402
-from panechorus import drawing, providers, reading, wallpaper  # noqa: E402
+from panechorus import drawing, parts, providers, reading, shortcuts, wallpaper  # noqa: E402
 from panechorus.actions import FINISHED_SCHEMA  # noqa: E402
 from panechorus.engine import FINISHED_SYSTEM, Engine, all_done, finished_question  # noqa: E402
 from panechorus.files import PLACES, Files  # noqa: E402
@@ -273,6 +274,28 @@ async def judge(name: str, states: list) -> int:
     return right
 
 
+TOPICS = ["me bringing the drinks", "my sister walking the dog", "our trip to the lake", "a rainy Monday", "the new coffee machine", "grandma's garden", "learning the guitar", "the lost umbrella", "my first bicycle", "cooking with friends"]
+
+
+async def topics(name: str) -> None:
+    """Shown for information: how often is a sentence about what it should be about, at once and in the end?"""
+    base = {"name": name, "provider": "openai_compatible", "endpoint": "http://127.0.0.1:11434/v1", "model": MODELS[name], "id": "x"}
+    asked, right, at_once = [], 0, 0
+
+    async def ask(agent, system, prompt, schema, image=None):
+        asked.append(prompt)
+        return await providers.ask(agent, system, prompt, schema, image)
+
+    for topic in TOPICS:
+        asked.clear()
+        part = f"write one short sentence about {topic}"
+        text = await shortcuts.compose(SimpleNamespace(_ask=ask), SimpleNamespace(agent=base, facts=[], steps=[], tokens=0, stuck=False), part)
+        good = bool(text) and not parts.off_topic(part, text)
+        right, at_once = right + good, at_once + (good and len(asked) == 1)
+        print(f"     {'about it' if good else 'OFF TOPIC'} after {len(asked)}: {topic} -> {text[:140]!r}")
+    print(f"::notice title=Topics {name}::{right} of {len(TOPICS)} sentences are about their topic, {at_once} at once", flush=True)
+
+
 def about(model: str) -> str:
     """Size and license, as Ollama knows them."""
     def ask(path: str, body: bytes | None = None) -> dict:
@@ -314,6 +337,8 @@ async def main() -> None:
             with tempfile.TemporaryDirectory() as folder:
                 results.append(await run(Path(folder), name, text, mode, good))
         await judge(name, STATES[part - 1 :: parts])
+        if part == 1:
+            await topics(name)
     print(f"{sum(results)} of {len(results)} tasks passed")
     sys.exit(0 if all(results) else 1)
 

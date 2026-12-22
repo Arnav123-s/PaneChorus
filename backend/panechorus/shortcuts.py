@@ -79,13 +79,16 @@ async def compose(engine: Any, task: Any, part: str) -> str:
         named = surfing.opened(task) if ITS_NAME.search(part) else ""
         facts = f"Its name: {named}\n{facts}" if named else facts
         question = f"<facts>\n{facts}\n</facts>\n\n{question}\nUse only the facts above."
+    elif topic := parts.off_topic(part, ""):
+        question += f"\nUse the word {topic[-1]!r} in it."  # or a small model writes about something near it, such as a bartender
     # Now and then a small model repeats itself without end. A short text must not take minutes then.
     writer = {**task.agent, "maxTokens": 1500 if LONG.search(part) else 350}
     text, missing, named = "", [], named if facts else ""
-    for attempt in range(2):
+    for attempt in range(2 if LONG.search(part) else 3):
         agent = {**writer, "temperature": 0.6} if attempt else writer
+        again = f"\n\nThis was not right yet: {text[:400]!r}\nIt has to name all of these: {', '.join(missing)}." if missing else ""
         try:
-            reply = await engine._ask(agent, WRITE_SYSTEM, question + (f"\nIt has to name all of these: {', '.join(missing)}." if missing else ""), WRITE_SCHEMA, None)
+            reply = await engine._ask(agent, WRITE_SYSTEM, question + again, WRITE_SCHEMA, None)
         except InvalidAction:
             continue
         task.tokens += reply.tokens
