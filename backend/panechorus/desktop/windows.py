@@ -15,6 +15,7 @@ import base64
 import ctypes
 import io
 import os
+import platform
 import subprocess
 import threading
 import time
@@ -320,8 +321,8 @@ class WindowsDesktop:
         self._commands: dict[subprocess.Popen, str] = {}
         try:
             self.rooms = Rooms(_VirtualDesktops(self._com))
-        except Exception:  # a Windows without them, or one that pyvda does not know yet
-            self.rooms = None
+        except Exception as exc:  # a Windows without them, or one that pyvda does not know yet
+            self.rooms, self.no_rooms = None, f"{exc!r} on Windows {platform.version()}"
 
     def _com(self) -> None:
         if not getattr(self._thread, "ready", None):

@@ -532,7 +532,9 @@ def test_memory_check_answers(desktop):
 
 def test_an_agents_window_works_on_a_desktop_of_its_own(desktop, notepad):
     rooms = desktop.rooms
-    assert rooms, "This Windows does not let pyvda make a desktop."
+    if not rooms:
+        shell = subprocess.run(["tasklist", "/FI", "IMAGENAME eq explorer.exe"], capture_output=True, text=True).stdout
+        pytest.fail(f"No desktops: {desktop.no_rooms}. Explorer: {shell}")
     switcher, front = rooms._switcher, desktop.user_window()
     home, there = switcher.here(), notepad.handle
     try:

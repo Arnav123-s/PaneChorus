@@ -1041,6 +1041,15 @@ async def test_a_small_model_writes_when_the_place_for_its_text_is_open(make_eng
     assert not engine._writes_now(task)  # it may look for another way
 
 
+async def test_a_small_model_does_not_stop_after_half_of_the_task(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("open_app", "notepad"), {**step("write_text", element=1, text="Hello"), "last": True}, step("finish"), step("open_app", "calculator"), step("finish")])
+    engine.ask.finished = True  # it would say so itself
+    task = engine.start_task("agent-ollama", "Open Notepad, write Hello, then open Calculator")
+    await until(done(task))
+    assert task.status == "completed" and [c[1] for c in desktop.calls if c[0] == "open_app"] == ["notepad", "calculator"]
+    assert any(s["result"] == "You are not done: calculator is not open yet. Open it now." for s in task.steps)
+
+
 def test_menus_are_told_in_few_words():
     elements = [Element(1, "Edit", "Text Editor", "Hi"), Element(2, "MenuItem", "File > New", ""), Element(3, "MenuItem", "File > Save", "", enabled=False),
                 Element(4, "MenuItem", "File > Recent > Clear", ""), Element(5, "MenuItem", "File", ""), Element(6, "Button", "OK", "")]

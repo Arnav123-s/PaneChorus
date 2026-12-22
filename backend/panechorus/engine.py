@@ -597,8 +597,8 @@ class Engine:
                 task.blocked.add("fail")  # for one step
                 continue
 
-            if action.action == "finish" and (missing := self._not_written_yet(task)):
-                self._add_step(task, Action("wait"), SAFE, "failed", f"You are not done: this text is not written yet: {missing!r}. Write it now.")
+            if action.action == "finish" and (missing := self._not_done_yet(task)):
+                self._add_step(task, Action("wait"), SAFE, "failed", f"You are not done: {missing}")
                 task.blocked.add("finish")  # for one step
                 continue
 
@@ -619,7 +619,7 @@ class Engine:
             if worked and (did := in_plain_words(action, element, task)) not in task.did[-1:]:
                 task.did.append(did)
             # Opening something is a first step more often than small models think.
-            sure = action.last and not (providers.is_local(task.agent) and action.action in ("open_app", "open_url"))
+            sure = action.last and not (providers.is_local(task.agent) and (action.action in ("open_app", "open_url") or _still_to_open(task)))
             if worked and (sure or await self._finished(task)):
                 task.status, task.summary = "completed", f"{task.steps[-1]['title']}: {task.steps[-1]['result']}"
                 return
@@ -634,13 +634,17 @@ class Engine:
         return True
 
     @staticmethod
-    def _not_written_yet(task: Task) -> str:
-        """Small models say they are done when they see the text of a teammate. Told twice at most, so that they can still end."""
-        match = EXACT_TEXT.search(task.text)
-        if not match or task.written or task.reminded >= 2 or not providers.is_local(task.agent):
+    def _not_done_yet(task: Task) -> str:
+        """Small models say they are done when they see the text of a teammate, or after half of the task. Told twice at most, so that they can still end."""
+        if task.reminded >= 2 or not providers.is_local(task.agent):
             return ""
-        task.reminded += 1
-        return match[1]
+        missing = ""
+        if (match := EXACT_TEXT.search(task.text)) and not task.written:
+            missing = f"this text is not written yet: {match[1]!r}. Write it now."
+        elif apps := _still_to_open(task):
+            missing = f"{apps[0]} is not open yet. Open it now."
+        task.reminded += bool(missing)
+        return missing
 
     @staticmethod
     def _exact_text_is_there(task: Task) -> bool:
@@ -660,6 +664,8 @@ class Engine:
             return False
         if command := given_command(task.text):
             return command in task.commands  # certain, so no need to ask
+        if _still_to_open(task):
+            return False
         if wanted := ONE_WINDOW_ONLY.fullmatch(ENDING.sub("", task.text)):
             if not MORE_WORK.search(wanted[1]):
                 return bool(task.window) and wanted[1].lower() in task.window.title.lower()
@@ -1713,6 +1719,13 @@ def _bit_by_bit(text: str, most: int = 5) -> list[str]:
     """The text as it grows, without the whole text at the end: at most ``most`` parts that end after a word."""
     ends = [m.end() for m in re.finditer(r"\S+(?=\s)", text)]
     return [text[:end] for end in ends[:: -(-len(ends) // most)]] if ends else []
+
+
+def _still_to_open(task: Task) -> list[str]:
+    """Apps that the task says to open, after at least one of them was opened."""
+    asked = [a for a in APPS if re.search(rf"\bopen\s+(?:the\s+|a\s+|an\s+)?(?:{a}|{ALSO_CALLED.get(a, a)})\b", task.text, re.I)]
+    there = set(task.apps.values())
+    return [a for a in asked if a not in there] if there & set(asked) else []
 
 
 def _takes_much_text(element: Element) -> bool:
