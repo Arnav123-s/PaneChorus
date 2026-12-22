@@ -74,7 +74,27 @@ def test_a_list_has_to_be_complete():
     assert parts.left_out("write a list of tips for a better day", "Sleep") == []
 
 
+@pytest.mark.parametrize("part, text, missing", [
+    ("write one short sentence about me bringing the drinks", "I am a skilled bartender who can whip up a cocktail.", ["drinks"]),
+    ("write one short sentence about me bringing the drinks", "I will bring a drink for everyone.", []),
+    ("write a two-line poem about teamwork in Notepad", "Side by side we build.", ["teamwork"]),
+    ("write a two-line poem about teamwork in Notepad", "Teams that work, teamwork that wins.", []),
+    ("write a sentence about dogs in German", "Hunde sind treu.", []),
+    ("write about 100 words on trains", "Trains are fast.", []),
+    ("write a sentence about it", "It is nice.", []),
+])
+def test_a_text_is_about_its_topic(part, text, missing):
+    assert parts.off_topic(part, text) == missing
+
+
 # -- in the engine ---------------------------------------------------------
+async def test_a_text_about_something_else_is_asked_for_again(engine, desktop, until):
+    engine = engine(agent_ollama=[{"text": "I am a skilled bartender."}, {"text": "I bring the drinks."}])
+    task = engine.start_task("agent-ollama", "Open Notepad, then write one short sentence about me bringing the drinks")
+    await until(lambda: task.status in ("completed", "failed"))
+    assert task.status == "completed" and ("write_text", "I bring the drinks.") in desktop.calls, task.steps
+
+
 async def test_exact_steps_need_no_model(engine, desktop, until):
     engine = engine(agent_ollama=[])
     task = engine.start_task("agent-ollama", "Open Notepad, write Hello, then open Calculator")

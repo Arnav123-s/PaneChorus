@@ -134,3 +134,17 @@ def left_out(part: str, text: str) -> list[str]:
         return []
     wanted = [w.strip().lower() for w in re.split(r",\s*(?:and\s+)?|\s+and\s+", match[1]) if w.strip()]
     return [w for w in wanted if len(w.split()) <= 2 and w.rstrip("s") not in text.lower()]
+
+
+_TOPIC = re.compile(r"\babout\s+(?!\d)(.+?)(?:\s+(?:in|into|to)\s+(?:the\s+|a\s+)?(?:new\s+)?(?:notepad|wordpad|word|text editor|editor|note|document|file|window)\b.*)?[.!]?$", re.I)
+_NO_TOPIC = {"about", "that", "this", "them", "these", "those", "both", "what", "which", "where", "when", "with", "from", "have", "your", "their", "there", "page", "text", "each", "other", "some", "something", "anything", "being", "very", "words", "lines", "sentences"}
+_OTHER_LANGUAGE = re.compile(r"\btranslat|\bin (?:arabic|chinese|dutch|french|german|hindi|italian|japanese|korean|polish|portuguese|russian|spanish|turkish)\b", re.I)
+
+
+def off_topic(part: str, text: str) -> list[str]:
+    """What a text should be about, if it has no word of that: small models sometimes write about something else."""
+    match = _TOPIC.search(part.strip())
+    if not match or _OTHER_LANGUAGE.search(part):
+        return []
+    words = [w for w in re.findall(r"[^\W\d_]{4,}", match[1].lower()) if w not in _NO_TOPIC]
+    return words[-1:] if words and not any(w[:max(4, len(w) - 2)] in text.lower() for w in words) else []

@@ -72,7 +72,8 @@ WANTS_CODE = re.compile(r"\b(code|script|program|function|python|javascript|java
 async def compose(engine: Any, task: Any, part: str) -> str:
     """One short question instead of the whole screen: what is the text?"""
     question = f"Write this: {WRITES.sub('', PLACE.sub('', part)).strip(' .:') or part}"
-    if facts := surfing.facts_for(task, part):
+    facts = surfing.facts_for(task, part)
+    if facts:
         question = f"<facts>\n{facts}\n</facts>\n\n{question}\nUse only the facts above."
     # Now and then a small model repeats itself without end. A short text must not take minutes then.
     writer = {**task.agent, "maxTokens": 1500 if LONG.search(part) else 350}
@@ -87,7 +88,7 @@ async def compose(engine: Any, task: Any, part: str) -> str:
         answer = str(reply.data.get("text") or "").replace("\\n", "\n").strip()
         if not answer or (CODE.match(answer) and not WANTS_CODE.search(part)):
             continue
-        text, missing = answer, parts.left_out(part, answer)
+        text, missing = answer, parts.left_out(part, answer) or ([] if facts else parts.off_topic(part, answer))
         if not missing:
             break
     if (missing or not text) and (items := parts.named_items(part)):

@@ -127,6 +127,7 @@ CASES = [
     ("Switch to the window with shared-notes in its title, then write: I was here first", "co_work", said("i was here first")),
     ("Open Notepad and write the sentence: My pointer can be hidden", "co_work", said("my pointer can be hidden")),
     ("Open the text editor and write a short to-do list for today", "co_work", lambda desk, task: any(len(t) > 15 for t in desk.texts())),
+    ("Open Notepad and write one short sentence about me bringing the drinks.", "co_work", lambda desk, task: any("drink" in t.lower() for t in desk.texts())),
     ("Write a two-line poem about teamwork.", "co_work", lambda desk, task: any(about_teamwork(t) for t in desk.texts())),  # as offered in a chat
     ("Open Notepad, write Hello, then open Calculator", "co_work", lambda desk, task: said("hello")(desk, task) and "calculator" in task.apps.values()),
     # From here on: several kinds of work in one sentence.
