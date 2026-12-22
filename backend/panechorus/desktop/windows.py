@@ -16,7 +16,6 @@ import ctypes
 import io
 import os
 import platform
-import re
 import subprocess
 import sys
 import threading
@@ -36,7 +35,7 @@ import uiautomation as auto  # noqa: E402
 import winreg
 from PIL import Image
 
-from ..safety import BROWSERS, TERMINALS, is_search
+from ..safety import BROWSERS, TERMINALS, is_search, is_search_button
 from . import DesktopError, Element, NeedsInput, NotAnswering, PointerOverride, Snapshot, Window, is_web_address, keep_guard, whereabouts
 from .pages import on_lines
 from .rooms import Rooms
@@ -87,7 +86,6 @@ NO_WELCOME = ["--no-first-run", "--no-default-browser-check"]  # a browser that 
 MAX_PAGE = 5000  # parts of a web page
 WM_KEYDOWN, WM_KEYUP, WM_CHAR, VK_RETURN = 0x0100, 0x0101, 0x0102, 0x0D
 WM_ACTIVATE, WM_SETFOCUS, WM_KILLFOCUS = 0x0006, 0x0007, 0x0008
-_LOOKS = re.compile(r"^\W*(?:search|find|go|submit|look up)\b(?! (?:back|home|to|up|down|for)\b)", re.I)
 ONE_WINDOW = {"settings"}  # starting these again only brings their window to the front
 STORE_HOST = "applicationframehost.exe"  # Windows draws the frame of every Store app with this process
 APP_ALIASES = {
@@ -698,7 +696,7 @@ class WindowsDesktop:
             try:
                 if after:
                     left -= 1
-                    if control.ControlTypeName == "ButtonControl" and control.IsEnabled and _LOOKS.search(control.Name or ""):
+                    if control.ControlTypeName == "ButtonControl" and control.IsEnabled and is_search_button(control.Name or ""):
                         control.GetPattern(auto.PatternId.InvokePattern).Invoke(waitTime=0)
                         return self._loaded(handle, was, 2.5)
                 elif auto.ControlsAreSame(control, field):

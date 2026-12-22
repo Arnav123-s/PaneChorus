@@ -61,6 +61,14 @@ def is_search(name: str) -> bool:
     return bool(_SEARCH.search(name) and not _SEND.search(name))
 
 
+_LOOKS = re.compile(r"^\W*(?:search|find|go|submit|look up)\b(?! (?:back|home|to|up|down|for)\b)", re.I)
+
+
+def is_search_button(name: str) -> bool:
+    """The button right after such a field that does the same as Enter in it."""
+    return bool(_LOOKS.search(name))
+
+
 _RUN = re.compile(r"^(run|execute|start as)\b", re.I)
 # Buttons that say nothing by themselves: what they do is in the dialog around them.
 _CONFIRM = re.compile(r"^&?(yes|yes to all|ok|continue|next|finish|confirm|proceed|accept|agree|i agree|open)$", re.I)

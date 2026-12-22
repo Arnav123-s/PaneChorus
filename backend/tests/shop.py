@@ -11,7 +11,7 @@ HOME = """<title>Little shop</title><h1>Little shop</h1>
 class Shop(BaseHTTPRequestHandler):
     def do_GET(self):
         address = urlsplit(self.path)
-        asked = parse_qs(address.query)
+        asked = parse_qs(address.query, keep_blank_values=True)
         if address.path == "/search":
             words = asked["q"][0]
             rows = "".join(f'<div style="height:90px"><h3><a href="/item?name={words}&amp;n={n}">{words} number {n}</a></h3><p>Costs {n} €</p></div>' for n in range(1, 61))

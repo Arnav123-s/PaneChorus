@@ -46,7 +46,7 @@ def keys_to_chrome(way):
         for _ in range(4): time.sleep(.25); print("   value", repr(mac.ask(field, "AXValue")))
         stroke(way, pid, 36); time.sleep(1.5); print("   after Enter", mac.ask(frame, "AXTitle"))
         stroke(way, pid, 37, Quartz.kCGEventFlagMaskCommand); time.sleep(.3); bar = mac.ask(mac.app(pid), "AXFocusedUIElement"); print("   cmd+L ->", bar and (mac.ask(bar, "AXRole"), mac.ask(bar, "AXDescription")))
-    up, e = [], f["Go"]
+
     stack = [(frame, ())]
     while stack:
         e, over = stack.pop(0); role = mac.ask(e, "AXRole")

@@ -88,13 +88,19 @@ def own_window(path, title="Letter by the user"):
     return subprocess.Popen([sys.executable, "-c", USER_APP, str(path), title])
 
 
+def what_it_does(pid):
+    """Where a program hangs."""
+    return subprocess.run(["sample", str(pid), "1", "-mayDie"], capture_output=True, text=True, timeout=30).stdout[:5000]
+
+
 @pytest.fixture
 def user(desktop, tmp_path):
     """The user's own window, in front and with the keyboard."""
     path = tmp_path / "letter.txt"
     app = own_window(path)
     try:
-        assert wait_for(lambda: mac.front_app() == app.pid and path.exists(), 15), (mac.front_app(), app.pid, path.exists(), desktop.windows())
+        ready = wait_for(lambda: mac.front_app() == app.pid and path.exists(), 15)
+        assert ready, (mac.front_app(), app.pid, path.exists(), desktop.windows(), what_it_does(app.pid))
         assert wait_for(lambda: any(w.title == "Letter by the user" for w in desktop.windows()))
         yield next(w for w in desktop.windows() if w.title == "Letter by the user"), path
     finally:

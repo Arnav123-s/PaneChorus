@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from ..safety import TERMINALS
+from ..safety import TERMINALS, is_search, is_search_button
 from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard, whereabouts
 from . import mac_system as mac
 from .mac_system import Gone, ask, several
@@ -184,6 +184,7 @@ class MacDesktop(Commands):
         self._frames: dict[int, tuple[int, Any]] = {}  # number of a window -> its process and its accessible object
         self._silent: dict[int, float] = {}  # apps that did not answer, and until when nobody asks them again
         self._controls: dict[str, tuple[int, dict[int, tuple[Any, str, bool]]]] = {}
+        self._wrote: dict[int, Any] = {}  # browser window: the field that text went into last
 
     # -- windows ----------------------------------------------------------
     def windows(self) -> list[Window]:
@@ -566,7 +567,7 @@ class MacDesktop(Commands):
     def _is_ready(self, handle: int) -> bool:
         """The window is there a moment before its contents are, and it is not one that only asks which file to open."""
         frame = self._frames[handle][1]
-        return bool(mac.children(frame)) and ask(frame, "AXSubrole") != "AXDialog" and ask(frame, "AXIdentifier") != "open-panel"
+        return any(mac.box_of(self._listed(handle))) and bool(mac.children(frame)) and ask(frame, "AXSubrole") != "AXDialog" and ask(frame, "AXIdentifier") != "open-panel"
 
     @staticmethod
     def _new_window(pid: int) -> bool:
@@ -695,7 +696,10 @@ class MacDesktop(Commands):
             raise DesktopError("Somebody else wrote there at the same moment. Look again before you write.")
         with self._user_keeps_focus(self._frames[handle][0], {handle}):
             done = mac.put(ref, "AXValue", wanted) and self._holds(ref, wanted)
-            if done or (self.types_quietly(handle) and self._type_there(handle, ref, wanted)):
+            browser = self.types_quietly(handle)
+            if done or (browser and self._type_there(handle, ref, wanted)):
+                if browser:
+                    self._wrote[handle] = ref  # Enter means this field
                 return f"Wrote {len(text)} characters without using your keyboard, and read them back to check."
         if not borrow:
             raise NeedsInput("This field only accepts text from your real keyboard.")
@@ -744,13 +748,63 @@ class MacDesktop(Commands):
     def _type_there(self, handle: int, ref: Any, wanted: str) -> bool:
         """Into a field of a web page, with keys that only this window gets."""
         with self._told_it_has_focus(handle) as pid:
-            mac.put(ref, "AXFocused", True)
-            time.sleep(0.1)
-            if not ask(ref, "AXFocused", False):
-                return False
-            mac.keys(["cmd", "a"], pid)
-            mac.type_text(wanted, pid) if wanted else mac.keys(["backspace"], pid)
-            return self._holds(ref, wanted)
+            for _ in range(3):  # the browser can lose the focus meanwhile, because the user gets it back
+                mac.put(ref, "AXFocused", True)
+                until = time.monotonic() + 1
+                while not ask(ref, "AXFocused", False) and time.monotonic() < until:
+                    time.sleep(0.05)
+                if not ask(ref, "AXFocused", False):
+                    continue
+                mac.tell_focus(pid, handle, True)
+                mac.keys(["cmd", "a"], pid)
+                mac.type_text(wanted, pid) if wanted else mac.keys(["backspace"], pid)
+                if self._holds(ref, wanted):
+                    return True
+            return False
+
+    def _enter(self, handle: int, ref: Any) -> bool:
+        """In a field that only looks for something, the button right after it does the same as Enter, and needs no keys. True if it went to another page."""
+        was, (page, _) = self._face(handle), self._page(handle)
+        try:
+            name = next((str(v) for v in several(ref, ("AXTitle", "AXDescription", "AXPlaceholderValue")).values() if v), "")
+        except Gone:  # it was on a page before this one
+            return False
+        if page is None or not is_search(name):
+            return False
+        stack, after, left = [page], False, 8
+        while stack and left:
+            control = stack.pop()
+            if after:
+                left -= 1
+                called = ask(control, "AXTitle") or ask(control, "AXDescription") or ""
+                if ask(control, "AXRole") == "AXButton" and is_search_button(str(called)) and mac.do(control, "AXPress") in (0, mac.BUSY):
+                    self._loaded(handle, was, 2.5)
+                    return self._face(handle) != was
+            after = after or control == ref
+            stack.extend(reversed(mac.children(control)))
+        return False
+
+    def _go(self, handle: int, back: bool) -> bool:
+        """Press the button of the browser itself that leads back or forward. False if there is none to press."""
+        level: list[tuple[Any, Any]] = [(self._frames[handle][1], None)]
+        for _ in range(16):
+            below = []
+            for ref, around in level[:300]:
+                role = ask(ref, "AXRole")
+                button = ask(ref, "AXIdentifier") == ("BackButton" if back else "ForwardButton")
+                if role == "AXTextField" and around is not None:  # the address, and in Chromium these two are the first buttons beside it
+                    beside = [b for b in mac.children(around) if ask(b, "AXRole") == "AXButton"]
+                    ref, button = (beside[0 if back else 1], True) if len(beside) > 1 else (ref, False)
+                if button and ask(ref, "AXEnabled", True):
+                    was = self._face(handle)
+                    if mac.do(ref, "AXPress") in (0, mac.BUSY):
+                        self._loaded(handle, was, 2.5)
+                        return True  # also if nothing shows yet, because going back twice would be wrong
+                    return False
+                if role != "AXWebArea" and role not in SKIP:
+                    below += [(child, ref) for child in mac.children(ref)]
+            level = below
+        return False
 
     def _go_to(self, handle: int, url: str) -> bool:
         """Type an address into the address bar of this window."""
@@ -780,7 +834,12 @@ class MacDesktop(Commands):
         names = [KEYS.get(part, part) for part in parts]
         try:
             if self.types_quietly(handle):
-                if names in (["alt", "left"], ["alt", "right"]):
+                turn, wrote = names in (["alt", "left"], ["alt", "right"]), self._wrote.pop(handle, None) if names == ["enter"] else None
+                if turn or wrote is not None:
+                    with self._user_keeps_focus(self._frames[handle][0], {handle}, linger=0.1):
+                        if self._go(handle, names[1] == "left") if turn else self._enter(handle, wrote):
+                            return f"Pressed {keys} in that window, without using your keyboard."
+                if turn:
                     names = ["cmd", "[" if names[1] == "left" else "]"]  # back and forward are other keys here
                 was = self._face(handle)
                 with self._told_it_has_focus(handle) as pid:
