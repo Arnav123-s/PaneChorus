@@ -690,9 +690,23 @@ class Engine:
         usable = [(label, e.type) for label, e in zip(task.labels, task.snapshot.elements if task.snapshot else []) if e.enabled]
         return exact_schema(
             actions, self._sensible_apps(task), self._sensible_windows(task), [t.tag for t in self.running() if t is not task],
-            [label for label, kind in usable if kind in ("Edit", "Document", "ComboBox")], [label for label, kind in usable if kind != "Text"],
+            [label for label, kind in usable if kind in ("Edit", "Document", "ComboBox")],
+            [label for label, kind in usable if kind != "Text" and not (kind == "MenuItem" and self._detour(task, label))],
             given_command(task.text),
         )
+
+    @staticmethod
+    def _detour(task: Task, label: str) -> bool:
+        """For small local models: a menu entry that opens a dialog, such as "File > Open...", while the text is still to be written.
+
+        An open dialog locks its window, also for the other agents in it.
+        """
+        name = label.rstrip("'\" ")
+        if task.last_text or not name.endswith(("...", "\u2026")) or not re.search(r"\b(?:write|type)\b", task.text, re.I):
+            return False
+        opens_app = rf"\bopen\s+(?:\w+\s+){{0,2}}?(?:{'|'.join([*APPS, *ALSO_CALLED.values()])})\b"
+        wanted = set(re.findall(r"[a-z]{4,}", re.sub(opens_app, "", task.text.lower()))) - {"file", "edit", "view", "text", "with", "window"}
+        return not wanted & set(re.findall(r"[a-z]{4,}", name.rsplit(">", 1)[-1].lower()))
 
     @staticmethod
     def _sensible_apps(task: Task) -> list[str]:

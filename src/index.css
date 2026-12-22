@@ -146,6 +146,15 @@
 .buddy .fast { animation-duration: 0.6s; }
 .buddy .tap { animation-duration: 0.3s; }
 .buddy:hover .flip-a, .buddy:hover .flip-b { animation-duration: 0.4s; }
+.buddy-breath { animation: buddyBob 2.8s step-end infinite; }
+.buddy-nap .buddy-breath { animation-duration: 4s; }
+.buddy-working .buddy-breath, .buddy-walk .buddy-breath { animation: none; }
+.buddy-walk .buddy-all { animation: buddyBob 0.3s step-end infinite; }
+.buddy-walk .fast { animation-duration: 0.3s; }
+.buddy-hop .buddy-all, .buddy-eat .buddy-all { animation: buddyHop 0.5s steps(4) infinite; }
+.buddy-eat .buddy-all { animation-name: buddyBob; }
+.buddy-play .buddy-all { animation: buddyHop 0.6s steps(4) infinite; }
+.buddy-again { animation-iteration-count: infinite !important; animation-duration: 1.4s !important; }
 .buddy-sleeping .flip-a, .buddy-sleeping .flip-b, .buddy-away .flip-a, .buddy-away .flip-b { animation: none; }
 .buddy-blink { opacity: 0; animation: buddyBlink 4.6s step-end infinite; }
 .buddy-open { animation: buddyOpen 4.6s step-end infinite; }
@@ -153,7 +162,9 @@
 .buddy-working .buddy-all { animation: buddyBob 0.6s step-end infinite; }
 .buddy-sleeping .buddy-all { animation: buddyBob 2.4s step-end infinite; }
 .buddy-happy .buddy-all { animation: buddyHop 0.5s steps(4) 2; }
-.buddy-petted .buddy-all { animation: buddyHop 0.4s steps(4) 2; }
+.buddy-petted .buddy-all { transform-box: fill-box; transform-origin: center bottom; animation: buddyHop 0.4s steps(4) 2; }
+.buddy-trick-2 .buddy-all { animation: buddySpin 0.8s step-end 1; }
+.buddy-trick-0 .buddy-all { animation: buddyDance 0.4s step-end 2; }
 .buddy-heart { animation: buddyHeart 0.9s steps(6) both; }
 .buddy-dot { animation: flipOut 0.75s step-end infinite; }
 .buddy-z { animation: buddyZ 2.4s steps(6) infinite; }
@@ -168,6 +179,8 @@
 @keyframes buddyTear { from { transform: translateY(0); } to { transform: translateY(4px); opacity: 0; } }
 @keyframes buddyBob { 0% { transform: none; } 50% { transform: translateY(1px); } }
 @keyframes buddyHop { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes buddySpin { 0%, 50% { transform: none; } 25%, 75% { transform: scaleX(-1); } 100% { transform: none; } }
+@keyframes buddyDance { 0%, 100% { transform: none; } 25% { transform: translate(-2px, -1px); } 75% { transform: translate(2px, -1px); } }
 @keyframes buddyHeart { from { opacity: 1; transform: translateY(1px); } to { opacity: 0; transform: translateY(-5px); } }
 @keyframes buddyZ { from { opacity: 1; transform: translate(0, 4px); } to { opacity: 0; transform: translate(6px, -8px); } }
 @keyframes buddySpark { from { opacity: 1; transform: rotate(var(--turn)) translateX(8px); } to { opacity: 0; transform: rotate(var(--turn)) translateX(38px); } }
@@ -204,9 +217,18 @@
 .meadow .drift { animation: drift 90s steps(60) infinite alternate; }
 .meadow .smoke { animation: smoke 3s steps(4) infinite; }
 .meadow .ripple { animation: flipOut 2.6s step-end infinite; }
+.meadow .treat { animation: treat 0.35s steps(5) both; }
+.meadow .flutter { animation: flutter 14s steps(70) infinite alternate; }
+.meadow .flutter-1 { animation-duration: 19s; animation-delay: -6s; }
+.meadow .flutter-2 { animation-duration: 16s; animation-delay: -11s; }
+.meadow .flap-a { animation: flipOut 0.4s step-end infinite; }
+.meadow .flap-b { opacity: 0; animation: flipIn 0.4s step-end infinite; }
+.meadow[data-time="night"] .flutter, .dark .meadow .flutter { display: none; }
 .meadow .fire { opacity: 0; animation: glow 4.8s steps(8) infinite; }
 @keyframes drift { from { transform: translateX(0); } to { transform: translateX(-60px); } }
 @keyframes smoke { from { opacity: 0.8; transform: translateY(1px); } to { opacity: 0; transform: translateY(-4px); } }
+@keyframes treat { from { transform: translateY(-40px); } to { transform: none; } }
+@keyframes flutter { 0% { transform: none; } 20% { transform: translate(14px, -9px); } 40% { transform: translate(30px, 3px); } 60% { transform: translate(22px, 14px); } 80% { transform: translate(44px, 6px); } 100% { transform: translate(58px, -6px); } }
 @keyframes glow { 0%, 100% { opacity: 0; transform: none; } 50% { opacity: 1; transform: translate(3px, -3px); } }
 
 /* Switched off in Settings */

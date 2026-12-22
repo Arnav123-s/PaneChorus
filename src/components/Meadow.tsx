@@ -1,4 +1,5 @@
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, type ReactNode, type RefObject } from 'react';
+import type { Treat } from './useLives';
 
 /**
  * The home of the pets. Drawn from squares of one size, with the light from the upper left like on the pets, so it is
@@ -64,12 +65,17 @@ const SHADES = scatter(80, HORIZON + 3, 23);
 const BLOOMS = scatter(26, HORIZON + 6, 41);
 const BANDS = [0, 12, 23, 33, 42];
 
-export function Meadow({ title, children }: { title: string; children: ReactNode }) {
+export function Meadow({ title, field, treat, onTreat, children }: {
+  title: string; field: RefObject<HTMLDivElement | null>; treat: Treat | null; onTreat: (clientX: number) => void; children: ReactNode;
+}) {
   const hour = new Date().getHours();
   const time = hour < 6 || hour >= 21 ? 'night' : hour < 8 || hour >= 18 ? 'evening' : 'day';
   const hello = hour < 5 || hour >= 18 ? 'Good evening!' : hour < 12 ? 'Good morning!' : 'Good afternoon!';
   return (
-    <div className="meadow relative overflow-hidden" data-time={time}>
+    <div
+      ref={field} className="meadow relative overflow-hidden" data-time={time}
+      onClick={(e) => { if (!(e.target as Element).closest('label, button, input')) onTreat(e.clientX); }}
+    >
       <svg aria-hidden="true" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="xMidYMin slice" shapeRendering="crispEdges" className="absolute inset-0 h-full w-full">
         <defs>
           {BANDS.slice(1).map((_, i) => (
@@ -134,6 +140,14 @@ export function Meadow({ title, children }: { title: string; children: ReactNode
         {BLOOMS.map(([x, y], i) => (
           <Drawing key={i} rows={FLOWERS} colors={{ p: i % 3 ? 'petal' : 'petal-2', q: 'halo', s: 'grass-dark' }} x={x} y={y} />
         ))}
+        {[[70, 44], [170, 56], [312, 50]].map(([x, y], i) => (
+          <g key={x} transform={`translate(${x} ${y})`}>
+            <g className={`flutter flutter-${i}`} fill={`var(--${i === 1 ? 'halo' : 'petal-2'})`}>
+              <path className="flap-a" d="M0 0h2v2h-2zM3 0h2v2h-2zM1 2h1v1h-1zM3 2h1v1h-1z" /><path className="flap-b" d="M1 0h1v3h-1zM3 0h1v3h-1z" />
+              <rect x={2} y={0} width={1} height={3} fill="var(--trunk-dark)" />
+            </g>
+          </g>
+        ))}
         {[[84, 58], [140, 50], [186, 70], [232, 60], [300, 72], [344, 52], [40, 74]].map(([x, y], i) => (
           <rect key={x} x={x} y={y} width={1} height={1} fill="var(--fire)" className="fire" style={{ animationDelay: `${i * 0.7}s` }} />
         ))}
@@ -142,6 +156,11 @@ export function Meadow({ title, children }: { title: string; children: ReactNode
         <p className="hello absolute left-5 top-4 right-5 sm:left-6 sm:top-5 text-sm font-semibold">{hello}</p>
         <h2 className="hello absolute left-5 top-9 right-5 sm:left-6 sm:top-10 text-2xl font-extrabold">{title}</h2>
       </div>
+      {treat && (
+        <svg key={treat.id} aria-hidden="true" viewBox="0 0 7 7" shapeRendering="crispEdges" className="treat absolute z-10 h-[21px] w-[21px]" style={{ left: treat.x - 10, top: treat.y }}>
+          <path d="M1 2h5v4h-5zM0 3h7v2h-7zM2 6h3v1h-3z" fill="#c8483a" /><path d="M1 3h1v1h-1zM2 2h1v1h-1z" fill="#f0957f" /><path d="M3 0h1v2h-1z" fill="#5d3d2a" /><path d="M4 0h2v1h-2z" fill="#79a04c" />
+        </svg>
+      )}
       <div className="relative -mt-3 px-4 pb-6">{children}</div>
     </div>
   );

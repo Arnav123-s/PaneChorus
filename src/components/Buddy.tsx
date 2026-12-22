@@ -3,6 +3,7 @@ import shapes from '../../backend/panechorus/pets.json';
 import { createPortal } from 'react-dom';
 import { doingNow, isActive, moodSays, plainSummary, PROVIDER_LABELS, type Mood } from '../labels';
 import type { AgentProfile, AgentTask, StudioState } from '../types';
+import type { Life } from './useLives';
 
 interface Sprite { x: number; y: number; rows: string[] }
 interface Pet { label: string; says: string; eyes: number[]; feet: string; eye: string; mouth: number; colors: Record<string, string>; body: string[]; tail: Sprite[] }
@@ -44,7 +45,7 @@ function Pixels({ at, fill, className, dx = 0, dy = 0 }: { at: number[][]; fill?
   );
 }
 
-const still = () => document.documentElement.classList.contains('calm') || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const still = () => document.documentElement.classList.contains('calm') || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** One listener for all cats: each looks to where the mouse is. */
 const watchers = new Set<(x: number, y: number) => void>();
@@ -56,8 +57,8 @@ function moved(event: PointerEvent) {
 }
 
 /** The pixel pet of an agent, the same one that brings its questions to your mouse. Its mood is what the agent really does. */
-export function Buddy({ color, mood = 'idle', size = 48, name, agentId, pet }: {
-  color: string; mood?: Mood; size?: number; name?: string; agentId?: string; pet?: string;
+export function Buddy({ color, mood = 'idle', size = 48, name, agentId, pet, life }: {
+  color: string; mood?: Mood; size?: number; name?: string; agentId?: string; pet?: string; life?: Life;
 }) {
   const { agents, tasks } = useContext(Team);
   const agent = agents.find((a) => a.id === agentId);
@@ -69,6 +70,7 @@ export function Buddy({ color, mood = 'idle', size = 48, name, agentId, pet }: {
   const [look, setLook] = useState([0, 0]);
   const [near, setNear] = useState(false);
   const [petted, setPetted] = useState(0);
+  const clicks = useRef(0);
 
   useEffect(() => {
     const tell = (x: number, y: number) => {
@@ -93,34 +95,39 @@ export function Buddy({ color, mood = 'idle', size = 48, name, agentId, pet }: {
 
   // Whole pixels only, else the squares come out uneven.
   const pixel = Math.max(1, Math.round(size / WIDE));
-  const asleep = (mood === 'sleeping' || mood === 'away') && !near;
-  const pleased = mood === 'happy' || petted > 0;
-  const [dx, dy] = mood === 'thinking' ? [1, -1] : mood === 'working' ? [look[0], 1] : mood === 'sad' ? [0, 1] : look;
+  // Free time is only for a pet whose agent has nothing to do.
+  const act = mood === 'idle' ? life?.act ?? 'rest' : 'rest';
+  const asleep = (mood === 'sleeping' || mood === 'away' || act === 'nap') && !near;
+  const pleased = mood === 'happy' || petted > 0 || act === 'play' || act === 'hop' || act === 'eat';
+  const walks = act === 'walk';
+  const waves = mood === 'asking' || (near && mood === 'idle' && !petted && !walks);
+  const turned = mood === 'idle' && life?.right === true;
+  const [dx, dy] = walks ? [-1, 0] : turned ? [-look[0], look[1]] : mood === 'thinking' ? [1, -1] : mood === 'working' ? [look[0], 1] : mood === 'sad' ? [0, 1] : look;
 
   return (
     <span
       ref={box}
-      className={`buddy buddy-${mood} ${petted ? 'buddy-petted' : ''} relative inline-block shrink-0`}
+      className={`buddy buddy-${mood} ${petted ? `buddy-petted buddy-trick-${petted % 3}` : ''} buddy-${asleep ? 'nap' : act} relative inline-block shrink-0`}
       style={{ '--px': `${pixel}px` } as CSSProperties}
       role={name ? 'img' : undefined}
       aria-label={name ? `${name}: ${moodSays[mood]}` : undefined}
       aria-hidden={name ? undefined : true}
       onPointerEnter={() => setNear(true)}
       onPointerLeave={() => setNear(false)}
-      onPointerDown={() => !still() && setPetted((n) => n + 1)}
+      onPointerDown={() => !still() && setPetted((clicks.current += 1))}
     >
-      <svg viewBox={`0 0 ${WIDE} ${HIGH}`} width={WIDE * pixel} height={HIGH * pixel} shapeRendering="crispEdges" className="block overflow-visible">
+      <svg viewBox={`0 0 ${WIDE} ${HIGH}`} width={WIDE * pixel} height={HIGH * pixel} shapeRendering="crispEdges" className="block overflow-visible" style={turned ? { transform: 'scaleX(-1)' } : undefined}>
         <g key={petted} className="buddy-all" opacity={mood === 'away' ? 0.55 : 1}>
+          <g className="buddy-breath">
           <Picture of={its.tail[0]} paint={paint} className="flip-a" />
           <Picture of={its.tail[1]} paint={paint} className="flip-b" />
-          {mood === 'asking' && (
+          {waves && (
             <>
               <Picture of={shapes.paw[0]} paint={paint} className="flip-a fast" />
               <Picture of={shapes.paw[1]} paint={paint} className="flip-b fast" />
             </>
           )}
           <Picture of={{ x: 0, y: 0, rows: its.body }} paint={paint} />
-          <Picture of={shapes.feet[0]} paint={paint} />
           {pleased ? (
             <Pixels at={[left, right].flatMap((x) => [[x - 1, top + 2, 1], [x, top + 1, 1], [x + 1, top, 1], [x + 2, top + 1, 1], [x + 3, top + 2, 1]])} fill={its.eye} />
           ) : asleep ? (
@@ -135,8 +142,17 @@ export function Buddy({ color, mood = 'idle', size = 48, name, agentId, pet }: {
               <Pixels at={[left, right].map((x) => [x, top + 2, 3])} fill={its.eye} className="buddy-blink" />
             </>
           )}
-          {mood === 'talking' && <Pixels at={[[11, its.mouth, 2, 2]]} fill={its.eye} className="flip-a fast" />}
+          {(mood === 'talking' || act === 'eat') && <Pixels at={[[11, its.mouth, 2, 2]]} fill={its.eye} className="flip-a fast" />}
           {mood === 'sad' && <Pixels at={[[left, top + 4, 1, 2]]} fill="#8fd0e0" className="buddy-tear" />}
+          </g>
+          {walks ? (
+            <>
+              <Picture of={shapes.feet[1]} paint={paint} className="flip-a fast" />
+              <Picture of={shapes.feet[2]} paint={paint} className="flip-b fast" />
+            </>
+          ) : (
+            <Picture of={shapes.feet[0]} paint={paint} />
+          )}
           {mood === 'working' && (
             <>
               <Picture of={shapes.laptop} paint={paint} />
@@ -150,6 +166,7 @@ export function Buddy({ color, mood = 'idle', size = 48, name, agentId, pet }: {
             </>
           )}
         </g>
+        {act === 'play' && <g className="buddy-heart buddy-again"><Picture of={shapes.heart} paint={paint} /></g>}
         {petted > 0 && (
           <g key={`heart ${petted}`} className="buddy-heart">
             <Picture of={shapes.heart} paint={paint} />
@@ -172,7 +189,7 @@ export function Buddy({ color, mood = 'idle', size = 48, name, agentId, pet }: {
       {mood === 'asking' && (
         <span className="absolute -top-2 -right-1.5 h-4.5 w-4 bg-amber-400 text-slate-900 font-mono text-xs font-bold grid place-items-center">?</span>
       )}
-      {asleep && mood === 'sleeping' && <span className="buddy-z absolute -top-2.5 right-0 font-mono text-xs font-bold text-slate-500 dark:text-slate-300">z</span>}
+      {asleep && mood !== 'away' && <span className="buddy-z absolute -top-2.5 right-0 font-mono text-xs font-bold text-slate-500 dark:text-slate-300">z</span>}
       {mood === 'happy' &&
         ['#E9AB45', '#C4623F', '#8AAA4C', '#D98A9A', '#5E9C96', '#E9AB45'].map((c, i) => (
           <i key={i} className="buddy-spark" style={{ backgroundColor: c, '--turn': `${i * 60 - 150}deg` } as CSSProperties} />

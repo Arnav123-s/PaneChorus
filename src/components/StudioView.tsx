@@ -10,6 +10,7 @@ import { Buddy, Team } from './Buddy';
 import { Meadow } from './Meadow';
 import { RankTag } from './RankTag';
 import { Setup } from './Setup';
+import { useLives } from './useLives';
 import { Button, Card, IconButton, INPUT, Segmented } from './ui';
 
 const MODE_HINTS: Record<DesktopMode, string> = {
@@ -34,6 +35,10 @@ export function StudioView({ state, run, onOpenAgents }: { state: StudioState; r
   const tasks = [...state.tasks].reverse();
   // Who rests is in the meadow. Only who works, or sleeps until you wake it, gets a card.
   const team = state.agents.filter((a) => (a.paused && a.lastStatus === 'ready') || state.tasks.some((t) => t.agentId === a.id && isActive(t)));
+
+  const field = useRef<HTMLDivElement>(null);
+  const moods = new Map(ready.map((a) => [a.id, moodOf(tasks.find((t) => t.agentId === a.id && isActive(t)), a)]));
+  const { lives, treat, hold, drop } = useLives(field, ready.map((a) => ({ id: a.id, free: moods.get(a.id) === 'idle' })));
 
   const teams = teamsOf(state.tasks);
   const alone = team.filter((a) => !teams.some((group) => group.parts.some((part) => part.agentId === a.id && isActive(part))));
@@ -68,13 +73,18 @@ export function StudioView({ state, run, onOpenAgents }: { state: StudioState; r
 
       {ready.length > 0 && (
         <section className="overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
-          <Meadow title="What can we do for you?">
+          <Meadow title="What can we do for you?" field={field} treat={treat} onTreat={drop}>
             <fieldset aria-label="Agent">
               <legend className="sr-only">Who should do it?</legend>
               <div className="flex flex-wrap items-end justify-center gap-x-5 gap-y-4">
                 {ready.map((a) => (
                   <Who key={a.id} id={a.id} name={a.name} chosen={chosen} onChoose={setAgentId} disabled={a.paused} note={a.paused ? 'paused' : ''} rank={a.rank} tall>
-                    <Buddy agentId={a.id} color={a.cursorColor} size={64} mood={moodOf(tasks.find((t) => t.agentId === a.id && isActive(t)), a)} />
+                    <span
+                      data-pet={a.id} className="block" onPointerEnter={() => hold(a.id, true)} onPointerLeave={() => hold(a.id, false)}
+                      style={lives[a.id] && { transform: `translateX(${lives[a.id].x}px)`, transition: `transform ${lives[a.id].ms}ms steps(${lives[a.id].steps})` }}
+                    >
+                      <Buddy agentId={a.id} color={a.cursorColor} size={64} mood={moods.get(a.id)} life={lives[a.id]} />
+                    </span>
                   </Who>
                 ))}
               </div>

@@ -882,3 +882,20 @@ async def test_a_head_agent_can_propose_work_for_another_in_a_chat(make_engine, 
     task = engine.launch_proposal(engine.store.data["messages"][-1]["id"])
     assert task.agent["id"] == "agent-ollama"
     engine.stop_all()
+
+
+@pytest.mark.parametrize("text,label,detour", [
+    ("Switch to the window with notes in its title, then write: Hello", "MenuItem 'File > Open...'", True),
+    ("Open Notepad and write hello", "MenuItem 'File > Open...'", True),
+    ("Open the text editor and write hello", "MenuItem 'File > Open\u2026'", True),
+    ("Open notes.txt in Notepad and write hello", "MenuItem 'File > Open...'", False),
+    ("Write hello and print it", "MenuItem 'File > Print...'", False),
+    ("Open Notepad and write hello", "MenuItem 'Edit > Undo'", False),
+    ("Change the font", "MenuItem 'View > Select Font...'", False),
+])
+def test_a_small_model_that_should_write_is_not_offered_a_dialog(make_engine, text, label, detour):
+    engine = make_engine(agent_ollama=[])
+    task = type("T", (), {"text": text, "last_text": ""})()
+    assert engine._detour(task, label) is detour
+    task.last_text = "hello"  # written, so for example saving may come next
+    assert engine._detour(task, label) is False

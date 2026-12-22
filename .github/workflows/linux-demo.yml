@@ -60,8 +60,9 @@ jobs:
           Xvfb :70 -screen 0 1920x1080x24 > /dev/null 2>&1 &
           sleep 2
           # The strip at the bottom belongs to the caption, so nothing may be placed under it.
-          sed 's|<bottom>0</bottom>|<bottom>64</bottom>|' /etc/xdg/openbox/rc.xml > openbox.xml
-          dbus-run-session -- bash -c 'openbox --config-file openbox.xml & sleep 1; python demo/linux_demo.py --app release/PaneChorus --out demo-output'
+          # Openbox only reads its settings from a full path.
+          sed 's|<bottom>0</bottom>|<bottom>64</bottom>|' /etc/xdg/openbox/rc.xml > "$PWD/openbox.xml"
+          dbus-run-session -- bash -c 'openbox --config-file "$PWD/openbox.xml" & sleep 1; python demo/linux_demo.py --app release/PaneChorus --out demo-output'
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: linux-demo-video, path: demo-output, retention-days: 14 }

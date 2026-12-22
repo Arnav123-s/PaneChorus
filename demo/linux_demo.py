@@ -502,7 +502,7 @@ def main() -> None:
         )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch_persistent_context(
-                str(out.parent / "demo-browser"), executable_path=shutil.which(os.environ.get("CHROME", "google-chrome")), headless=False, no_viewport=True, ignore_default_args=["--enable-automation"],
+                str(out.parent / "demo-browser"), executable_path=shutil.which(os.environ.get("CHROME", "google-chrome")), headless=False, chromium_sandbox=os.getuid() != 0, no_viewport=True, ignore_default_args=["--enable-automation"],
                 args=[f"--app={BASE}/#token={TOKEN}", f"--window-position={UI[0]},{UI[1]}", f"--window-size={UI[2]},{UI[3]}", "--no-first-run"],
             )
             page = wait_for(lambda: next((p for p in browser.pages if str(PORT) in p.url), None), 20) or browser.pages[0]
