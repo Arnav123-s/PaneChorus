@@ -237,11 +237,15 @@ class Me:
                     return
                 point = wintypes.POINT()
                 user32.GetCursorPos(ctypes.byref(point))
-                self.pushed += (point.x, point.y) != at
+                if (point.x, point.y) != at:
+                    time.sleep(0.005)  # look twice, so that an old reading does not count
+                    user32.GetCursorPos(ctypes.byref(point))
+                    self.pushed += (point.x, point.y) != at
                 self.stolen += user32.GetForegroundWindow() != mine
                 tick += 1
-                at = (round(700 + 220 * math.sin(tick / 14)), round(820 + 60 * math.cos(tick / 9)))
-                user32.SetCursorPos(*at)
+                to = (round(700 + 220 * math.sin(tick / 14)), round(820 + 60 * math.cos(tick / 9)))
+                if user32.SetCursorPos(*to):  # Windows can refuse; then the pointer rightly stays where it was
+                    at = to
                 key = user32.VkKeyScanW(ctypes.c_wchar(letter)) & 0xFF
                 user32.keybd_event(key, 0, 0, 0)
                 user32.keybd_event(key, 0, 2, 0)

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
 
 import pytest
 
@@ -20,6 +21,7 @@ from PIL import Image
 
 from fakes import Script, step
 from panechorus.desktop import DesktopError, NeedsInput, PointerOverride
+from panechorus.desktop import windows as windows_module
 from panechorus.desktop.windows import WindowsDesktop
 from panechorus.engine import Engine
 from panechorus.overlay import Overlay
@@ -198,15 +200,20 @@ def test_the_user_and_two_agents_work_at_the_same_time(desktop, tmp_path):
             point = wintypes.POINT()
             user32.GetCursorPos(ctypes.byref(point))
             if (point.x, point.y) != at:
-                moved.append((at, (point.x, point.y)))
+                time.sleep(0.005)
+                again = wintypes.POINT()
+                user32.GetCursorPos(ctypes.byref(again))
+                if (again.x, again.y) != at:  # not just an old reading
+                    moved.append((number, at, (point.x, point.y), (again.x, again.y)))
             front = int(user32.GetForegroundWindow() or 0)
             if front != mine:
                 title, kind = ctypes.create_unicode_buffer(80), ctypes.create_unicode_buffer(80)
                 user32.GetWindowTextW(wintypes.HWND(front), title, 80)
                 user32.GetClassNameW(wintypes.HWND(front), kind, 80)
                 stolen.append((number, title.value, kind.value))
-            at = (200 + number % 40, 600 + number % 25)
-            user32.SetCursorPos(*at)
+            to = (200 + number % 40, 600 + number % 25)
+            if user32.SetCursorPos(*to):  # Windows can refuse; then the pointer rightly stays where it was
+                at = to
             letter = "the user keeps typing "[number % 22]
             key = 0x20 if letter == " " else ord(letter.upper())
             user32.keybd_event(key, 0, 0, 0)
@@ -316,34 +323,53 @@ def test_cursor_stays_away_from_windows_in_front_of_its_own(desktop, notepad):
         subprocess.run(["taskkill", "/F", "/IM", "mspaint.exe"], capture_output=True, check=False)
 
 
-def raw_windows():
-    """Every top-level window with its class, also the ones the app leaves out. Explains failures on other Windows versions."""
+def shown_by_windows(title):
+    """Is there a window with this title that Windows really displays? Returns (shown, everything found with that title)."""
     user32, found = ctypes.windll.user32, []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def visit(handle, _):
-        title, kind, cloaked, pid = ctypes.create_unicode_buffer(60), ctypes.create_unicode_buffer(60), wintypes.DWORD(), wintypes.DWORD()
-        user32.GetWindowTextW(wintypes.HWND(handle), title, 60)
-        user32.GetClassNameW(wintypes.HWND(handle), kind, 60)
-        ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(handle), 14, ctypes.byref(cloaked), 4)
-        user32.GetWindowThreadProcessId(wintypes.HWND(handle), ctypes.byref(pid))
-        if title.value and ("Core" in kind.value or "Frame" in kind.value or user32.IsWindowVisible(wintypes.HWND(handle))):
-            found.append((handle, title.value, kind.value, cloaked.value, pid.value, user32.IsWindowVisible(wintypes.HWND(handle))))
+        text, kind, cloaked = ctypes.create_unicode_buffer(60), ctypes.create_unicode_buffer(60), wintypes.DWORD()
+        user32.GetWindowTextW(wintypes.HWND(handle), text, 60)
+        if text.value == title:
+            user32.GetClassNameW(wintypes.HWND(handle), kind, 60)
+            ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(handle), 14, ctypes.byref(cloaked), 4)
+            found.append((kind.value, cloaked.value, user32.IsWindowVisible(wintypes.HWND(handle))))
         return True
 
     user32.EnumWindows(visit, 0)
-    return tuple(found)
+    return any(kind == "ApplicationFrameWindow" and not cloaked and visible for kind, cloaked, visible in found), found
 
 
-def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path):
-    watched, stop = [], threading.Event()
+def close_settings():
+    subprocess.run(["taskkill", "/F", "/IM", "SystemSettings.exe"], capture_output=True, check=False)
+    time.sleep(1)
 
-    def watch():
-        while not stop.wait(0.2):
-            if (now := raw_windows()) not in watched:
-                watched.append(now)
 
-    threading.Thread(target=watch, daemon=True).start()
+def test_settings_opens_wherever_windows_shows_it(desktop):
+    try:
+        assert desktop.open_app("settings").process == "systemsettings.exe"
+    except DesktopError as exc:
+        # Some Windows Server machines keep Store apps hidden. That only excuses us if opening it by hand fails too.
+        ours = shown_by_windows("Settings")
+        close_settings()
+        os.startfile("ms-settings:")
+        deadline, shown, found = time.monotonic() + 12, False, []
+        while not shown and time.monotonic() < deadline:
+            time.sleep(0.3)
+            shown, found = shown_by_windows("Settings")
+        assert not shown, f"{exc} Ours: {ours}. Opened by hand: {found}"
+        warnings.warn(f"Windows does not show Settings on this machine, not even when opened by hand: {found}", stacklevel=1)
+    finally:
+        close_settings()
+
+
+ONE_WINDOW_APP = "import tkinter as tk; root = tk.Tk(); root.title('One window only'); root.geometry('300x200+700+100'); root.mainloop()"
+
+
+def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path, monkeypatch):
+    host = os.path.basename(sys.executable).lower()
+    monkeypatch.setitem(windows_module.APPS, "settings", ([sys.executable, "-c", ONE_WINDOW_APP], {host}))
     engine = Engine(Store(tmp_path / "home"), desktop, Overlay(), Script(
         agent_a=[step("open_app", "settings"), *[step("run_powershell", f"Get-Date -Day {n}") for n in range(1, 8)]],
         agent_b=[step("open_app", "settings")],
@@ -366,19 +392,17 @@ def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path
         await engine.close()
         return first, second, waited, said
 
+    first, second, waited, said = asyncio.run(work())
+    detail = [(t.status, t.window, [(s["title"], s["result"]) for s in t.steps]) for t in (first, second)]
     try:
-        first, second, waited, said = asyncio.run(work())
-        assert (first.status, second.status) == ("completed", "completed"), (first.steps, second.steps)
-        stop.set()
-        running = subprocess.run(["tasklist"], capture_output=True, text=True, check=False).stdout.splitlines()
-        assert waited, "\n".join(
-            [str((t.name, t.window, [(s["title"], s["result"]) for s in t.steps])) for t in (first, second)]
-            + [str(w) for w in watched[-12:]] + [line for line in running if "etting" in line or "Frame" in line])
-        assert first.window.handle == second.window.handle
-        assert first.window.process == "systemsettings.exe"
+        assert waited and first.status == second.status == "completed", detail
+        assert first.window.title == "One window only" and first.window.handle == second.window.handle, detail
         assert said == [("b", "a"), ("a", "b")]
     finally:
-        subprocess.run(["taskkill", "/F", "/IM", "SystemSettings.exe"], capture_output=True, check=False)
+        pid = wintypes.DWORD()
+        if first.window:
+            ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(first.window.handle), ctypes.byref(pid))
+            subprocess.run(["taskkill", "/F", "/PID", str(pid.value)], capture_output=True, check=False)
 
 
 def test_two_agents_take_turns_with_the_same_document(desktop, notepad, tmp_path):
