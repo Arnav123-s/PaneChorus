@@ -477,7 +477,7 @@ class Demo:
         report("An agent searches a website, opens a result and writes down what it says", good, f"{story(done[:1])}\nThe editors contain: {found}")
         report("An agent finds an answer further down a page", "45" in done[-1]["summary"], story(done[1:]))
         report("I keep typing while both use browsers", kept, detail)
-        self.say("Both did it in their own browser windows, and every letter I typed stayed in mine.", 5)
+        self.say("Both did it in their own browser windows, and every letter I typed stayed in mine." if good and "45" in done[-1]["summary"] and kept else "That did not work this time.", 5)
         for window in xdo("search", "--onlyvisible", "--class", "chrom").split():
             if not xdo("getwindowname", window).startswith("PaneChorus"):
                 xdo("windowclose", window)

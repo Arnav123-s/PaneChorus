@@ -32,7 +32,7 @@ def shop():
 def desktop(tmp_path, monkeypatch):
     """A browser with nothing from other tests and without its welcome page."""
     program = windows_module._browser()
-    monkeypatch.setattr(windows_module, "WHILE_COVERED", [*windows_module.WHILE_COVERED, f"--user-data-dir={tmp_path}\\profile", "--no-first-run", "--no-default-browser-check", "--test-type"])
+    monkeypatch.setattr(windows_module, "WHILE_COVERED", [*windows_module.WHILE_COVERED, f"--user-data-dir={tmp_path}\\profile", "--test-type"])
     desktop = WindowsDesktop()
     before = {w.handle for w in desktop.windows()}
     print("Browser:", program)

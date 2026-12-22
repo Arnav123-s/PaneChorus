@@ -73,10 +73,11 @@ APPS: dict[str, tuple[list[str], set[str]]] = {
     "wordpad": (["write.exe"], {"wordpad.exe"}),
     "explorer": (["explorer.exe"], {"explorer.exe"}),
     "settings": (["ms-settings:"], {"systemsettings.exe"}),
-    "browser": (["cmd.exe", "/c", "start", "", "msedge", "--new-window", "about:blank"], {"msedge.exe"}),
+    "browser": (["cmd.exe", "/c", "start", "", "msedge", "--new-window", "--no-first-run", "about:blank"], {"msedge.exe"}),
 }
 # A browser that other windows cover would stop drawing its page, and saying what is on it. Only counts for a browser that was not open yet.
 WHILE_COVERED = ["--force-renderer-accessibility", "--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion"]
+NO_WELCOME = ["--no-first-run", "--no-default-browser-check"]  # a browser that was never used shows its welcome screen, and no other window until that is done
 MAX_PAGE = 5000  # parts of a web page
 WM_KEYDOWN, WM_KEYUP, WM_CHAR, VK_RETURN = 0x0100, 0x0101, 0x0102, 0x0D
 WM_ACTIVATE, WM_SETFOCUS, WM_KILLFOCUS = 0x0006, 0x0007, 0x0008
@@ -758,7 +759,7 @@ class WindowsDesktop:
             return self._window(window)
         browser = _browser()
         name = os.path.basename(browser).lower()
-        opened = self._launch([browser, "--new-window", *(WHILE_COVERED if name in CHROMIUM else []), url], {name}, agents)
+        opened = self._launch([browser, "--new-window", *([*NO_WELCOME, *WHILE_COVERED] if name in CHROMIUM else []), url], {name}, agents)
         if name in CHROMIUM:
             self._loaded(opened.handle, start=9, patience=12)
         return self._window(opened.handle)
@@ -786,6 +787,8 @@ class WindowsDesktop:
                         return self._window(fresh[0].handle)
             if window := self._already_open(processes, agents):
                 return window
+        if processes & CHROMIUM:
+            raise DesktopError("The browser did not open a window in time. If it shows its welcome screen, the user has to finish that first.")
         raise DesktopError("The app did not open a window in time.")
 
     # -- acting -----------------------------------------------------------

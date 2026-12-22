@@ -54,7 +54,7 @@ APPS: dict[str, list[list[str]]] = {
     "wordpad": [["libreoffice", "--writer"], ["abiword"]],
     "explorer": [["nautilus", "--new-window"], ["dolphin", "--new-window"], ["nemo"], ["thunar"], ["caja"], ["pcmanfm-qt"], ["pcmanfm"]],
     "settings": [["gnome-control-center"], ["systemsettings"], ["cinnamon-settings"], ["xfce4-settings-manager"], ["mate-control-center"]],
-    "browser": [["firefox", "--new-window"], *([name, "--new-window", "--force-renderer-accessibility"] for name in (
+    "browser": [["firefox", "--new-window"], *([name, "--new-window", "--force-renderer-accessibility", "--no-first-run"] for name in (
         "google-chrome", "chromium", "chromium-browser", "brave-browser", "microsoft-edge"))],
 }
 APP_ALIASES = {
