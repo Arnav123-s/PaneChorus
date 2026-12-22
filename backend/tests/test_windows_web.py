@@ -42,18 +42,22 @@ def desktop(tmp_path, monkeypatch):
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(windows_module._pid(window.handle))], capture_output=True)
 
 
-def outline(window, most=60):
-    """What Windows says about the inside of a window, for when a test fails."""
-    lines, stack = [], [(auto.ControlFromHandle(window.handle), 0)]
-    while stack and len(lines) < most:
-        control, depth = stack.pop()
+def outline(window, most=2500):
+    """What Windows says about the pages in a window, for when a test fails: each document and what is around it."""
+    lines, stack, visited = [], [(auto.ControlFromHandle(window.handle), ())], 0
+    while stack and visited < most:
+        control, above = stack.pop()
+        visited += 1
         try:
-            children = control.GetChildren()
-            lines.append(f"{'  ' * depth}{control.ControlTypeName} {control.Name[:50]!r} class={control.ClassName[:40]!r} away={control.IsOffscreen} children={len(children)}")
-            stack.extend((child, depth + 1) for child in reversed(children))
+            children, box = control.GetChildren(), control.BoundingRectangle
+            here = f"{control.ControlTypeName}:{control.ClassName[:30]}"
+            if control.ControlTypeName == "DocumentControl" or "Render" in control.ClassName or "WebView" in control.ClassName:
+                value = control.GetPattern(auto.PatternId.ValuePattern)
+                lines.append(f"{control.Name[:50]!r} value={value.Value[:80] if value else None!r} at {box} away={control.IsOffscreen} children={[(c.ControlTypeName, c.Name[:20]) for c in children[:6]]} in {' > '.join((*above, here))}")
+            stack.extend((child, (*above, here)) for child in reversed(children))
         except Exception as exc:
-            lines.append(f"{'  ' * depth}? {exc!r}")
-    return "\n".join(lines)
+            lines.append(f"? {exc!r}")
+    return "\n".join([f"{visited} controls", *lines])
 
 
 def see(desktop, window):

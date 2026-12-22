@@ -50,6 +50,13 @@ _SYSTEM = re.compile(
 )
 
 _SEARCH = re.compile(r"\b(?:search|find|filter|look up)\b", re.I)
+
+
+def is_search(name: str) -> bool:
+    """A field that only looks for something."""
+    return bool(_SEARCH.search(name) and not _SEND.search(name))
+
+
 _RUN = re.compile(r"^(run|execute|start as)\b", re.I)
 # Buttons that say nothing by themselves: what they do is in the dialog around them.
 _CONFIRM = re.compile(r"^&?(yes|yes to all|ok|continue|next|finish|confirm|proceed|accept|agree|i agree|open)$", re.I)
@@ -160,7 +167,7 @@ def classify(
         if parts & {"win", "super", "f4"} or {"alt", "f2"} <= parts or ("alt" in parts and parts & {"ctrl", "control"}):
             return Risk("system_config", "Uses a system or close-window shortcut.")
         if "enter" in parts or "return" in parts:
-            if process in BROWSERS and _SEARCH.search(name) and not _SEND.search(name):
+            if process in BROWSERS and is_search(name):
                 return SAFE  # ``name`` is the field that it just wrote into
             if process in BROWSERS | MAIL_AND_CHAT:
                 return Risk("external_message", "Enter can submit a form or send a message here.")

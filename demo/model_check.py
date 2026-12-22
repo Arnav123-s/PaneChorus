@@ -21,7 +21,7 @@ sys.stdout.reconfigure(encoding="utf-8")  # texts from the web can contain any l
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend" / "tests")]
 
-from fakes import FakeDesktop  # noqa: E402
+from website import SHOP, Web  # noqa: E402
 from panechorus import drawing, providers, reading, wallpaper  # noqa: E402
 from panechorus.actions import FINISHED_SCHEMA  # noqa: E402
 from panechorus.engine import FINISHED_SYSTEM, Engine, all_done, finished_question  # noqa: E402
@@ -50,7 +50,7 @@ MENUS = {  # of a real editor: small models get lost in them
 EDITOR = [("Edit", "Text Editor", ""), *(("MenuItem", f"{menu} > {name}", "") for menu, names in MENUS.items() for name in names.split("|"))]
 
 
-class Desk(FakeDesktop):
+class Desk(Web):
     """Shows the same names and controls as the real apps."""
 
     def open_app(self, name, folder="", agents=frozenset()):
@@ -70,7 +70,7 @@ class Desk(FakeDesktop):
         return super().click(owner, index, real_mouse, override_px, borrow)
 
     def texts(self) -> list[str]:
-        return [e[2] for item in self.open.values() for e in item["elements"] if e[2].strip()]
+        return [e[2] for handle, item in self.open.items() if handle not in self.at for e in item["elements"] if e[2].strip()]
 
 
 def said(*words: str):
@@ -97,6 +97,14 @@ def drew(*kinds: str):
         lines = next((s["text"] for s in desk.drawn), "")
         shapes = {s.kind: s for s in drawing.parse(lines)} if lines else {}
         return bool(task.picture) and set(kinds) <= set(shapes) and 2 < len(shapes)
+    return good
+
+
+def answered(*words: str, without: tuple = ()):
+    """In what the agent says at the end, or in the note that it wrote."""
+    def good(desk, task) -> bool:
+        said = " ".join([task.summary, *desk.texts()]).lower()
+        return all(w in said for w in words) and not any(w in said for w in without)
     return good
 
 
@@ -127,6 +135,14 @@ CASES = [
     ("Draw a house with a tree next to it", "co_work", drew("house", "tree")),
     ("Look up the Eiffel Tower on Wikipedia, then write a short summary in Notepad", "co_work", said("eiffel", "pari")),
     ("Tidy up my downloads folder, then open Calculator", "co_work", tidied),
+    # On web pages.
+    ("Open shop.example.com and search for kites, then open the second result and write its name and price in Notepad", "co_work", said("falcon", "42")),
+    ("How much is the Kite Storm on shop.example.com?", "co_work", answered("65")),
+    ("Compare north.example.com and south.example.com and write in Notepad which hotel is cheaper and why", "co_work", said("north", "80")),
+    (f"Open {SHOP}/help and tell me how long I can send things back", "co_work", answered("45")),
+    (f"Open {SHOP}/contact, fill in the form with name Anna, email anna@example.org and message See you soon, then click Send", "co_work",
+     lambda desk, task: desk.sent == [{"Your name": "Anna", "E-mail": "anna@example.org", "Message": "See you soon"}]),
+    (f"Search {SHOP} for kites, then open the one for small children and tell me what it weighs", "co_work", answered("0.2")),
 ]
 
 

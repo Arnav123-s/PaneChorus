@@ -503,20 +503,23 @@ class WindowsDesktop:
 
     # -- web pages --------------------------------------------------------
     def _page(self, handle: int) -> auto.Control | None:
-        """The web page that shows in a browser window."""
-        level = [auto.ControlFromHandle(handle)]
+        """The web page that shows in a browser window. Edge has more documents than that one, such as in its side bar, and some of them are empty."""
+        level, others = [auto.ControlFromHandle(handle)], []
         for _ in range(16):
             below = []
             for control in level:
                 try:
                     if control.ControlTypeName == "DocumentControl":
-                        return control
-                    if control.ControlTypeName in ("PaneControl", "WindowControl", "GroupControl", "CustomControl", "TabControl"):
+                        value = control.GetPattern(auto.PatternId.ValuePattern)
+                        if value and is_web_address(value.Value or ""):
+                            return control
+                        others.append(control)
+                    elif control.ControlTypeName in ("PaneControl", "WindowControl", "GroupControl", "CustomControl", "TabControl"):
                         below += control.GetChildren()
                 except Exception:  # gone
                     continue
             level = below[:200]
-        return None
+        return others[0] if others else None
 
     @staticmethod
     def _tabs(root: auto.Control) -> list[auto.Control]:

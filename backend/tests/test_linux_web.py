@@ -1,5 +1,6 @@
 """Agents in a real browser window on Linux: a small website, Chrome, and a user who goes on typing."""
 
+import asyncio
 import os
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ from test_linux import close, desktop, user, wait_for  # noqa: F401  (skips this
 
 from panechorus.desktop import DesktopError
 from panechorus.desktop.linux import _Screen
+from panechorus.providers import Reply
 
 CHROME = next((path for name in ("google-chrome", "chromium", "chromium-browser") if (path := shutil.which(name))), None)
 if not CHROME:
@@ -197,3 +199,32 @@ def test_no_letter_is_lost_while_browsers_open(desktop, user, chrome, shop):
     finally:
         typed = typing.stop()
     assert len(typed) > 60 and path.read_text() == typed and screen.front() == letter.handle
+
+
+async def test_a_small_model_finds_its_way_on_a_real_page(desktop, user, chrome, shop, make_engine):
+    """Search, open a result, go back, open another one and scroll, with two short questions to the model."""
+    letter, path = user
+    engine, asked = make_engine(), []
+    engine.shortcuts = True
+
+    async def ask(agent, system, prompt, schema, image=None):
+        asked.append(prompt)
+        assert "on_page" in schema.get("properties", {}), f"Asked about the whole screen: {prompt[:600]}"
+        return Reply({"on_page": "All about red kite 3" in prompt, "answer": "It is about red kite 3."}, 10, 5)
+
+    engine.ask = ask
+    typing = Typing(0.05)
+    try:
+        task = engine.start_task("agent-ollama", f"Open {shop} and search for red kite, then scroll to number 40, scroll to the top, open the second result, go back, open the third result and tell me what it is about")
+        for _ in range(900):
+            for approval in list(engine.approvals):
+                engine.decide(approval, True)
+            if task.status in ("completed", "failed", "denied", "stopped"):
+                break
+            await asyncio.sleep(0.05)
+    finally:
+        typed = typing.stop()
+        await engine.close()
+    assert task.status == "completed" and task.summary == "It is about red kite 3.", [(s["title"], s["status"], s["result"][:80]) for s in task.steps]
+    assert len(asked) == 1 and "All about red kite 2" not in asked[0]
+    assert path.read_text() == typed

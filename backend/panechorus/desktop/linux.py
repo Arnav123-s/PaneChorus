@@ -966,7 +966,7 @@ class LinuxDesktop:
         """Chromium does not draw new pages in a minimized window. So it comes back, but behind everything that the user has open."""
         others = [h for h in self._screen.stack() if h != handle]
         with self._user_keeps_focus(lambda front: front == handle, lambda _pid: False, linger=0.2, returning=handle):
-            for attempt in range(60):
+            for attempt in range(240):  # a busy window manager can take seconds to hear it
                 if attempt % 8 == 0:  # the window manager does not hear it while it still minimizes the window
                     self._screen.show_behind(handle, gently=attempt < 8)
                 time.sleep(0.05)

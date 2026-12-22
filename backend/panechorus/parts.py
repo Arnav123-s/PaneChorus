@@ -14,21 +14,27 @@ import re
 
 ENDING = re.compile(r"[\s,.;]*(?:(?:and |then |and then )(?:finish|stop)|nothing else)[\s.]*$", re.I)  # not a part of the work
 VERBS = (r"open|write|type|save|make|create|draw|paint|set|put|move|copy|rename|sort|tidy|organi[sz]e|delete|click|press|switch|go to|look up|search|find|read|"
-         r"tell me|show me|run|summari[sz]e|use|list")
+         r"tell me|show me|run|summari[sz]e|use|list|scroll|visit|fill in|fill out|compare|go back|choose|pick")
 _SURE = re.compile(rf"\s*(?:[,;.]\s*|\band\s+)?\b(?:and then|then|after that|afterwards)\b[,:]?\s+(?=(?:please\s+)?(?:{VERBS})\b)|\s*[;\n]\s*(?:\d+[.)]\s*|[-*]\s+)?(?=(?:please\s+)?(?:{VERBS})\b)", re.I)
-_LISTED = re.compile(rf"\s*(?:,\s*(?:and\s+)?|\.\s+)(?=(?:{VERBS})\s+\S)", re.I)
-_AND = re.compile(rf"\s+and\s+(?=(?:{VERBS})\s+(?:a|an|the|it|them|this|that|my|me|all|both|in|into|as|to|down|short|\d)\b)", re.I)
-_AFTER_OPENING = re.compile(r"\s*,?\s+and\s+(?=(?:write|type|draw|click|press|work out|calculate)\b)", re.I)
+_LISTED = re.compile(rf"\s*(?:,\s*(?:and\s+)?|\.\s+)(?=(?:{VERBS})\s+\S|go back\b)", re.I)
+_AND = re.compile(rf"\s+and\s+(?=(?:{VERBS})\s+(?:a|an|the|it|them|this|that|my|me|all|both|in|into|as|to|down|short|for|its|how|what|\d)\b|go back\b)", re.I)
+_AFTER_OPENING = re.compile(r"\s*,?\s+and\s+(?=(?:write|type|draw|click|press|work out|calculate|search|scroll|find)\b)", re.I)
 _OPENS = re.compile(r"^(?:please\s+)?(?:open|switch|go to)\b[^,]*$", re.I)
 _QUOTED = re.compile(r"\"[^\"]*\"|“[^”]*”|(?<!\w)'[^'\n]*'(?!\w)")
 _EXACT = re.compile(r"\b(?:write|type)(?: the (?:sentence|text|words?))?(?: in it)?:\s*", re.I)
 MOST = 10
+SITE = (r"(?:(?:https?://|www\.)\S+?|[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|io|gov|edu|dev|app|ai|co|shop|store|info|wiki|uk|de|fr|es|nl|eu|ch|at|ca|au|in|jp|br|se|no|dk|pl)(?:/\S*?)?)")
+_COMPARE = re.compile(rf"(?:please )?compare (?:the )?(?:pages? |sites? )?(?P<a>{SITE})(?:,| and| with| to) (?P<b>{SITE})(?P<rest>(?:[\s,;]|\.(?=\s|$)).*)?", re.I | re.S)
 
 
 def split(text: str) -> list[str]:
     """The parts of a task, in order. Words that are to be written are never split."""
     text = ENDING.sub("", text.strip())
     text = re.sub(r"^\s*(?:\d+[.)]|[-*])\s+", "", text)
+    if match := _COMPARE.fullmatch(text):  # one page after the other, and only then the question
+        rest = (match["rest"] or "").strip(" ,.;")
+        writes = re.match(r"(?:and |then )*(?=(?:write|type)\b)", rest, re.I)
+        return [f"open {match['a']}", f"open {match['b']}", *(split(rest[writes.end():]) if writes else [f"compare the two pages {rest}".strip()])]
     kept: list[str] = []
 
     def keep(match: re.Match) -> str:
@@ -65,7 +71,7 @@ _FOLDER_LAST = re.compile(rf"(?:please )?(?:make|create)(?: me)? an? (?:new )?fo
 _TIDY = re.compile(rf"(?:please )?(?:sort|tidy(?: up)?|organi[sz]e|clean up) (?:all )?(?:the )?(?:files )?(?:in |on )?{_PLACE}(?: into folders)?(?: by (?P<by>type|kind|month|date))?[.!]?", re.I)
 _WALLPAPER = re.compile(r"(?:please )?(?:set|use|make|put) (?:it|this|that|(?:the|my|this|that) (?:picture|drawing|image)) (?:as |to be )?(?:my |the )?(?:new )?(?:desktop )?(?:wallpaper|background)[.!]?", re.I)
 _LOOK_UP = re.compile(r"(?:please )?(?:look up|search (?:for )?|read about|find out about) (?P<words>.+?)(?: (?:on|in) wikipedia)?[.!?]?", re.I)
-_ADDRESS = re.compile(r"(?:please )?(?P<how>open|read|go to|show me)(?: the)?(?: page| website| site)? (?P<url>(?:https?://|www\.)\S+?|[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|io|gov|edu)(?:/\S*)?)[.!]?", re.I)
+_ADDRESS = re.compile(rf"(?:please )?(?P<how>open|read|go to|show me|visit)(?: the)?(?: page| website| site)? (?P<url>{SITE})(?: in (?:the |my |a )?(?:web )?browser)?[.!]?", re.I)
 _SAVE = re.compile(rf"(?:please )?save (?:it|this|that|the (?:text|note|list|poem|summary))(?: to a file)?(?: (?:on|in) (?P<before>my desktop|the desktop|my documents|documents|my downloads))? (?:as|called|named) {_NAME}(?: (?:on|in|to) {_PLACE})?[.!]?", re.I)
 _WORDS = re.compile(r"(?:please )?(?:write|type)(?::\s*(?P<all>.+)| (?:the (?:sentence|text|words?)):\s*(?P<named>.+)| (?P<quoted>\"[^\"]+\"|“[^”]+”|'[^']+')| (?P<one>[A-Z][\w!?]*))", re.S)
 

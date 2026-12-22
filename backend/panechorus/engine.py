@@ -299,6 +299,7 @@ class Task:
     led: bool = False  # a higher-ranked agent told it something
     stuck: bool = False  # the short way did not work for this part, so the model looks at the screen
     facts: list[str] = field(default_factory=list)  # what it looked up or read
+    searched: str = ""  # what it last looked for on a website
     links: set[str] = field(default_factory=set)  # addresses on the pages that it read
     made: set[str] = field(default_factory=set)  # files of its own
     words: str = ""  # the last text that it wrote, as it is

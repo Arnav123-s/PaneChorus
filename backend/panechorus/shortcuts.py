@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from . import drawing, parts, providers
+from . import drawing, parts, providers, surfing
 from .actions import InvalidAction
 from .toolbox import ABOUT_FILES, picture_name
 
@@ -72,8 +72,8 @@ WANTS_CODE = re.compile(r"\b(code|script|program|function|python|javascript|java
 async def compose(engine: Any, task: Any, part: str) -> str:
     """One short question instead of the whole screen: what is the text?"""
     question = f"Write this: {WRITES.sub('', PLACE.sub('', part)).strip(' .:') or part}"
-    if task.facts:
-        question = f"<facts>\n{task.facts[-1][:2500]}\n</facts>\n\n{question}\nUse only the facts above."
+    if facts := surfing.facts_for(task, part):
+        question = f"<facts>\n{facts}\n</facts>\n\n{question}\nUse only the facts above."
     # Now and then a small model repeats itself without end. A short text must not take minutes then.
     writer = {**task.agent, "maxTokens": 1500 if LONG.search(part) else 350}
     text, missing = "", []
@@ -133,6 +133,8 @@ async def next_step(engine: Any, task: Any) -> tuple[dict, bool] | None:
         return {"action": "open_app", "target": app}, True
     if not providers.is_local(task.agent):
         return None
+    if task.agent["permissions"].get("virtualInput") and task.mode != "guide" and (step := await surfing.next_step(engine, task)):
+        return step
     if command := given_command(part):
         return {"action": "run_command", "target": command}, True
     if (match := ONE_WINDOW_ONLY.fullmatch(part.rstrip("."))) and not MORE_WORK.search(match[1]):
