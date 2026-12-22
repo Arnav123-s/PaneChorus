@@ -262,12 +262,15 @@ def test_pet_follows_the_mouse_lets_clicks_through_and_opens_its_card(style):
 
 
 USERS_WINDOW = """
-import sys, tkinter as tk
+import os, sys, tkinter as tk
 root = tk.Tk(); root.title("My own work"); root.geometry("500x300+20+420")
 root.attributes("-topmost", True); root.after(4000, lambda: root.attributes("-topmost", False))  # not behind a console
 box = tk.Text(root); box.pack(); box.focus_force()
 def save():
-    open(sys.argv[1], "w").write(box.get("1.0", "end-1c")); root.after(50, save)
+    root.after(50, save)
+    with open(sys.argv[1] + "~", "w") as new: new.write(box.get("1.0", "end-1c"))
+    try: os.replace(sys.argv[1] + "~", sys.argv[1])  # in one go, or whoever reads it just now finds it empty
+    except PermissionError: pass  # somebody reads it, so next time
 save(); root.mainloop()
 """
 

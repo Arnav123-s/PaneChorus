@@ -196,11 +196,14 @@ def story(tasks: list[dict]) -> str:
 
 
 MY_WINDOW = """
-import sys, tkinter as tk
+import os, sys, tkinter as tk
 root = tk.Tk(); root.title("My own work"); root.geometry("1090x290+15+655"); root.attributes("-topmost", True)
 box = tk.Text(root, font=("Segoe UI", 17), wrap="word", padx=14, pady=10); box.pack(fill="both", expand=True); box.focus_force()
 def save():
-    open(sys.argv[1], "w").write(box.get("1.0", "end-1c")); root.after(100, save)
+    root.after(100, save)
+    with open(sys.argv[1] + "~", "w") as new: new.write(box.get("1.0", "end-1c"))
+    try: os.replace(sys.argv[1] + "~", sys.argv[1])  # in one go, or whoever reads it just now finds it empty
+    except PermissionError: pass  # somebody reads it, so next time
 save(); root.mainloop()
 """
 MY_TEXT = (

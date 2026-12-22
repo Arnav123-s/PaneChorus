@@ -41,10 +41,12 @@ WITH_TK = next(
     if os.path.exists(p) and not subprocess.run([p, "-c", "import tkinter"], capture_output=True).returncode
 )
 USER_APP = """
-import tkinter
+import os, tkinter
 root = tkinter.Tk(); root.title("Letter by the user"); root.geometry("420x260+1150+80")
 box = tkinter.Text(root); box.pack(); box.focus_force()
-def changed(_=None): open({path!r}, "w").write(box.get("1.0", "end-1c"))
+def changed(_=None):
+    with open({path!r} + "~", "w") as new: new.write(box.get("1.0", "end-1c"))
+    os.replace({path!r} + "~", {path!r})  # in one go, or whoever reads it just now finds it empty
 box.bind("<KeyRelease>", changed); changed(); root.mainloop()
 """
 
