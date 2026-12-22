@@ -69,7 +69,7 @@ PaneChorus offers three local models and downloads the one you choose: Light (`q
 
 New models need no update of PaneChorus: “default” follows your plan, and the model field lists what your API service offers at that moment. If a new version of one of these programs drops an option that keeps it from acting by itself, PaneChorus says so and does not use it without that option.
 
-**From other AI apps:** Codex, Claude Desktop, Claude Code, Gemini CLI, Copilot CLI and other apps that can start local MCP servers can hand tasks to your agents. Switch it on under **Help and status** and copy the line shown there. It is off by default, and these apps can never approve a risky step.
+**From other AI apps:** Codex, Claude Desktop, Claude Code, Cursor, Gemini CLI, Copilot CLI and other apps that can start local MCP servers can hand tasks to your agents. Switch it on under **Help and status** and copy the line shown there. It is off by default, and these apps can never approve a risky step.
 
 ## Safety
 

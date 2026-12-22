@@ -55,14 +55,14 @@ export function SystemView({ state, run }: { state: StudioState; run: Run }) {
       >
         <div className="space-y-2 text-sm text-slate-600 dark:text-slate-300">
           <p>
-            Claude Desktop and other apps that can start local MCP servers can give tasks to your agents. They cannot approve anything:
+            Claude Desktop, Cursor and other apps that can start local MCP servers can give tasks to your agents. They cannot approve anything:
             risky steps still wait for you here. Any app on this computer under your user account can use this while it is on.
           </p>
           {state.settings.allowOtherApps && (
             <>
               <p><b>Codex, Claude Code, Gemini or Copilot:</b> type one line in a terminal, then restart the app.</p>
               {others.map((line) => <Command key={line} text={line} />)}
-              <p className="pt-2"><b>Claude Desktop:</b> Settings, Developer, Edit Config. Add this, then restart it.</p>
+              <p className="pt-2"><b>Claude Desktop:</b> Settings, Developer, Edit Config. <b>Cursor:</b> the file .cursor/mcp.json in your user folder. Add this, then restart it.</p>
               <pre className="overflow-x-auto rounded-lg bg-slate-100 dark:bg-slate-800 px-3 py-2 select-all">
                 {JSON.stringify({ mcpServers: { panechorus: { command: state.mcpCommand[0], args: state.mcpCommand.slice(1) } } }, null, 2)}
               </pre>
