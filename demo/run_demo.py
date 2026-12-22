@@ -100,7 +100,7 @@ def arrange_windows(stop: threading.Event) -> None:
     slot = 0
     while not stop.is_set():
         for handle, title, kind in top_windows():
-            if handle in seen or not title or title.startswith("PaneChorus"):
+            if handle in seen or not title or title.startswith(("PaneChorus", "My own work")):
                 continue
             seen.add(handle)
             width, height = (780, 460) if kind == "Notepad" else (560, 460)
@@ -188,7 +188,7 @@ def story(tasks: list[dict]) -> str:
 
 MY_WINDOW = """
 import sys, tkinter as tk
-root = tk.Tk(); root.title("My own work"); root.geometry("1090x290+15+655")
+root = tk.Tk(); root.title("My own work"); root.geometry("1090x290+15+655"); root.attributes("-topmost", True)
 box = tk.Text(root, font=("Segoe UI", 17), wrap="word", padx=14, pady=10); box.pack(fill="both", expand=True); box.focus_force()
 def save():
     open(sys.argv[1], "w").write(box.get("1.0", "end-1c")); root.after(100, save)
@@ -386,7 +386,7 @@ class Demo:
         subprocess.Popen(["explorer.exe", str(target.parent)])
         task = f"Run this PowerShell command: Remove-Item '{target}'"
         card = self.page.get_by_label("Waiting for you")
-
+        self.go("Live Studio")
         self.say("5. Safety: an agent wants to delete a real file on the desktop. It has to ask first.")
         self.give("Qwen", task)
         expect(card.get_by_text("Approval needed")).to_be_visible(timeout=120_000)

@@ -1,6 +1,7 @@
 """Real desktop tests: real Notepad, real UI Automation, real PowerShell. Windows only."""
 
 import asyncio
+import contextlib
 import io
 import os
 import subprocess
@@ -346,20 +347,36 @@ def close_settings():
     time.sleep(1)
 
 
-def test_settings_opens_wherever_windows_shows_it(desktop):
+def test_settings_opens_wherever_windows_shows_it(desktop, monkeypatch):
+    def by_hand():
+        os.startfile("ms-settings:")
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline and not shown_by_windows("Settings")[0]:
+            time.sleep(0.3)
+
+    def by_us():
+        try:
+            desktop.open_app("settings")
+        except DesktopError:
+            pass
+
+    def by_us_without_guard():
+        with monkeypatch.context() as patch:
+            patch.setattr(windows_module, "_user_keeps_focus", lambda *_args, **_more: contextlib.nullcontext())
+            by_us()
+
     try:
         assert desktop.open_app("settings").process == "systemsettings.exe"
     except DesktopError as exc:
         # Only excused where Windows does not show Settings when it is opened by hand either.
-        ours = shown_by_windows("Settings")
-        close_settings()
-        os.startfile("ms-settings:")
-        deadline, shown, found = time.monotonic() + 12, False, []
-        while not shown and time.monotonic() < deadline:
-            time.sleep(0.3)
-            shown, found = shown_by_windows("Settings")
-        assert not shown, f"{exc} Ours: {ours}. Opened by hand: {found}"
-        warnings.warn(f"Windows does not show Settings on this machine, not even when opened by hand: {found}", stacklevel=1)
+        # The rest is there to tell the possible causes apart.
+        tries = [("first, by us", *shown_by_windows("Settings"))]
+        for way in (by_us, by_us_without_guard, by_hand, by_us, by_hand):
+            close_settings()
+            way()
+            tries.append((way.__name__, *shown_by_windows("Settings")))
+        assert not any(shown for _way, shown, _found in tries), f"{exc}\n" + "\n".join(map(str, tries))
+        warnings.warn(f"Windows does not show Settings on this machine, not even when opened by hand: {tries}", stacklevel=1)
     finally:
         close_settings()
 
