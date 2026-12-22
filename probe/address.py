@@ -39,22 +39,15 @@ def twice(c, url): c.SetFocus(); time.sleep(.15); c.SetFocus(); put(c, url); saw
 def told_first(c, url): tell(w.WM_ACTIVATE, 1); tell(w.WM_SETFOCUS, 0); c.SetFocus(); time.sleep(.1); saw = [focused(c)]; put(c, url); return saw + [focused(c)]
 def told_again(c, url): c.SetFocus(); time.sleep(.15); put(c, url); tell(w.WM_ACTIVATE, 1); tell(w.WM_SETFOCUS, 0); saw = [focused(c)]; c.SetFocus(); time.sleep(.05); return saw + [focused(c)]
 pid = w._pid(h)
-for round_ in range(4):
-    for way in (once, twice, told_first, told_again):
-        good, notes = 0, []
-        for n in range(4):
-            links = [c for c in d._page(h).GetChildren()]; url = f"{shop}/search?q={way.__name__}{round_}{n}&sort=size"
-            try:
-                d.open_url  # the page itself has the focus, on its first link, like after a click
-                s = d.snapshot(h, "p"); link = next(d._controls["p"][1][e.index] for e in s.elements if e.type == "Hyperlink")
-                with w._user_keeps_focus(lambda f: w._pid(f) == pid, linger=0.3): link.SetFocus()
-                time.sleep(.3); fronts.clear(); was = d._face(h)
-                with w._user_keeps_focus(lambda f: w._pid(f) == pid, linger=0.2):
-                    c = bar(); saw = way(c, url); keys(); d._loaded(h, was, 2.5)
-                    if w._front() != h: tell(w.WM_KILLFOCUS, 0); tell(w.WM_ACTIVATE, 0)
-                right = (d._face(h) or ("", "", ""))[2] == url; good += right; notes.append((right, *saw, sum(1 for f in fronts if f and w._pid(f) == pid)))
-                if not right: notes.append(d._face(h)[0][:30]); d.open_url
-                if not right and "item" in d._face(h)[2]: d.press_keys(h, "alt+left")
-            except Exception as e: notes.append(repr(e)[:160])
-        print(round_, way.__name__, "right", good, "of 4 | (right, focused before, focused at Enter, times in front)", notes, flush=True)
+for n in range(24):
+    try:
+        d.open_url(shop, frozenset(), h); s = d.snapshot(h, "p"); f = {e.name: d._controls["p"][1][e.index] for e in s.elements}; field = f["Search"]
+        with w._user_keeps_focus(lambda x: w._pid(x) == pid, linger=0.3): f["Note"].SetFocus()
+        time.sleep(.2); d.write_text("p", next(e.index for e in s.elements if e.name == "Search"), f"kite{n}"); fronts.clear(); was = d._face(h)
+        with w._user_keeps_focus(lambda x: w._pid(x) == pid, linger=0.2):
+            if n % 3: field.SetFocus(); time.sleep(.15 if n % 3 == 1 else 0)
+            tell(w.WM_ACTIVATE, 1); tell(w.WM_SETFOCUS, 0); saw = focused(field), focused(f["Note"]); keys(); d._loaded(h, was, 2.0)
+            if w._front() != h: tell(w.WM_KILLFOCUS, 0); tell(w.WM_ACTIVATE, 0)
+        print("page", ("no SetFocus", "SetFocus, wait", "SetFocus")[n % 3], "right", d._face(h)[0].startswith(f"kite{n} "), "| field, note focused at Enter", saw, "in front", sum(1 for x in fronts if x and w._pid(x) == pid), flush=True)
+    except Exception as e: print("page right Error", repr(e)[:200], flush=True)
 mine.kill()

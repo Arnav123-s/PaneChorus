@@ -664,7 +664,7 @@ class WindowsDesktop:
             self._wrote.pop(handle, None)
         return went
 
-    def _enter_by_keys(self, handle: int, field: auto.Control | None = None) -> bool:
+    def _enter_by_keys(self, handle: int, field: auto.Control | None = None, bar: auto.Control | None = None) -> bool:
         """A browser drops keys while it is not the active window. So it is told that it is, and only it: the user's window stays active."""
         was, window, answer = self._face(handle), wintypes.HWND(handle), ctypes.c_size_t()
 
@@ -677,6 +677,8 @@ class WindowsDesktop:
                 time.sleep(0.15)
             tell(WM_ACTIVATE, 1)  # so only after that. It goes on in the field that had the focus last
             tell(WM_SETFOCUS, 0)
+            if bar and not bar.HasKeyboardFocus:
+                return False  # Enter would go to whatever has it on the page, such as a link
             for message, value in ((WM_KEYDOWN, VK_RETURN), (WM_CHAR, 13), (WM_KEYUP, VK_RETURN)):
                 user32.PostMessageW(window, message, value, 0x001C0001 if message != WM_KEYUP else 0xC01C0001)
             return self._loaded(handle, was, 2.5)
@@ -736,7 +738,7 @@ class WindowsDesktop:
                             for _ in range(3):
                                 control.SetFocus()
                                 control.GetPattern(auto.PatternId.ValuePattern).SetValue(url, waitTime=0.15)
-                                if self._enter_by_keys(handle) or (self._face(handle) or ("", "", ""))[2].rstrip("/") == url.rstrip("/"):
+                                if self._enter_by_keys(handle, bar=control) or (self._face(handle) or ("", "", ""))[2].rstrip("/") == url.rstrip("/"):
                                     return True
                         return False
                     if control.ControlTypeName != "DocumentControl":
