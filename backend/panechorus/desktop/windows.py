@@ -390,7 +390,8 @@ class WindowsDesktop:
         elements: list[Element] = []
         controls: dict[int, auto.Control] = {}
         stack, visited, truncated = [root], 0, False
-        away = bool(user32.IsIconic(wintypes.HWND(handle))) or _cloaked(handle)  # minimized or on another desktop: all counts as off screen, yet still works
+        # Minimized or on another desktop: everything counts as off screen, yet still works.
+        away = bool(user32.IsIconic(wintypes.HWND(handle))) or _cloaked(handle) or bool(self.rooms and self.rooms.has(handle)) or bool(root.IsOffscreen)
         while stack:
             control = stack.pop()
             visited += 1

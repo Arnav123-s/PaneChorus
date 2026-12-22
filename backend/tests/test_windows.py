@@ -44,7 +44,24 @@ def notepad(desktop):
 
 def editor(desktop, window, owner="t"):
     shot = desktop.snapshot(window.handle, owner)
-    return next(e for e in shot.elements if e.type in ("Edit", "Document"))
+    found = next((e for e in shot.elements if e.type in ("Edit", "Document")), None)
+    assert found, f"No text field. PaneChorus sees {[(e.type, e.name) for e in shot.elements]}. Windows has {tree(window.handle)}"
+    return found
+
+
+def tree(handle):
+    """What Windows tells about a window, for when a test fails."""
+    from panechorus.desktop import windows
+
+    lines, stack = [f"cloaked {windows._cloaked(handle)}"], [windows.auto.ControlFromHandle(handle)]
+    while stack and len(lines) < 40:
+        control = stack.pop()
+        try:
+            lines.append(f"{control.ControlTypeName} {control.ClassName} {control.Name!r} off screen: {control.IsOffscreen}")
+            stack.extend(control.GetChildren())
+        except Exception as exc:
+            lines.append(repr(exc))
+    return lines
 
 
 def test_writes_into_real_notepad_and_reads_it_back(desktop, notepad):

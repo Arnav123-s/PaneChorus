@@ -641,6 +641,25 @@ async def test_text_of_a_teammate_that_finished_stays_too(make_engine, desktop, 
     await engine.close()
 
 
+async def test_a_field_that_is_missing_for_a_moment_is_looked_for_again(make_engine, desktop, until):
+    """Seen on Windows while a teammate wrote in it."""
+    engine, first = await shared_document(make_engine, desktop, until)
+    look, missed = desktop.snapshot, []
+
+    def snapshot(handle, owner):
+        shot = look(handle, owner)
+        if second.shared and second.runner and engine._writing.get(handle) and engine._writing[handle].locked() and not missed:
+            missed.append(shot)
+            return type(shot)(shot.window, [], False)
+        return shot
+
+    second = engine.start_task("agent-gemini", SHARED + "Me too")
+    desktop.snapshot = snapshot
+    await until(done(second))
+    assert missed and desktop.open[100]["elements"][0][2] == "Me too"
+    assert not any("gone" in s["result"] for s in second.steps)
+
+
 def test_a_shared_text_never_loses_a_part():
     def joined(value, mine, text, kind="Document", rect=(0, 0, 300, 200)):
         return _joined(Element(1, kind, "Text", value, rect=rect), mine, text)
