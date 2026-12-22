@@ -21,6 +21,8 @@ DRAWS = re.compile(r"^(?:please\s+)?(?:(?:draw|sketch|paint)\b|(?:make|create)\s
 OPENS = re.compile(r"(?:please\s+)?open\s+(?:the\s+|a\s+|an\s+|my\s+)?(.+?)(?:\s+app)?[.!]?", re.I)
 PLACE = re.compile(r"\s+(?:(?:down\s+)?in|into|on|to)\s+(?:the\s+|a\s+|my\s+|new\s+)*(?:notepad|wordpad|text editor|editor|document|note|window)\b", re.I)
 LONG = re.compile(r"\b(?:long|longer|detailed|essay|story|article|report|speech|chapter|pages?|\d{3,}[ -]words?)\b", re.I)
+TEXTS = re.compile(r"\b(?:lists?|letter|notes?|e?-?mail|message|invitation|poem|story|essay|article|report|speech|summary|sentences?|paragraphs?|recipe|plan|review|diary)\b", re.I)
+WORDS = re.compile(r"[^\W\d_]{2,}\W+[^\W\d_]{2,}")  # more than one word
 DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 
 WRITE_SYSTEM = (
@@ -94,6 +96,8 @@ async def compose(engine: Any, task: Any, part: str) -> str:
         answer = str(reply.data.get("text") or "").replace("\\n", "\n").strip()
         if not answer or (CODE.match(answer) and not WANTS_CODE.search(part)):
             continue
+        if TEXTS.search(part) and not WORDS.search(answer) and answer.lower() not in part.lower():
+            continue  # such as "1. ": it stopped before it began
         text, missing = answer, parts.left_out(part, answer) or ([] if facts else parts.off_topic(part, answer))
         if named and named.lower() not in answer.lower():
             missing = [*missing, named]
