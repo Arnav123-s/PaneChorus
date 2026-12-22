@@ -414,35 +414,35 @@ def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path
             subprocess.run(["taskkill", "/F", "/PID", str(pid.value)], capture_output=True, check=False)
 
 
-def test_two_agents_take_turns_with_the_same_document(desktop, notepad, tmp_path):
-    title = desktop._window(notepad.handle).title
+def test_two_agents_write_in_the_same_document_together(desktop, notepad, tmp_path):
     engine = Engine(Store(tmp_path / "home"), desktop, Overlay(), Script())
     desktop.windows = lambda: [desktop._window(notepad.handle)]  # so that its number is known
     desktop.user_window = lambda: 0
     engine.ask = Script(
         agent_a=[step("focus_window", "w1"), step("write_text", element=1, text="from a"), *[step("run_powershell", f"Get-Date -Day {n}") for n in range(1, 6)]],
-        agent_b=[step("focus_window", "w1")],
+        agent_b=[step("focus_window", "w1"), step("write_text", element=1, text="from b")],
     )
     base = engine.store.agents[0]
     engine.store.data["agents"] = [{**base, "id": f"agent-{x}", "name": x, "shortTag": x, "lastStatus": "ready"} for x in "ab"]
 
     async def work():
         first = engine.start_task("agent-a", "x", "co_work")
-        while first.window is None and first in engine.running():
+        while not (first.window and first.snapshot) and first in engine.running():
             await asyncio.sleep(0.02)
-        second, waited = engine.start_task("agent-b", "y", "co_work"), False
+        second, together = engine.start_task("agent-b", "y", "co_work"), False
         for _ in range(1200):
-            waited |= second.status == "waiting" and first in engine.running()
+            together |= first in engine.running() and bool(second.window)
             if not engine.running():
                 break
             await asyncio.sleep(0.02)
         await engine.close()
-        return first, second, waited
+        return first, second, together
 
-    first, second, waited = asyncio.run(work())
-    detail = [(t.status, t.summary, t.window, [(s["title"], s["result"]) for s in t.steps]) for t in (first, second)] + [title]
-    assert waited and first.status == second.status == "completed", detail
-    assert first.window.handle == second.window.handle == notepad.handle, detail
+    first, second, together = asyncio.run(work())
+    detail = [(t.status, t.summary, t.window, [(s["title"], s["result"]) for s in t.steps]) for t in (first, second)]
+    assert together and first.status == second.status == "completed", detail
+    text = next(e.value for e in desktop.snapshot(notepad.handle, "check").elements if e.type in ("Edit", "Document"))
+    assert sorted(text.split()) == ["a", "b", "from", "from"], (text, detail)
 
 
 def test_memory_check_answers(desktop):

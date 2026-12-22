@@ -59,6 +59,15 @@ LOCAL_SYSTEM = (
     .replace("[1] Edit", "Edit").replace('"element":1', '"element":"Edit \'Text Editor\'"')
 )
 
+SOLUTIONS = {
+    "together": "both of you work in this window now. The app adds each text below the other and never removes yours",
+    "own_window": "the other agent opens its own window for its part",
+}
+SOLVE_SYSTEM = (
+    "You are {name}, an agent on the user's PC. Another agent needs the window that you work in. You are colleagues: find the solution "
+    "that gets both tasks done soonest. Answer with the solution and a short friendly message to the other agent that says who does what."
+)
+
 CHAT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -199,6 +208,8 @@ class Task:
     inbox: list[str] = field(default_factory=list)
     messages: int = 0
     waiting_for: Task | None = None
+    shared: set[int] = field(default_factory=set)  # windows it works in together with other agents
+    parts: dict[tuple[int, str], str] = field(default_factory=dict)  # its own text in shared fields
     opened: set[int] = field(default_factory=set)  # windows it opened itself, which other agents leave alone
     others: set[int] = field(default_factory=set)  # windows of agents that worked at the same time and have finished
     may_borrow: bool = True  # False once the user kept their mouse and keyboard to themselves
@@ -239,6 +250,7 @@ class Engine:
         self._ui = ThreadPoolExecutor(max_workers=1, thread_name_prefix="uia")
         self._io = ThreadPoolExecutor(max_workers=8, thread_name_prefix="io")
         self._background: set[asyncio.Task] = set()
+        self._writing: dict[int, asyncio.Lock] = {}  # per window, so that no text gets lost between looking and writing
 
     # -- state for the UI -------------------------------------------------
     def state(self) -> dict:
@@ -539,13 +551,15 @@ class Engine:
                        if w.handle != mine and not self._private(w.handle, task) and not self._users(w.handle, task)]
             lines.append("<screen>")
             owners = [self._owner(w.handle, task) for w in windows]
-            names = [f"w{i}={w.title[:70]!r} ({w.process}{f', in use by {o.name}: you get it afterwards' if o else ''})"
+            names = [f"w{i}={w.title[:70]!r} ({w.process}{f', in use by {o.name}: focus it to work it out together' if o else ''})"
                      for i, (w, o) in enumerate(zip(windows, owners), 1)]
             lines.append("Other windows: " + ("; ".join(names) or "none"))
             if task.window:
                 try:
                     task.snapshot = await self._on_ui(self.desktop.snapshot, task.window.handle, task.id)
                     task.window = task.snapshot.window
+                    if task.window.handle in task.shared:
+                        lines.append("Other agents write in this window too. Write only your own part: the app puts it below theirs and keeps theirs.")
                     lines.append(f"You are working in {task.window.title!r}. Elements:")
                     task.labels = labels_of(task.snapshot.elements)
                     if providers.is_local(task.agent):
@@ -651,7 +665,10 @@ class Engine:
 
         risk = self._risk(task, action, element)
         no_effect = ""
-        if action.action == "write_text" and _plain(element.value) == _plain(action.text) != "":
+        shared = task.window is not None and task.window.handle in task.shared
+        if action.action == "write_text" and (
+            _plain(element.value) == _plain(action.text) != "" or (shared and _plain(action.text) and task.last_text == _plain(action.text) in _plain(element.value))
+        ):
             no_effect = "It already contains exactly this text. Do not write it again."
         elif action.action == "run_powershell" and risk is not SAFE and action.target in task.commands:
             no_effect = "This command already ran, see above. Do not run it again."
@@ -738,9 +755,10 @@ class Engine:
         )
         if risk is SAFE and action.action == "write_text" and element:
             existing = element.value.strip()
-            left, top, _right, bottom = element.rect
-            large = bottom - top >= 60 or left < -30_000 or bottom <= top  # a text area, or minimized so that we cannot tell
-            matters = element.type == "Document" or len(existing) > 40 or "\n" in existing or large
+            large = _takes_much_text(element)
+            matters = len(existing) > 40 or "\n" in existing or large
+            if large and task.window and task.window.handle in task.shared:
+                return SAFE  # adds to the text, see _write
             if existing and matters and _plain(existing) not in task.written:
                 return Risk("file_delete", "This replaces text that the agent did not write.")
         return risk
@@ -755,7 +773,7 @@ class Engine:
             else:
                 opened = await self.in_background(self.desktop.open_url, action.target, agents)
             # Some apps reuse a window they already have.
-            await self._take_turns(task, opened)
+            await self._solve_clash(task, opened, reused=True)
             task.window = opened
             task.opened.add(opened.handle)
             task.apps[opened.handle] = action.target.strip().lower()
@@ -769,7 +787,7 @@ class Engine:
             chosen = windows[int(match[1]) - 1]
             if self._private(chosen.handle, task):
                 raise DesktopError("Another agent is using that window.")
-            await self._take_turns(task, chosen)
+            await self._solve_clash(task, chosen)
             if self._users(chosen.handle, task):
                 raise DesktopError("The user is working in that window. Open your own.")
             task.window = chosen
@@ -791,10 +809,7 @@ class Engine:
                 OVERRIDE_PX[policy["overrideSensitivity"]], borrow,
             )
         if kind == "write_text":
-            result = await self._on_ui(self.desktop.write_text, task.id, action.element, action.text, borrow)
-            task.last_text = _plain(action.text)
-            task.written.add(task.last_text)
-            return result
+            return await self._write(task, action, borrow)
         if kind == "press_keys":
             return await self._on_ui(self.desktop.press_keys, task.window.handle, action.target, borrow)
         raise DesktopError(f"Unsupported action {kind}.")
@@ -807,6 +822,9 @@ class Engine:
         rect = element.rect if element else (task.window.rect if task.window else None)
         if rect and rect[2] > rect[0]:
             behind = task.window.handle if task.window and not guide else 0
+            if behind in task.shared:  # next to the cursors of the others, not on top of them
+                place = [t.id for t in self.running() if t.window and t.window.handle == behind].index(task.id)
+                rect = (rect[0] + 110 * place, rect[1], rect[2] + 110 * place, rect[3])
             self.overlay.show(task.id, task.tag, task.agent["cursorColor"], rect, guide and element is not None, behind)
 
     def _add_step(self, task: Task, action: Action, risk: Risk, status: str, result: str, element: Element | None = None) -> dict:
@@ -967,13 +985,29 @@ class Engine:
         })
         self.on_change()
 
-    async def _take_turns(self, task: Task, window: Window) -> None:
-        """Two agents need the same window: the second says so, waits, and goes on when it is free."""
-        talk = lambda a, b: all(t.agent["permissions"].get("messageAgents", True) for t in (a, b))  # noqa: E731
+    async def _solve_clash(self, task: Task, window: Window, reused: bool = False) -> None:
+        """Two agents need the same window: they agree on a solution. Waiting is the last one."""
         deadline = time.monotonic() + WAIT_FOR_WINDOW
         told = None
         try:
-            while owner := self._owner(window.handle, task):
+            while window.handle not in task.shared and (owner := self._owner(window.handle, task)):
+                talk = all(t.agent["permissions"].get("messageAgents", True) for t in (task, owner))
+                if owner is not told:
+                    told = owner
+                    task.status = "waiting"
+                    options = self._solutions(task, owner, window, reused) if talk else ["after_me"]
+                    if options != ["after_me"]:
+                        solution, message = await self._agree(task, owner, window, options)
+                        if solution == "together":
+                            task.shared.add(window.handle)
+                            owner.shared.add(window.handle)
+                            return
+                        if solution == "own_window":
+                            raise DesktopError(f"{owner.name} works in that window and says: {message} Open your own window for your part.")
+                    elif talk:
+                        self._deliver(task, owner, f"I need the window '{window.title}' that you are using. I will go on there when you are done.", True)
+                    self.on_change()
+                    continue  # the owner may have finished meanwhile
                 ahead: Task | None = owner
                 while ahead:
                     if ahead is task:
@@ -981,20 +1015,76 @@ class Engine:
                     ahead = ahead.waiting_for
                 if time.monotonic() > deadline:
                     raise DesktopError(f"{owner.name} is still using that window. Find another way.")
-                if owner is not told:
-                    if talk(task, owner):
-                        self._deliver(task, owner, f"I need the window '{window.title}' that you are using. I will wait until you are done.", True)
-                    told = task.waiting_for = owner
-                    task.status = "waiting"
-                    self.on_change()
+                task.waiting_for = owner
                 await asyncio.sleep(0.1)
-            if told and talk(told, task):
-                self._deliver(told, task, f"I am done with '{window.title}'. It is yours.", True)
+            if task.waiting_for and all(t.agent["permissions"].get("messageAgents", True) for t in (task, task.waiting_for)):
+                self._deliver(task.waiting_for, task, f"I am done with '{window.title}'. It is yours.", True)
         finally:
             task.waiting_for = None
             if task.status == "waiting":
                 task.status = "acting"
                 self.on_change()
+
+    @staticmethod
+    def _solutions(task: Task, owner: Task, window: Window, reused: bool) -> list[str]:
+        """What can work here. Clicks of two agents would get mixed up, but two texts fit in one document."""
+        elements = owner.snapshot.elements if owner.snapshot and owner.window and owner.window.handle == window.handle else []
+        found = ["together"] if any(_takes_much_text(e) for e in elements) else []
+        words = set(re.findall(r"[a-z0-9]{4,}", window.title.lower())) & set(re.findall(r"[a-z0-9]{4,}", task.text.lower()))
+        if not reused and not words - set(APPS):  # the task is not about exactly this window
+            found.append("own_window")
+        return found or ["after_me"]
+
+    async def _agree(self, task: Task, owner: Task, window: Window, options: list[str]) -> tuple[str, str]:
+        """The agent that asks says what it wants to do. The model of the other one answers."""
+        self._deliver(task, owner, f"I need '{window.title}' too, for this: {task.text[:300]} How do we both get it done?", True)
+        self.on_change()
+        question = "\n".join([
+            f"Your task: {owner.text}", *(f"You did: {did}" for did in owner.did[-4:]), f"The window: {window.title}",
+            f"{task.name} asks: I need this window too, for this: {task.text}", "", "Possible solutions:",
+            *(f"- {name}: {SOLUTIONS[name]}" for name in options),
+        ])
+        schema = {
+            "type": "object",
+            "properties": {"solution": {"type": "string", "enum": options}, "message": {"type": "string", "description": "One or two short sentences."}},
+            "required": ["solution", "message"], "additionalProperties": False,
+        }
+        solution, message, automatic = options[0], "", False
+        try:
+            if owner.agent.get("paused"):
+                raise InvalidAction("paused")  # it stands still, so the app answers for it
+            reply = await self.ask(owner.agent, SOLVE_SYSTEM.format(name=owner.name), question, schema, None)
+            owner.tokens += reply.tokens
+            if reply.data.get("solution") in options:
+                solution, message = reply.data["solution"], str(reply.data.get("message") or "").strip()[:500]
+        except (providers.ProviderError, InvalidAction):
+            pass  # no answer is no reason to stand still
+        if not message:
+            automatic, message = True, {
+                "together": "Let us both work in it. Your text goes below mine.", "own_window": "I still need this one. Can you do your part in another window?",
+            }[solution]
+        self._deliver(owner, task, message, automatic)
+        return solution, message
+
+    async def _write(self, task: Task, action: Action, borrow: bool) -> str:
+        handle = task.window.handle
+        async with self._writing.setdefault(handle, asyncio.Lock()):
+            index, text, mine = action.element, action.text, action.text
+            element = self._element(task, action)
+            key = (handle, f"{element.type} {element.name}" if element else "")
+            if handle in task.shared and element:
+                # Look again: a teammate may have written since the agent last looked.
+                task.snapshot = await self._on_ui(self.desktop.snapshot, handle, task.id)
+                now = next((e for e in task.snapshot.elements if (e.type, e.name) == (element.type, element.name)), None)
+                if not now:
+                    raise DesktopError("That field is gone.")
+                index = now.index
+                text, mine = _joined(now, task.parts.get(key, ""), action.text)
+            result = await self._on_ui(self.desktop.write_text, task.id, index, text, borrow)
+            task.parts[key] = mine
+        task.last_text = _plain(action.text)
+        task.written |= {task.last_text, _plain(text)}
+        return result + (" The text of the other agents is still there." if text != action.text else "")
 
     # -- chats ------------------------------------------------------------
     def save_chat(self, chat_id: str, name: str, members: list[str]) -> dict:
@@ -1119,6 +1209,29 @@ class Engine:
 
     async def check_all(self) -> None:
         await asyncio.gather(*(self.check_agent(a["id"]) for a in list(self.store.agents)), return_exceptions=True)
+
+
+def _takes_much_text(element: Element) -> bool:
+    """A document or text area, not a field for one line. Minimized windows do not tell, so then the answer is yes."""
+    left, top, _right, bottom = element.rect
+    return element.type == "Document" or (element.type == "Edit" and (bottom - top >= 60 or left < -30_000 or bottom <= top))
+
+
+def _joined(field_now: Element, mine: str, text: str) -> tuple[str, str]:
+    """The text for a field that agents share, and which part of it is this agent's own. Nothing of the others is lost."""
+    before = field_now.value.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    rest = before.replace(mine, "", 1).strip("\n") if mine else before
+    if not rest.strip():
+        return text, text
+    if not _takes_much_text(field_now):
+        raise DesktopError("Another agent uses that field. Use a different one.")
+    if len(before) >= 20_000:
+        raise DesktopError("That document is too long to work in together. Open your own window.")
+    if _plain(rest) in _plain(text):
+        return text, text.replace(rest, "", 1).strip("\n") or text
+    if mine and mine in before:
+        return before.replace(mine, text, 1), text
+    return f"{before}\n{text}", text
 
 
 def _plain(text: str) -> str:

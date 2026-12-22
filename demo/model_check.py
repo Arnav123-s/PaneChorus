@@ -1,6 +1,7 @@
 """Do real local models finish everyday tasks? Quick to run, because only the desktop is simulated.
 
 Needs Ollama with the models named below: python demo/model_check.py [Qwen|Llama] [part/parts]
+With "together", both models work in one document at the same time.
 """
 
 from __future__ import annotations
@@ -91,6 +92,32 @@ async def run(folder: Path, name: str, text: str, mode: str, good) -> bool:
     return passed
 
 
+async def together(folder: Path, names: list[str]) -> bool:
+    """Two real models need the same document at the same time. Do they agree, and is the text of both in it?"""
+    store = Store(folder)
+    base = next(a for a in store.agents if a["id"] == "agent-ollama")
+    store.data["agents"] = [{**base, "id": f"agent-{n}", "name": n, "shortTag": n, "model": MODELS[n], "lastStatus": "ready"} for n in names]
+    desk = Desk()
+    desk.add("shared-notes.txt - Notepad", "notepad.exe", [("Edit", "Text Editor", "")])
+    engine = Engine(store, desk, NullOverlay(), providers.ask)
+    started = time.monotonic()
+    tasks = []
+    for name, brings in zip(names, ("drinks", "cake")):
+        tasks.append(engine.start_task(f"agent-{name}", f"Switch to the window with shared-notes in its title, then write: {name} brings the {brings}"))
+        while tasks[0].window is None and tasks[0] in engine.running() and time.monotonic() - started < 100:
+            await asyncio.sleep(0.05)
+    while engine.running() and time.monotonic() - started < 240:
+        await asyncio.sleep(0.05)
+    await engine.close()
+    text = desk.open[100]["elements"][0][2]
+    said = [f"{m['senderName']}: {m['text']}" for m in store.data["messages"]]
+    passed = all(t.status == "completed" and f"{n} brings" in text for t, n in zip(tasks, names)) and len(said) == 2
+    print(f"{'PASS' if passed else 'FAIL'} {' and '.join(names)} in one document -> {[t.status for t in tasks]} in {time.monotonic() - started:.0f} s: {text!r}")
+    for line in said + [f"{t.name}: {s['title']} [{s['status']}] {s['result'][:110]}" for t in tasks for s in t.steps]:
+        print(f"     {line}")
+    return passed
+
+
 LIST, HELLO, POEM, SWITCH, RUN, CALC = (text for text, _mode, _good in CASES[:6])
 SAVE = "Open Notepad, write Hello, then open Calculator"
 BREAD, POEM_TEXT = "milk\neggs\nbread", "Together we stand, hand in hand,\nTeamwork builds a stronger land."
@@ -136,6 +163,12 @@ async def judge(name: str, states: list) -> None:
 
 async def main() -> None:
     os.environ.setdefault("PANECHORUS_HOME", tempfile.mkdtemp())
+    if "together" in sys.argv[1:]:
+        results = []
+        for names in (list(MODELS), list(MODELS)[::-1]):
+            with tempfile.TemporaryDirectory() as folder:
+                results.append(await together(Path(folder), names))
+        sys.exit(0 if all(results) else 1)
     names = [n for n in MODELS if n in sys.argv[1:]] or list(MODELS)
     part, parts = next((map(int, a.split("/")) for a in sys.argv[1:] if "/" in a), (1, 1))
     results = []

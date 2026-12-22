@@ -372,28 +372,28 @@ class Demo:
         subprocess.Popen(["notepad.exe", str(shared)])
         self.go("Live Studio")
         self.say("4. A document is open, and both agents need that same window.")
-        task = "Switch to the window with shared-notes in its title. Nothing else."
+        task = "Switch to the window with shared-notes in its title, then write: "
 
         def holds(task: dict) -> bool:
             return "shared-notes" in task["window"]
 
-        self.give("Qwen", "Switch to the window with shared-notes in its title, then write: I was here first")
-        # Paused as soon as it has the window, so that it keeps it for as long as we want to look.
+        self.give("Qwen", task + "Qwen brings the drinks")
+        # Paused as soon as it has the window, so that the two really need it at the same time.
         held = wait_for(lambda: holds(last_tasks(1)[0]) or last_tasks(1)[0]["status"] in DONE, 120) and holds(last_tasks(1)[0])
+        time.sleep(2)
         api("POST", f"/agents/{last_tasks(1)[0]['agentId']}/pause", {"paused": True})
-        self.give("Llama", task)
-        waited = held and wait_for(lambda: last_tasks(1)[0]["status"] == "waiting", 120)
-        self.say("The second agent does not grab it. It writes to the first one and waits.", 3)
-        self.go("Group Chat")
-        time.sleep(4)
+        self.give("Llama", task + "Llama brings the cake")
+        asked = held and wait_for(lambda: last_tasks(1)[0]["status"] == "waiting" or holds(last_tasks(1)[0]), 120)
         api("POST", "/agents/all/pause", {"paused": False})
-        got = wait_for(lambda: keep_input() or holds(last_tasks(1)[0]), 200)
-        wait_for(lambda: keep_input() or all(t["status"] in DONE for t in last_tasks(2)), 120)
+        self.say("The second agent does not grab it. They write to each other and find a solution.", 2)
+        self.go("Group Chat")
+        wait_for(lambda: keep_input() or all(t["status"] in DONE for t in last_tasks(2)), 240)
+        tasks = last_tasks(2)
         said = [f"{m['senderName']} to {m['to']}: {m['text']}" for m in api("GET", "/state")["messages"] if m.get("to")]
-        wrote = any("I was here first" in text for text in notepad_texts())
-        report("Agents that need the same window write to each other and take turns", bool(waited and got and wrote) and len(said) >= 2,
-               story(last_tasks(2)) + "\n" + "\n".join(said) + f"\nThe document contains the first agent's text: {wrote}")
-        self.say("The first agent wrote its text, and handed the window over.", 5)
+        both = [text for text in notepad_texts() if "brings the drinks" in text and "brings the cake" in text]
+        report("Agents that need the same document agree, and both write in it", bool(asked and both) and len(said) >= 2 and all(t["status"] == "completed" for t in tasks),
+               story(tasks) + "\n" + "\n".join(said) + f"\nThe document contains: {both or notepad_texts()}")
+        self.say("Both texts are in the document. Nobody waited for the other to finish.", 6)
         api("DELETE", "/chat")
 
     def approval(self) -> None:

@@ -4,8 +4,8 @@ import pytest
 
 from fakes import step
 from panechorus.actions import exact_schema
-from panechorus.desktop import DesktopError, Window
-from panechorus.engine import EngineError, Task, all_done, finished_question, given_command
+from panechorus.desktop import DesktopError, Element, Window
+from panechorus.engine import EngineError, Task, _joined, all_done, finished_question, given_command
 from panechorus.providers import ProviderError
 
 
@@ -85,17 +85,17 @@ async def test_permissions_are_enforced(make_engine, desktop, until):
     assert "Bank statement" not in engine.ask.prompts[0][1]
 
 
-async def test_agents_work_in_parallel_but_never_in_the_same_window_at_once(make_engine, desktop, until):
-    desktop.add("Shared", "notepad.exe", [("Document", "Text", "")])
+async def test_an_agent_waits_for_a_window_that_cannot_be_shared(make_engine, desktop, until):
+    desktop.add("Shared", "notepad.exe", [("Button", "Start", "")])
     engine = make_engine(
         agent_ollama=[step("focus_window", "w1"), step("run_powershell", "Stop-Service x")],
         agent_gemini=[step("focus_window", "w1")],
     )
     first = engine.start_task("agent-ollama", "a")
     await until(lambda: engine.approvals)
-    second = engine.start_task("agent-gemini", "b")
+    second = engine.start_task("agent-gemini", "press Start in Shared")
     await until(lambda: second.status == "waiting")
-    assert "'Shared' (notepad.exe, in use by Local Ollama: you get it afterwards)" in engine.ask.prompts[-1][1]
+    assert "'Shared' (notepad.exe, in use by Local Ollama: focus it to work it out together)" in engine.ask.prompts[-1][1]
     assert second.window is None
     with pytest.raises(EngineError):
         engine.start_task("agent-claude", "c", "control")
@@ -288,6 +288,7 @@ async def test_one_agent_can_be_paused_while_others_go_on(make_engine, desktop, 
 
 async def test_agents_message_each_other_and_take_turns_when_they_clash(make_engine, desktop, until):
     desktop.single_window = "settings"
+    desktop.add("Settings", "settings.exe", [("Button", "Sound", "")])
     engine = make_engine(
         agent_ollama=[step("open_app", "settings"), step("run_powershell", "Stop-Service x"), step("message_agent", "gemini", text="Almost done.")],
         agent_gemini=[step("open_app", "settings")],
@@ -304,7 +305,7 @@ async def test_agents_message_each_other_and_take_turns_when_they_clash(make_eng
     said = [(m["senderName"], m["to"], m["automatic"]) for m in engine.store.data["messages"]]
     assert said == [("Gemini", "Local Ollama", True), ("Local Ollama", "Gemini", False), ("Local Ollama", "Gemini", True)]
     prompts = {agent: prompt for agent, prompt in engine.ask.prompts}
-    assert "I will wait" in prompts["agent-ollama"] and "Almost done." in prompts["agent-gemini"]
+    assert "I will go on there when you are done" in prompts["agent-ollama"] and "Almost done." in prompts["agent-gemini"]
 
 
 async def test_an_agents_own_new_window_is_not_offered_to_others(make_engine, desktop, until):
@@ -324,7 +325,7 @@ async def test_two_agents_waiting_for_each_other_do_not_hang(make_engine, deskto
     a.window, b.window = desktop.open_app("one"), desktop.open_app("two")
     a.waiting_for = b
     with pytest.raises(DesktopError, match="waits for yours"):
-        await engine._take_turns(b, a.window)
+        await engine._solve_clash(b, a.window, reused=True)
     engine.stop_all()
 
 
@@ -543,3 +544,82 @@ async def test_a_small_model_that_gives_up_after_a_good_step_is_asked_once_to_go
     task = engine.start_task("agent-ollama", "Do something impossible")
     await until(done(task))
     assert (task.status, len(task.steps)) == ("failed", 0)
+
+
+SHARED = "Switch to the window with shared-notes in its title, then write: "
+
+
+async def shared_document(make_engine, desktop, until, text="", **script):
+    """Two agents need the same document. The first one is in it when the second one comes."""
+    desktop.add("shared-notes.txt - Notepad", "notepad.exe", [("Document", "Text", text)])
+    engine = make_engine(**{
+        "agent_ollama": [step("focus_window", "w1"), step("run_powershell", "Stop-Service x"), step("write_text", element=1, text="I was here first")],
+        "agent_gemini": [step("focus_window", "w1"), step("write_text", element=1, text="Me too")],
+    } | script)
+    first = engine.start_task("agent-ollama", SHARED + "I was here first")
+    await until(lambda: engine.approvals)
+    return engine, first
+
+
+async def test_agents_that_need_the_same_document_agree_and_work_in_it_together(make_engine, desktop, until):
+    engine, first = await shared_document(make_engine, desktop, until, text="Notes of the user")
+    second = engine.start_task("agent-gemini", SHARED + "Me too")
+    await until(done(second))  # without waiting for the first one
+    assert second.status == "completed" and first in engine.running()
+    assert desktop.open[100]["elements"][0][2] == "Notes of the user\nMe too"
+    engine.decide(next(iter(engine.approvals)), True)
+    await until(done(first))
+    assert desktop.open[100]["elements"][0][2] == "Notes of the user\nMe too\nI was here first"
+    assert engine.ask.asked[0] == "agent-ollama" and "Me too" in engine.ask.asked[2]
+    said = [(m["senderName"], m["to"], m["automatic"]) for m in engine.store.data["messages"]]
+    assert said == [("Gemini", "Local Ollama", True), ("Local Ollama", "Gemini", False)]
+    assert engine.store.data["messages"][1]["text"] == "Let us both write in it."
+
+
+async def test_agents_still_find_a_solution_when_no_model_answers(make_engine, desktop, until):
+    engine, first = await shared_document(make_engine, desktop, until)
+    engine.pause_agent("agent-ollama", True)  # a paused agent stands still, so its model is not asked
+    second = engine.start_task("agent-gemini", SHARED + "Me too")
+    await until(done(second))
+    assert second.status == "completed" and desktop.open[100]["elements"][0][2] == "Me too"
+    assert not hasattr(engine.ask, "asked") and engine.store.data["messages"][1]["automatic"]
+    engine.stop_all()
+    await until(done(first))
+
+
+async def test_agents_can_agree_on_an_own_window(make_engine, desktop, until):
+    engine, first = await shared_document(make_engine, desktop, until, agent_gemini=[step("focus_window", "w1"), step("open_app", "notepad")])
+    engine.ask.solution = {"solution": "own_window", "message": "I need this one, sorry."}
+    second = engine.start_task("agent-gemini", "Write a poem")  # not about exactly that document
+    await until(done(second))
+    assert engine.ask.asked[1] == ["together", "own_window"]
+    assert second.status == "completed" and second.window.handle != first.window.handle
+    assert "I need this one, sorry. Open your own window" in second.steps[0]["result"]
+    engine.stop_all()
+    await until(done(first))
+
+
+async def test_agents_that_may_not_talk_wait_instead(make_engine, desktop, until):
+    engine, first = await shared_document(make_engine, desktop, until)
+    engine.store.agent("agent-gemini")["permissions"]["messageAgents"] = False
+    second = engine.start_task("agent-gemini", SHARED + "Me too")
+    await until(lambda: second.status == "waiting")
+    assert engine.store.data["messages"] == [] and not second.shared
+    engine.stop_all()
+    await until(done(first))
+
+
+def test_a_shared_text_never_loses_a_part():
+    def joined(value, mine, text, kind="Document", rect=(0, 0, 300, 200)):
+        return _joined(Element(1, kind, "Text", value, rect=rect), mine, text)
+
+    assert joined("", "", "a") == ("a", "a")
+    assert joined("theirs", "", "mine") == ("theirs\nmine", "mine")
+    assert joined("theirs\r\nmine", "mine", "mine, better") == ("theirs\nmine, better", "mine, better")
+    assert joined("mine\ntheirs", "mine", "new") == ("new\ntheirs", "new")
+    assert joined("theirs", "", "theirs\nmine") == ("theirs\nmine", "mine")  # the model repeated all of it
+    assert joined("mine", "mine", "") == ("", "")
+    with pytest.raises(DesktopError, match="Another agent uses that field"):
+        joined("theirs", "", "mine", "Edit", (0, 0, 300, 24))
+    with pytest.raises(DesktopError, match="too long"):
+        joined("x" * 20_000, "", "mine")
