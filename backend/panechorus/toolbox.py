@@ -197,5 +197,5 @@ class Toolbox:
 
 def picture_name(words: str) -> str:
     """A file name from what a picture shows."""
-    words = re.sub(r"\b(?:draw|paint|sketch|make|create|me|a|an|the|picture|drawing|image|of|my|for|please|wallpaper|background|with|and|as|desktop|nice|next|to|it|over|on|in)\b", " ", words, flags=re.I)
+    words = re.sub(r"\b(?:draw|paint|sketch|make|create|me|a|an|the|picture|drawing|image|of|my|for|please|wallpaper|background|with|and|as|desktop|nice|next|to|it)\b", " ", words, flags=re.I)
     return " ".join(re.sub(r"[^\w\s-]", " ", words).split()[:5])[:40].strip() or f"drawing {time.strftime('%H%M')}"
