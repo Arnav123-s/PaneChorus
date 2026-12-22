@@ -87,11 +87,13 @@ def exact_schema(actions: list[str], apps: list[str], windows: list[int], agents
 
 FINISHED_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "properties": {
-        "missing": {"type": "string", "description": "The first part of the task that has not been done yet, or: nothing"},
-        "finished": {"type": "boolean"},
-    },
-    "required": ["missing", "finished"],
+    "properties": {"parts": {"type": "array", "minItems": 1, "maxItems": 5, "items": {
+        "type": "object",
+        "properties": {"part": {"type": "string", "maxLength": 160}, "done": {"type": "boolean"}},
+        "required": ["part", "done"],
+        "additionalProperties": False,
+    }}},
+    "required": ["parts"],
     "additionalProperties": False,
 }
 

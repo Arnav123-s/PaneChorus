@@ -17,7 +17,8 @@ sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend" / "tests")]
 
 from fakes import FakeDesktop  # noqa: E402
 from panechorus import providers  # noqa: E402
-from panechorus.engine import Engine  # noqa: E402
+from panechorus.actions import FINISHED_SCHEMA  # noqa: E402
+from panechorus.engine import FINISHED_SYSTEM, Engine, all_done, finished_question  # noqa: E402
 from panechorus.overlay import NullOverlay  # noqa: E402
 from panechorus.store import Store  # noqa: E402
 
@@ -89,6 +90,49 @@ async def run(folder: Path, name: str, text: str, mode: str, good) -> bool:
     return passed
 
 
+LIST, HELLO, POEM, SWITCH, RUN, CALC = (text for text, _mode, _good in CASES)
+SAVE = "Open Notepad, write Hello, then open Calculator"
+BREAD, POEM_TEXT = "milk\neggs\nbread", "Together we stand, hand in hand,\nTeamwork builds a stronger land."
+
+
+def wrote(text: str) -> str:
+    return f"Wrote this text into Edit 'Text Editor': {text!r}"
+
+
+STATES = [  # task, what was done, text in the window, is the task finished?
+    (LIST, ["Opened notepad."], "", False),
+    (LIST, ["Opened notepad.", wrote("milk")], "milk", False),
+    (LIST, ["Opened notepad.", wrote(BREAD)], BREAD, True),
+    (HELLO, ["Opened notepad."], "", False),
+    (HELLO, ["Opened notepad.", wrote("Hello from the second agent")], "Hello from the second agent", True),
+    (POEM, ["Opened notepad."], "", False),
+    (POEM, ["Opened notepad.", wrote(POEM_TEXT)], POEM_TEXT, True),
+    (SWITCH, ["Switched to the window 'Performance Options'."], "", False),
+    (SWITCH, ["Switched to the window 'shared-notes.txt - Notepad'."], "", True),
+    (CALC, ["Opened calculator."], "", False),
+    (CALC, ["Opened calculator.", "Clicked Button '5'."], "", False),
+    (CALC, ["Opened calculator.", "Clicked Button '7'."], "", True),
+    (SAVE, ["Opened notepad.", wrote("Hello")], "Hello", False),
+    (SAVE, ["Opened notepad.", wrote("Hello"), "Opened calculator."], "", True),
+]
+
+
+async def judge(name: str, states: list) -> None:
+    """Shown for information: how often does the model see that a task is finished?"""
+    agent = {"name": name, "provider": "openai_compatible", "endpoint": "http://127.0.0.1:11434/v1", "model": MODELS[name], "id": "x"}
+    right = 0
+    for text, did, shown, finished in states:
+        question = finished_question(text, did, "Untitled - Notepad", [f"Edit 'Text Editor' contains {shown!r}"] if shown else [])
+        try:
+            answer = (await providers.ask(agent, FINISHED_SYSTEM, question, FINISHED_SCHEMA)).data
+        except (providers.ProviderError, ValueError) as exc:
+            answer = {"error": str(exc)}
+        right += all_done(answer) == finished
+        if all_done(answer) != finished:
+            print(f"     {'missed' if finished else 'TOO EARLY'}: {text[:45]} | {did[-1][:60]} | {str(answer)[:200]}")
+    print(f"QUESTION {name}: {right} of {len(states)} right", flush=True)
+
+
 async def main() -> None:
     os.environ.setdefault("PANECHORUS_HOME", tempfile.mkdtemp())
     names = [n for n in MODELS if n in sys.argv[1:]] or list(MODELS)
@@ -98,6 +142,7 @@ async def main() -> None:
         for text, mode, good in CASES[part - 1 :: parts]:
             with tempfile.TemporaryDirectory() as folder:
                 results.append(await run(Path(folder), name, text, mode, good))
+        await judge(name, STATES[part - 1 :: parts])
     print(f"{sum(results)} of {len(results)} tasks passed")
     sys.exit(0 if all(results) else 1)
 

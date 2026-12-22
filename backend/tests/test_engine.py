@@ -4,8 +4,8 @@ import pytest
 
 from fakes import step
 from panechorus.actions import exact_schema
-from panechorus.desktop import DesktopError
-from panechorus.engine import EngineError
+from panechorus.desktop import DesktopError, Window
+from panechorus.engine import EngineError, Task, all_done, finished_question
 from panechorus.providers import ProviderError
 
 
@@ -414,7 +414,7 @@ async def test_a_failed_check_does_not_end_the_task(make_engine, desktop, until)
     answer = engine.ask
 
     async def ask(agent, system, prompt, schema, image=None):
-        if "finished" in schema.get("properties", {}):
+        if "parts" in schema.get("properties", {}):
             raise ProviderError("returned HTTP 500")
         return await answer(agent, system, prompt, schema, image)
 
@@ -441,3 +441,35 @@ async def test_a_local_model_is_not_offered_the_app_it_has_open(make_engine, des
     assert "- Opened notepad." in checks[0]
     await until(done(engine.start_task("agent-ollama", "Run this PowerShell command: Get-Date")))
     assert offered[-1] == []
+
+
+async def test_a_given_command_ends_the_task_once_it_ran(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("run_powershell", "Get-Date"), step("run_powershell", "Remove-Item C:\\other.txt")])
+    task = engine.start_task("agent-ollama", "Run this PowerShell command: Get-Date")
+    await until(done(task))
+    assert task.status == "completed" and [c[1] for c in desktop.calls if c[0] == "run_powershell"] == ["Get-Date"]
+
+
+def offered_to(engine, text, **state):
+    task = Task("t", engine.store.agents[0], text, "co_work", "user")
+    for name, value in state.items():
+        setattr(task, name, value)
+    return engine._sensible_apps(task)
+
+
+async def test_small_models_are_only_offered_what_fits_the_task(make_engine):
+    engine = make_engine()
+    notepad = Window(5, "Untitled - Notepad", "notepad.exe")
+    assert offered_to(engine, "Open Notepad and write Hi") == ["notepad"]
+    assert offered_to(engine, "Open Notepad and write Hi", window=notepad, apps={5: "notepad"}) == []
+    assert offered_to(engine, "Open Notepad, then open Calculator", windows=[notepad], apps={5: "notepad"}) == ["calculator"]
+    assert offered_to(engine, "Switch to the window with shared-notes in its title.") == []
+    assert len(offered_to(engine, "Write a poem")) > 5
+
+
+def test_the_check_reads_only_clear_answers():
+    assert all_done({"parts": [{"part": "a", "done": True}]})
+    for bad in ({}, {"parts": []}, {"parts": "yes"}, {"parts": [{"part": "a", "done": True}, {"part": "b"}]}):
+        assert not all_done(bad)
+    asked = finished_question("Open Calculator, then click 7, then finish", ["Opened calculator."], "Calculator", [])
+    assert asked.startswith("Task: Open Calculator, then click 7\n") and "- Opened calculator." in asked
