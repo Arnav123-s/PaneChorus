@@ -505,3 +505,29 @@ def test_the_window_comes_to_the_user_when_it_needs_the_real_keyboard(desktop, n
     desktop.press_keys(notepad.handle, "ctrl+a", borrow=True)
     desktop.rooms.put(notepad.handle, "team", "Agents")
     assert desktop.rooms.has(notepad.handle) == "team"
+
+
+@pytest.mark.parametrize("wait", [0, 0.1, 0.3])
+def test_a_window_that_the_user_opens_meanwhile_keeps_the_keyboard(desktop, user, tmp_path, wait):
+    """The app of an agent is still starting, and the user opens something of their own. That is not the window of the agent."""
+    screen, path = _Screen(), tmp_path / "second.txt"
+    opening = threading.Thread(target=desktop.open_app, args=("notepad",))
+    opening.start()
+    time.sleep(wait)
+    second = subprocess.Popen([WITH_TK, "-c", USER_APP.format(path=str(path)).replace("Letter by the user", "Second letter")])
+    try:
+        assert wait_for(lambda: any(screen.title(h) == "Second letter" for h in screen.stack()))
+        mine = next(h for h in screen.stack() if screen.title(h) == "Second letter")
+        screen.activate(mine)
+        opening.join()
+        time.sleep(0.6)
+        assert screen.front() == mine, screen.title(screen.front())
+        typed = "my second letter "
+        for char in typed:
+            screen.type(char)
+            time.sleep(0.02)
+        assert wait_for(lambda: path.read_text() == typed), path.read_text()
+    finally:
+        opening.join()
+        second.kill()
+        second.wait()

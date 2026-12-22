@@ -98,6 +98,20 @@ KEYS = {
 }
 
 
+def _comes_from(pid: int, starter: int) -> bool:
+    """Whether a process was started by another one, or by one that that one started."""
+    for _ in range(12):
+        if pid == starter:
+            return True
+        try:
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            return False
+        if pid <= 1:
+            return False
+    return False
+
+
 def _process_name(pid: int) -> str:
     """The program, or for a script what it is called, such as ``drawing`` and not ``python3``."""
     try:
@@ -375,10 +389,16 @@ class _Screen:
         window.send_event(message, event_mask=self.X.FocusChangeMask)
         self.display.sync()
 
-    def show_behind(self, handle: int) -> None:
-        """Bring back a minimized window, below all others."""
+    def show_behind(self, handle: int, gently: bool = False) -> None:
+        """Bring back a minimized window, below all others. ``gently`` is a way in which it never gets the focus, but not every window manager knows it."""
         window = self.window(handle)
-        window.map()
+        if gently:
+            from Xlib.protocol import event
+
+            message = event.ClientMessage(window=window, client_type=self.display.intern_atom("WM_CHANGE_STATE"), data=(32, [1, 0, 0, 0, 0]))  # 1: normal
+            self.root.send_event(message, event_mask=self.X.SubstructureRedirectMask | self.X.SubstructureNotifyMask)
+        else:
+            window.map()
         window.configure(stack_mode=self.X.Below)
         self.display.sync()
 
@@ -521,7 +541,9 @@ class _FocusGuard:
     is the one that keeps it.
     """
 
-    def __init__(self, previous: int, is_agents: Callable[[int], bool], is_agents_app: Callable[[int], bool], agents: frozenset[int]) -> None:
+    def __init__(self, previous: int, is_agents: Callable[[int], bool], is_agents_app: Callable[[int], bool], agents: frozenset[int], returning: int = 0) -> None:
+        """``returning`` is a minimized window of the agent that is about to come back."""
+        self._returning = returning
         self._previous, self._is_agents, self._is_agents_app, self._agents = previous, is_agents, is_agents_app, agents
         self._timeless: set[int] = set()
         self._leaving_until = self._clicked_until = self._asked_at = 0.0
@@ -554,10 +576,15 @@ class _FocusGuard:
         self._kwin = bool(manager) and screen.title(int(manager[0])) == "KWin"
         self._give_time(self._previous)
         self._elsewhere, self._window_type = (screen.display.intern_atom(n) for n in ("_NET_WM_USER_TIME_WINDOW", "WINDOW"))
-        screen.display.sync()
-        self._ready.set()
         said: dict[int, dict] = {}  # new windows, and what they said themselves
         restore: dict[int, float] = {}  # when to put that back
+        users: set[int] = set()  # new windows of others
+        if self._returning:
+            said[self._returning] = {}
+            screen.window(self._returning).change_attributes(event_mask=x11.PropertyChangeMask | x11.StructureNotifyMask)
+            self._silence(self._returning, said[self._returning])
+        screen.display.sync()
+        self._ready.set()
         try:
             while not self._done.is_set():
                 appearing = time.monotonic() < self._appearing_until
@@ -566,6 +593,8 @@ class _FocusGuard:
                     event = screen.display.next_event()
                     if event.type == x11.CreateNotify and not event.override:
                         if not self._is_agents_app(self._screen.made_by(event.window.id)):
+                            users.add(event.window.id)
+                            event.window.change_attributes(event_mask=x11.StructureNotifyMask)
                             continue
                         event.window.change_property(user_time, cardinal, 32, [0])
                         said[event.window.id] = {}
@@ -575,6 +604,8 @@ class _FocusGuard:
                         # Only what matters: there are many changes, and just milliseconds until the window shows.
                         if event.atom in (self._hints, self._protocols, self._elsewhere, self._user_time) and event.window.id not in restore:
                             self._silence(event.window.id, said[event.window.id])
+                    elif event.type == x11.MapNotify and event.window.id in users:
+                        self._leaving_until = time.monotonic() + 1.5  # the user opened something, so do not hold on to the old window
                     elif event.type == x11.MapNotify and event.window.id in said:
                         self._appearing_until = time.monotonic() + 1
                         restore[event.window.id] = time.monotonic() + 0.3
@@ -923,14 +954,14 @@ class LinuxDesktop:
     def _lay_behind(self, handle: int) -> bool:
         """Chromium does not draw new pages in a minimized window. So it comes back, but behind everything that the user has open."""
         others = [h for h in self._screen.stack() if h != handle]
-        with self._user_keeps_focus(lambda front: front == handle, lambda _pid: False, linger=0.2):
-            self._screen.show_behind(handle)
-            for _ in range(20):
-                if not self._screen.minimized(handle):
-                    break
+        with self._user_keeps_focus(lambda front: front == handle, lambda _pid: False, linger=0.2, returning=handle):
+            for attempt in range(60):
+                if attempt % 8 == 0:  # the window manager does not hear it while it still minimizes the window
+                    self._screen.show_behind(handle, gently=attempt < 8)
                 time.sleep(0.05)
-            if others:
-                self._screen.show_behind(handle)
+                # Once it is at the bottom, the window manager is done with all of it, also with giving it the focus.
+                if not self._screen.minimized(handle) and (not others or self._screen.stack()[-1:] == [handle]):
+                    break
         return not self._screen.minimized(handle)
 
     def _more(self, page: Ref, beyond: list[Ref]) -> tuple[bool, bool]:
@@ -1187,7 +1218,16 @@ class LinuxDesktop:
             names = {command[0], command[0].split("-")[0], RUNS_AS.get(command[0], command[0])}
             # The time 0 tells the window manager that the user did not ask for this window, so it does not get the focus.
             env = {**_clean_env(), "DESKTOP_STARTUP_ID": f"panechorus-{time.monotonic_ns()}_TIME0"}
-            with self._user_keeps_focus(lambda handle: handle not in there, lambda pid: any(n in _process_name(pid) for n in names), 0.3, agents):
+            program: subprocess.Popen | None = None
+
+            def is_agents_app(pid: int) -> bool:
+                return any(n in _process_name(pid) for n in names) or bool(program and _comes_from(pid, program.pid))
+
+            def is_agents(handle: int) -> bool:
+                """The user can open something as well just now, and that must not lose the keyboard."""
+                return handle not in there and (not (pid := self._screen.made_by(handle)) or is_agents_app(pid))
+
+            with self._user_keeps_focus(is_agents, is_agents_app, 0.3, agents):
                 program = subprocess.Popen(command, env=env, cwd=str(Path.home()), start_new_session=True,
                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 threading.Thread(target=program.wait, daemon=True).start()  # or it stays behind as a zombie
@@ -1215,13 +1255,13 @@ class LinuxDesktop:
 
     @contextmanager
     def _user_keeps_focus(self, is_agents: Callable[[int], bool], is_agents_app: Callable[[int], bool], linger: float = 0.0,
-                          agents: frozenset[int] = frozenset()) -> Iterator[None]:
+                          agents: frozenset[int] = frozenset(), returning: int = 0) -> Iterator[None]:
         """While an agent works, hand focus straight back whenever one of its windows takes it."""
         previous = self._screen.front() if self._x11 else 0
         if not previous or is_agents(previous):
             yield  # the user is not in a window of their own
             return
-        guard = _FocusGuard(previous, is_agents, is_agents_app, agents)
+        guard = _FocusGuard(previous, is_agents, is_agents_app, agents, returning)
         try:
             yield
             time.sleep(linger)  # dialogs can open a moment later
@@ -1240,7 +1280,11 @@ class LinuxDesktop:
         app = self._screen.pid(handle) if self._x11 else 0
         browser = self.types_quietly(handle)
         was = self._face(handle) if browser else None
-        with self._user_keeps_focus(lambda front: front == handle or front not in before, lambda pid: pid == app, linger=0.3):
+
+        def is_agents(front: int) -> bool:  # a click in a browser opens windows of that browser. Others can start any app
+            return front == handle or (front not in before and (not browser or self._screen.pid(front) == app))
+
+        with self._user_keeps_focus(is_agents, lambda pid: pid == app, linger=0.3):
             if self._quiet_click(ref):
                 if browser:
                     self._loaded(handle, was, 2.0 if role == LINK else 0.4)

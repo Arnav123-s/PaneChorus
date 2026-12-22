@@ -53,8 +53,8 @@ def find(desktop, window, kind, name):
 class Typing:
     """The user types with the real keyboard all the time."""
 
-    def __init__(self):
-        self.typed, self.on = "", True
+    def __init__(self, pause=0.05):
+        self.typed, self.on, self.pause = "", True, pause
         self.hands = threading.Thread(target=self._work, daemon=True)
         self.hands.start()
 
@@ -64,7 +64,7 @@ class Typing:
             for char in "my own words ":
                 screen.type(char)
                 self.typed += char
-                time.sleep(0.05)
+                time.sleep(self.pause)
 
     def stop(self):
         self.on = False
@@ -169,3 +169,19 @@ def test_the_address_bar_is_not_a_field_for_agents(desktop, chrome, shop):
     for address in ("javascript:alert(1)", "file:///etc/passwd", "https://a.example/\nx", 'https://a.example/"x', "https://user:word@a.example/", "chrome://settings"):
         with pytest.raises(DesktopError, match="plain"):
             desktop.open_url(address, frozenset(), window.handle)
+
+
+def test_bringing_a_browser_back_costs_the_user_no_letter(desktop, user, chrome, shop):
+    letter, path = user
+    window, screen = desktop.open_url(shop), _Screen()
+    screen.activate(letter.handle)
+    assert wait_for(lambda: screen.front() == letter.handle)
+    typing = Typing(0.02)
+    try:
+        for _ in range(8):
+            subprocess.run(["xdotool", "windowminimize", str(window.handle)], check=True)
+            assert wait_for(lambda: screen.minimized(window.handle))
+            assert desktop._lay_behind(window.handle)
+    finally:
+        typed = typing.stop()
+    assert len(typed) > 60 and path.read_text() == typed

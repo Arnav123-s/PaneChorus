@@ -11,6 +11,8 @@ import pytest
 if sys.platform != "win32":
     pytest.skip("needs a real Windows desktop", allow_module_level=True)
 
+import uiautomation as auto
+
 from shop import Shop
 
 from panechorus.desktop import DesktopError
@@ -40,6 +42,20 @@ def desktop(tmp_path, monkeypatch):
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(windows_module._pid(window.handle))], capture_output=True)
 
 
+def outline(window, most=160):
+    """What Windows says about the inside of a window, for when a test fails."""
+    lines, stack = [], [(auto.ControlFromHandle(window.handle), 0)]
+    while stack and len(lines) < most:
+        control, depth = stack.pop()
+        try:
+            children = control.GetChildren()
+            lines.append(f"{'  ' * depth}{control.ControlTypeName} {control.Name[:50]!r} class={control.ClassName[:40]!r} away={control.IsOffscreen} children={len(children)}")
+            stack.extend((child, depth + 1) for child in reversed(children))
+        except Exception as exc:
+            lines.append(f"{'  ' * depth}? {exc!r}")
+    return "\n".join(lines)
+
+
 def see(desktop, window):
     return desktop.snapshot(window.handle, "t")
 
@@ -57,6 +73,11 @@ def find(desktop, window, kind, name):
 def test_an_agent_uses_a_website(desktop, shop, covered):
     window = desktop.open_url(shop)
     seen = [(e.type, e.name) for e in see(desktop, window).elements]
+    if ("Edit", "Search") not in seen:
+        first = outline(window)
+        time.sleep(3)
+        later = [(e.type, e.name) for e in see(desktop, window).elements]
+        pytest.fail(f"Seen: {seen}\n3 seconds later: {later}\nFace: {desktop._face(window.handle)}\n{first}")
     assert ("Edit", "Search") in seen and ("Button", "Go") in seen and ("Text", "We sell kites: from 12 €") in seen
     if covered:
         cover = subprocess.Popen([sys.executable, "-c", "import tkinter; r = tkinter.Tk(); r.title('Cover'); r.state('zoomed'); r.attributes('-topmost', True); r.mainloop()"])

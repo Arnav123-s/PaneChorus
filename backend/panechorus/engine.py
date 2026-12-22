@@ -34,6 +34,7 @@ SHOWN_AS = {"click": "click", "write_text": "type", "press_keys": "type", "scrol
 # What the menu calls the apps, on Windows and elsewhere.
 APP_NAMES = {"notepad": ("Notepad", "Text Editor"), "calculator": ("Calculator",) * 2, "paint": ("Paint",) * 2, "wordpad": ("WordPad", "Writer"),
              "explorer": ("File Explorer", "Files"), "settings": ("Settings",) * 2, "browser": ("Web Browser",) * 2}
+FIELDS = ("Edit", "Document", "ComboBox")  # what text can be written into
 DESKTOP_ACTIONS = {"open_app", "open_url", "click", "write_text", "press_keys", "scroll", "run_command", *CHANGES}
 TERMINAL_WORDS = re.compile(r"\b(powershell|bash|shell|terminal|command line|script|disk (?:space|usage)|process(?:es)?|services?)\b", re.I)
 
@@ -1001,7 +1002,7 @@ class Engine:
             impossible.add("focus_window")
         if not elements:
             impossible.add("click")
-        if not any(e.type in ("Edit", "Document", "ComboBox") for e in elements):
+        if not any(e.type in FIELDS for e in elements):
             impossible.add("write_text")
         if not elements or not (task.snapshot.above or task.snapshot.below):
             impossible.add("scroll")
@@ -1037,6 +1038,10 @@ class Engine:
         risk = self._risk(task, action, element)
         no_effect = ""
         shared = task.window is not None and task.window.handle in task.shared
+        if action.action == "write_text" and element.type not in FIELDS:  # or the user is asked to lend their keyboard for a label
+            fields = ", ".join(f"[{e.index}] {e.name[:40]!r}" for e in task.snapshot.elements if e.type in FIELDS)
+            self._add_step(task, action, SAFE, "failed", f"Element {element.index} is a {element.type}, and nobody can write there. Fields: {fields or 'none'}.")
+            return True
         if action.action == "write_text" and (
             _plain(element.value) == _plain(action.text) != "" or (shared and _plain(action.text) and task.last_text == _plain(action.text) in _plain(element.value))
         ):

@@ -107,3 +107,14 @@ def test_reading_how_to_install_something_is_not_installing_it():
     assert classify(click, element_name="Install Cargo", element_type="Button", process="chrome").category == "system_config"
     assert classify(click, element_name="Install and pay", element_type="Hyperlink", process="chrome").category == "external_message"
     assert classify(click, element_name="Install", element_type="Hyperlink", process="setup.exe").category == "system_config"
+
+
+async def test_writing_into_a_label_is_not_a_reason_to_ask_for_the_keyboard(make_engine, desktop, until):
+    desktop.add("Notes", "notepad.exe", [("Text", "Warning", ""), ("Document", "Text editor", "")])
+    engine = hosted(make_engine(agent_ollama=[
+        step("focus_window", "w1"), step("write_text", element=1, text="Hi"), step("write_text", element=2, text="Hi"), step("finish", text="Written."),
+    ]))
+    task = engine.start_task("agent-ollama", "Write Hi in Notes")
+    await until(lambda: engine.approvals or done(task)())
+    assert task.status == "completed" and "[2] 'Text editor'" in task.steps[1]["result"]
+    assert [c for c in desktop.calls if c[0] == "write_text"] == [("write_text", "Hi")]
