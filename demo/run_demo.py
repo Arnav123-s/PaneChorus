@@ -201,6 +201,22 @@ MY_TEXT = (
 )
 
 
+class Memory(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("load", wintypes.DWORD), *[(name, ctypes.c_ulonglong) for name in "abcdefg"]]
+
+
+def watch_the_pc(stop: threading.Event) -> None:
+    """Write down when the whole PC stands still, so that this is not mistaken for a fault in the app."""
+    while not stop.is_set():
+        before = time.monotonic()
+        time.sleep(0.5)
+        late = time.monotonic() - before - 0.5
+        if late > 1.5:
+            memory = Memory(size=ctypes.sizeof(Memory))
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory))
+            print(f"PC stood still for {late:.1f} s, memory {memory.load}% used", flush=True)
+
+
 class Me:
     """A person who keeps typing and moving the mouse, and notices every time something gets in the way."""
 
@@ -301,11 +317,11 @@ class Demo:
         self.go("Live Studio")
         self.say("2. Co-Work: two agents and me, at the same time on the same screen. Each agent has its own cursor.")
         me = Me(self.out)
-        me.start()  # before the agents, and then without a break
-        self.give("Qwen", "Open Notepad and write a shopping list with milk, eggs and bread")
-        self.give("Llama", "Open Notepad and write the sentence: Hello from the second agent")
-        both = wait_for(lambda: sum(t["status"] in ("thinking", "acting") for t in last_tasks(2)) == 2, 20)
         try:
+            me.start()  # before the agents, and then without a break
+            self.give("Qwen", "Open Notepad and write a shopping list with milk, eggs and bread")
+            self.give("Llama", "Open Notepad and write the sentence: Hello from the second agent")
+            both = wait_for(lambda: sum(t["status"] in ("thinking", "acting") for t in last_tasks(2)) == 2, 20)
             tasks = finished(2)
             kept, detail = me.finish()
         finally:
@@ -539,12 +555,17 @@ def main() -> None:
             time.sleep(1)
             # Only from here on, so that it cannot move the app itself while its title is still loading.
             threading.Thread(target=arrange_windows, args=(stop,), daemon=True).start()
+            threading.Thread(target=watch_the_pc, args=(stop,), daemon=True).start()
             for scene in (demo.agents, demo.parallel, demo.pause_and_background, demo.clash, demo.approval, demo.chat, demo.control, demo.history):
                 try:
                     reset()
                     scene()
                 except Exception as exc:  # keep going, so one run shows every problem
-                    page.screenshot(path=out / f"failed-{scene.__name__}.png")
+                    try:
+                        page.screenshot(path=out / f"failed-{scene.__name__}.png")
+                        print(f"The page then showed: {page.locator('body').inner_text(timeout=5000)[:500]!r}", flush=True)
+                    except Exception as silent:
+                        print(f"The page did not answer: {str(silent)[:200]}", flush=True)
                     report(f"Scene '{scene.__name__}' ran", False, re.sub(r"\x1b\[\d+m", "", str(exc))[:900] + "\n" + story(last_tasks(2)))
             browser.close()
         crashed = False
