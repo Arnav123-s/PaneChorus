@@ -19,24 +19,28 @@ RISK_POLICY_KEYS = {
     "system_config": "confirmSystemConfig",
 }
 
-# Windows programs end in .exe, the others are Linux programs.
+# Windows programs end in .exe, the others are Linux programs, and those of a Mac are in the last line of each.
 BROWSERS = {
     "msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe",
     "firefox", "firefox-bin", "firefox-esr", "chrome", "chromium", "chromium-browser", "brave", "msedge", "opera", "vivaldi-bin", "epiphany",
+    "safari", "google chrome", "google chrome for testing", "microsoft edge", "brave browser", "vivaldi", "arc",
 }
 TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "conhost.exe", "openconsole.exe"} | {
     "gnome-terminal-server", "gnome-terminal", "gnome-console", "kgx", "ptyxis", "konsole", "yakuake", "xterm", "uxterm", "urxvt", "rxvt", "xfce4-terminal",
     "mate-terminal", "lxterminal", "qterminal", "tilix", "terminator", "kitty", "alacritty", "foot", "wezterm-gui", "ghostty", "st",
+    "terminal", "iterm2", "warp", "hyper", "script editor",
 }
 SETTINGS = {"systemsettings.exe", "control.exe", "mmc.exe", "regedit.exe"} | {
     "gnome-control-center", "gnome-tweaks", "systemsettings", "cinnamon-settings", "cinnamon-settings.py", "xfce4-settings-manager", "mate-control-center",
     "dconf-editor", "gnome-software", "plasma-discover", "synaptic", "update-manager",
+    "system settings", "system preferences", "app store", "installer", "disk utility", "keychain access",
 }
-FILE_MANAGERS = {"explorer.exe", "nautilus", "dolphin", "nemo", "thunar", "caja", "pcmanfm", "pcmanfm-qt"}
+FILE_MANAGERS = {"explorer.exe", "nautilus", "dolphin", "nemo", "thunar", "caja", "pcmanfm", "pcmanfm-qt", "finder"}
 MAIL_AND_CHAT = {"outlook.exe", "olk.exe", "teams.exe", "ms-teams.exe", "slack.exe", "discord.exe", "whatsapp.exe",
                  "chatgpt.exe", "codex.exe", "claude.exe", "gemini.exe", "copilot.exe", "m365copilot.exe", "cursor.exe", "opencode.exe", "hermes.exe"} | {
     "thunderbird", "thunderbird-bin", "evolution", "geary", "kmail", "slack", "discord", "telegram-desktop", "signal-desktop", "teams-for-linux", "element-desktop", "claude-desktop",
     "cursor", "opencode", "hermes",
+    "mail", "messages", "facetime", "telegram", "signal", "whatsapp", "microsoft outlook", "microsoft teams", "msteams", "zoom.us", "chatgpt", "codex", "claude",
 }
 
 _DELETE = re.compile(
@@ -67,11 +71,11 @@ _READ_ONLY = {
     "get-hotfix", "get-location", "get-computerinfo", "test-path", "measure-object",
     "sort-object", "select-object", "format-table", "format-list", "out-string",
 }
-# The same for Linux: each command with the only kinds of arguments that cannot change, run or print anything else.
+# The same for Linux and the Mac: each command with the only kinds of arguments that cannot change, run or print anything else.
 _FLAGS, _PATH = r"-[A-Za-z0-9]+", r"[\w.~/][\w./~ -]*"
 _READ_ONLY_BASH = {
     "date": r"-u|-R|-I|\+[%\w:./-]+", "ls": rf"{_FLAGS}|{_PATH}", "df": rf"{_FLAGS}|{_PATH}", "du": rf"-[abcdhkmsx0-9]+|--max-depth=\d+|{_PATH}",
-    "free": _FLAGS, "uptime": _FLAGS, "uname": _FLAGS, "lscpu": "", "lsblk": "", "nproc": "", "pwd": "", "whoami": "", "id": "", "hostname": "",
+    "free": _FLAGS, "sw_vers": "", "vm_stat": "", "uptime": _FLAGS, "uname": _FLAGS, "lscpu": "", "lsblk": "", "nproc": "", "pwd": "", "whoami": "", "id": "", "hostname": "",
     "ps": r"-e|-A|-eo|(?:pid|ppid|user|comm|%cpu|%mem|rss|etime|stat|,)+|--sort=-?(?:%cpu|%mem|rss|pid)",  # not "e" or "args", which can print secrets
 }
 _FILTERS_BASH = {"head": r"-n|-?\d+|-n\d+", "tail": r"-n|-?\d+|-n\d+", "wc": r"-[lwcm]+", "sort": r"-[bdfghinMrRuV]*k?\d*(?:,\d+)?|\d+"}  # never a file
@@ -104,7 +108,7 @@ def is_read_only_powershell(command: str) -> bool:
 
 
 def is_read_only_bash(command: str) -> bool:
-    """The same for Linux, just as strict."""
+    """The same for Linux and the Mac, just as strict."""
     if not re.fullmatch(r"[\w .,:%+=|~/-]+", command):
         return False
     for place, part in enumerate(command.split("|")):
@@ -164,7 +168,7 @@ def classify(
             return Risk("admin_shell", "Types into a terminal window.")
         if "delete" in parts or "del" in parts:
             return Risk("file_delete", "Presses Delete.")
-        if parts & {"win", "super", "f4"} or {"alt", "f2"} <= parts or ("alt" in parts and parts & {"ctrl", "control"}):
+        if parts & {"win", "super", "f4"} or (parts & {"cmd", "command"} and parts & {"q", "w", "tab", "space", "ctrl", "control", "alt", "option"}) or {"alt", "f2"} <= parts or ("alt" in parts and parts & {"ctrl", "control"}):
             return Risk("system_config", "Uses a system or close-window shortcut.")
         if "enter" in parts or "return" in parts:
             if process in BROWSERS and is_search(name):

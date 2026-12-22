@@ -6,7 +6,7 @@ import pytest
 from fakes import step
 from panechorus.actions import InvalidAction, exact_schema, parse_action
 from panechorus.companion import PETS
-from panechorus.desktop import DesktopError, Element, UnavailableDesktop, Window
+from panechorus.desktop import DesktopError, Element, NotAnswering, UnavailableDesktop, Window
 from panechorus.engine import EngineError, Task, _joined, all_done, described, finished_question, given_command
 from panechorus.providers import ProviderError
 from panechorus.safety import SAFE
@@ -658,6 +658,25 @@ async def test_a_field_that_is_missing_for_a_moment_is_looked_for_again(make_eng
     await until(done(second))
     assert missed and desktop.open[100]["elements"][0][2] == "Me too"
     assert not any("gone" in s["result"] for s in second.steps)
+
+
+@pytest.mark.parametrize("what", ["snapshot", "screenshot"])
+async def test_an_agent_keeps_its_window_when_it_cannot_be_read_for_a_moment(make_engine, desktop, until, what):
+    engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("wait"), step("write_text", element=1, text="Hi"), step("finish")])
+    engine.store.data["settings"]["snapshotMode"] = "active_window"
+    engine.store.agent("agent-ollama")["supportsVision"] = True
+    look, failed = getattr(desktop, what), []
+
+    def read(*args, **kwargs):
+        if not failed and desktop.open:
+            failed.append(True)
+            raise NotAnswering("It does not answer right now.") if what == "snapshot" else DesktopError("Pictures are not allowed.")
+        return look(*args, **kwargs)
+
+    setattr(desktop, what, read)
+    task = engine.start_task("agent-ollama", "Write Hi")
+    await until(done(task))
+    assert failed and task.status == "completed" and desktop.open[100]["elements"][0][2] == "Hi", task.steps
 
 
 def test_a_shared_text_never_loses_a_part():

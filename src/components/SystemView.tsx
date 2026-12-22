@@ -7,11 +7,15 @@ import { Button, Card, Toggle } from './ui';
 
 export function SystemView({ state, run }: { state: StudioState; run: Run }) {
   const [testing, setTesting] = useState(false);
-  const linux = state.system === 'linux';
+  const { service, limits, stop } = {
+    windows: { service: 'Windows UI Automation is available.', limits: 'windows that run as administrator, UAC prompts, or the lock screen', stop: 'Ctrl+Alt+Esc' },
+    linux: { service: 'The Linux accessibility service is available.', limits: 'the lock screen, or windows that ask for your system password', stop: 'Ctrl+Alt+Esc' },
+    mac: { service: 'The accessibility service of this Mac is available.', limits: 'the lock screen, or windows that ask for your password', stop: 'Ctrl+Option+Esc' },
+  }[state.system];
   const ready = state.agents.filter((a) => a.lastStatus === 'ready');
   const checks: [boolean, string, string][] = [
     [true, 'Desktop service', `Version ${state.version}, reachable from this computer only.`],
-    [state.desktopAvailable, 'Desktop control', state.desktopNote || (linux ? 'The Linux accessibility service is available.' : 'Windows UI Automation is available.')],
+    [state.desktopAvailable, 'Desktop control', state.desktopNote || service],
     [ready.length > 0, 'Agents', ready.length ? `Ready: ${ready.map((a) => a.name).join(', ')}.` : 'No agent is ready. Set one up on the Agents page.'],
   ];
   const testAll = async () => {
@@ -72,12 +76,12 @@ export function SystemView({ state, run }: { state: StudioState; run: Run }) {
       </Card>
       <Card title="Stopping agents">
         <p className="text-sm text-slate-600 dark:text-slate-300">
-          Press <kbd className="font-mono font-semibold">Ctrl+Alt+Esc</kbd> anywhere to stop every agent, or use Stop all at the top of this window.
+          Press <kbd className="font-mono font-semibold">{stop}</kbd> anywhere to stop every agent, or use Stop all at the top of this window.
         </p>
       </Card>
       <Card title="Limits to know about">
         <ul className="list-disc pl-4 space-y-1.5 text-sm text-slate-600 dark:text-slate-300">
-          <li>Agents cannot use {linux ? 'the lock screen, or windows that ask for your system password' : 'windows that run as administrator, UAC prompts, or the lock screen'}.</li>
+          <li>Agents cannot use {limits}.</li>
           <li>Agents cannot see or click PaneChorus itself, and cannot fill in password fields.</li>
           <li>Some apps do not support background control. In “Side by side” the agent then asks before it uses your mouse or keyboard for a moment. If you say no, it looks for another way.</li>
           <li>What an agent reads is sent to that agent&apos;s provider. With a local model it stays on this computer.</li>

@@ -13,7 +13,7 @@ _ALSO_READABLE = set("‘’“”–—…•€\n")
 
 
 def font(size: int):
-    for name in ("segoeui.ttf", "DejaVuSans.ttf", "NotoSans-Regular.ttf", "LiberationSans-Regular.ttf"):
+    for name in ("segoeui.ttf", "Arial.ttf", "DejaVuSans.ttf", "NotoSans-Regular.ttf", "LiberationSans-Regular.ttf"):
         try:
             return ImageFont.truetype(name, size)
         except OSError:

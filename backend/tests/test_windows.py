@@ -19,7 +19,7 @@ from ctypes import wintypes
 from PIL import Image
 
 from fakes import Script, step
-from panechorus.desktop import DesktopError, NeedsInput, PointerOverride
+from panechorus.desktop import DesktopError, NeedsInput, NotAnswering, PointerOverride
 from panechorus.desktop import windows as windows_module
 from panechorus.desktop.windows import WindowsDesktop
 from panechorus.engine import Engine
@@ -606,6 +606,23 @@ def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path
         if first.window:
             ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(first.window.handle), ctypes.byref(pid))
             subprocess.run(["taskkill", "/F", "/PID", str(pid.value)], capture_output=True, check=False)
+
+
+def test_a_window_that_does_not_answer_is_not_an_empty_one(desktop, notepad, monkeypatch):
+    real, looks = windows_module.auto.ControlFromHandle, []
+
+    class Silent:
+        NativeWindowHandle = 0
+
+        @property
+        def ControlTypeName(self):
+            raise OSError("the server is busy")
+
+    monkeypatch.setattr(windows_module.auto, "ControlFromHandle", lambda handle: looks.append(handle) or (Silent() if len(looks) < 3 else real(handle)))
+    assert any(e.type in ("Edit", "Document") for e in desktop.snapshot(notepad.handle, "t").elements)
+    monkeypatch.setattr(windows_module.auto, "ControlFromHandle", lambda handle: Silent())
+    with pytest.raises(NotAnswering, match="busy"):
+        desktop.snapshot(notepad.handle, "t")
 
 
 def test_two_agents_write_in_the_same_document_together(desktop, notepad, tmp_path):

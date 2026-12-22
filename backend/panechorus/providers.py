@@ -8,6 +8,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -213,6 +214,10 @@ def _with_schema(system: str, schema: dict) -> str:
     return f"{system}\n\nAnswer with one JSON object only, matching this JSON schema:\n{json.dumps(schema)}"
 
 
+# An app that is opened with a double click on a Mac is not told where these are.
+_MAC_PROGRAMS = (Path("/opt/homebrew/bin"), Path("/usr/local/bin"))
+
+
 def _installed(program: str) -> list[str]:
     """Every copy of the official program here. Some desktop apps bring one along, which they keep up to date themselves."""
     home = Path.home()
@@ -230,6 +235,13 @@ def _installed(program: str) -> list[str]:
         places.append(home / ".opencode" / "bin" / ("opencode.exe" if sys.platform == "win32" else "opencode"))
     if program == "claude" and sys.platform != "win32":
         places += home.glob(".config/Claude/claude-code/*/claude")
+    if sys.platform == "darwin":
+        places += [folder / program for folder in _MAC_PROGRAMS]
+        if program == "claude":
+            versions = home / "Library" / "Application Support" / "Claude" / "claude-code"
+            places += [*versions.glob("*/claude"), *versions.glob("*/claude.app/Contents/MacOS/claude")]
+        if program == "codex":
+            places.append(Path("/Applications/Codex.app/Contents/Resources/codex"))
     found = [shutil.which(program), *(str(p) for p in places if p.is_file() and os.access(p, os.X_OK))]
     return list({os.path.realpath(path): path for path in reversed(found) if path}.values())[::-1]
 
@@ -403,6 +415,9 @@ def _cli_environment() -> dict[str, str]:
     # These would let a CLI act by itself.
     unsafe = {"COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL", "OPENCODE_PERMISSION", "HERMES_YOLO_MODE", "HERMES_ACCEPT_HOOKS"}
     kept = {k: v for k, v in os.environ.items() if not k.startswith("PANECHORUS_") and k not in unsafe}
+    if sys.platform == "darwin":  # some CLIs need Node, which they look for there
+        known = kept.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").split(":")
+        kept["PATH"] = ":".join([*known, *(str(p) for p in (*_MAC_PROGRAMS, Path.home() / ".local" / "bin") if str(p) not in known)])
     return {**kept, "OPENCODE_CONFIG_CONTENT": json.dumps(_OPENCODE)}
 
 
@@ -470,6 +485,12 @@ async def sign_in(agent: dict) -> None:
     options: dict[str, Any] = {"env": _cli_environment(), "cwd": str(Path.home())}
     if sys.platform == "win32":
         options["creationflags"] = subprocess.CREATE_NEW_CONSOLE
+    elif sys.platform == "darwin":
+        # Terminal runs a file that ends like this. The file takes itself away first.
+        with tempfile.NamedTemporaryFile("w", prefix="sign-in-", suffix=".command", delete=False) as script:
+            script.write(f'#!/bin/bash\nrm -f "$0"\ncd ~\nexport PATH={shlex.quote(options["env"]["PATH"])}\nexec {shlex.join(command)}\n')
+        os.chmod(script.name, 0o700)
+        command = ["open", "-a", "Terminal", script.name]
     else:
         terminals = {"gnome-terminal": "--", "konsole": "-e", "xfce4-terminal": "-x", "kitty": "--", "xterm": "-e", "x-terminal-emulator": "-e"}
         terminal = next(([path, flag] for name, flag in terminals.items() if (path := shutil.which(name))), None)

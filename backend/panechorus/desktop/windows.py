@@ -31,7 +31,7 @@ import winreg
 from PIL import Image
 
 from ..safety import BROWSERS, TERMINALS, is_search
-from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard
+from . import DesktopError, Element, NeedsInput, NotAnswering, PointerOverride, Snapshot, Window, is_web_address, keep_guard
 from .pages import on_lines
 from .rooms import Rooms
 
@@ -450,6 +450,18 @@ class WindowsDesktop:
         return Window(handle, title, _app_name(handle, process), (rect.left, rect.top, rect.right, rect.bottom))
 
     def snapshot(self, handle: int, owner: str) -> Snapshot:
+        """An app that is busy, such as one that has just opened, may not say what is in its window. That is not the same as an empty window."""
+        for wait in (0.2, 0.3, 0.5, 0):
+            shot, trouble = self._look_at(handle, owner, again=wait != 0.2)
+            if shot.elements:
+                return shot
+            time.sleep(wait)
+        if trouble:
+            raise NotAnswering(f"That window does not answer right now ({trouble}). Wait a moment and look again.")
+        return shot
+
+    def _look_at(self, handle: int, owner: str, again: bool) -> tuple[Snapshot, str]:
+        """What is in a window, and what went wrong on the way. ``again``: the first look found nothing, so take what counts as off screen as well."""
         self._com()
         window = self._window(handle)
         root = auto.ControlFromHandle(handle)
@@ -464,7 +476,8 @@ class WindowsDesktop:
             stack = [*self._tabs(root), page]
         most = MAX_ELEMENTS * (3 if page else 1)
         elsewhere = _cloaked(handle)
-        away = elsewhere or bool(user32.IsIconic(wintypes.HWND(handle)))
+        away = elsewhere or again or bool(user32.IsIconic(wintypes.HWND(handle)))
+        trouble = ""
         parts, seen = _child_windows(handle) if elsewhere else [], {handle}
         while stack or parts:
             if not stack:  # Windows leaves the inner windows of an app on another desktop out, such as the text of Notepad, so ask for each
@@ -495,7 +508,8 @@ class WindowsDesktop:
                         )
                         controls[index] = control
                 stack.extend(reversed(control.GetChildren()))
-            except Exception:  # the element vanished while we were reading it
+            except Exception as exc:  # the element vanished while we were reading it, or the app does not answer
+                trouble = trouble or " ".join(str(exc).split())[:120] or type(exc).__name__
                 continue
         above = below = False
         if page:
@@ -509,7 +523,7 @@ class WindowsDesktop:
             if place := self._place_on(page):
                 above, below = place[0] > 0.5, place[0] < 99.5
         self._controls[owner] = (handle, controls)
-        return Snapshot(window, elements, truncated, above, below)
+        return Snapshot(window, elements, truncated, above, below), trouble
 
     # -- web pages --------------------------------------------------------
     def _page(self, handle: int) -> auto.Control | None:

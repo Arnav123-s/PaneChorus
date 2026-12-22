@@ -15,7 +15,6 @@ import queue
 import re
 import select
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -31,6 +30,7 @@ from ..overlay import has_x11
 from ..safety import TERMINALS
 from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard
 from .pages import on_lines
+from .posix import Commands, _clean_env, _normal
 from .rooms import Rooms
 
 A11Y = "org.a11y.atspi."
@@ -717,12 +717,13 @@ class _FocusGuard:
         self._screen.display.sync()
 
 
-class LinuxDesktop:
+class LinuxDesktop(Commands):
     available = True
     aliases = APP_ALIASES
     system = "linux"
 
     def __init__(self) -> None:
+        super().__init__()
         self._thread = threading.local()
         sys.setswitchinterval(0.001)  # so that the focus guard gets its turn quickly while other threads read windows
         self._x11 = has_x11()
@@ -730,7 +731,6 @@ class LinuxDesktop:
         self._numbers: dict[Ref, int] = {}  # on Wayland windows have no number, so they get one
         self._known: dict[int, Ref] = {}
         self._controls: dict[str, tuple[int, dict[int, tuple[Ref, int, set[int]]]]] = {}
-        self._commands: dict[subprocess.Popen, str] = {}
         self._bus.call(ROOT, A11Y + "Accessible", "GetRole")  # fails here if there is no accessibility service
         self.note = "" if self._x11 else (
             "This is a Wayland session: agents read, click and write, but cannot show their cursors, press keys or borrow your mouse. "
@@ -1463,35 +1463,6 @@ class LinuxDesktop:
             time.sleep(0.15)
         raise DesktopError("The desktop did not allow that window to come to the front.")
 
-    # -- commands ---------------------------------------------------------
-    def run_command(self, command: str, owner: str) -> str:
-        process = subprocess.Popen(["bash", "-c", command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   cwd=str(Path.home()), env=_clean_env(), start_new_session=True)
-        self._commands[process] = owner
-        try:
-            out, _ = process.communicate(timeout=60)
-        except subprocess.TimeoutExpired as exc:
-            self._kill_tree(process)
-            raise DesktopError("The command was stopped after 60 seconds.") from exc
-        finally:
-            self._commands.pop(process, None)
-        text = out.decode("utf-8", "replace").strip()
-        if process.returncode:
-            raise DesktopError(f"The command failed (exit code {process.returncode}): {text[-1500:]}")
-        return text[:4000] or "(the command finished with no output)"
-
-    @staticmethod
-    def _kill_tree(process: subprocess.Popen) -> None:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)  # it is the leader of its own group
-        except ProcessLookupError:
-            pass
-
-    def kill_commands(self, owner: str | None = None) -> None:
-        for process, started_by in list(self._commands.items()):
-            if owner is None or started_by == owner:
-                self._kill_tree(process)
-
     # -- pictures ---------------------------------------------------------
     def screenshot(self, handle: int | None = None, max_width: int = 1280) -> bytes:
         if not self._x11:
@@ -1515,11 +1486,3 @@ class LinuxDesktop:
         buffer = io.BytesIO()
         image.save(buffer, "JPEG", quality=72)
         return buffer.getvalue()
-
-
-def _clean_env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if not k.startswith("PANECHORUS_")}
-
-
-def _normal(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")

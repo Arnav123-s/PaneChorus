@@ -63,6 +63,10 @@ def create_overlay():
         from .overlay_x11 import X11Overlay
 
         return X11Overlay()
+    if sys.platform == "darwin":
+        from .overlay_mac import MacOverlay
+
+        return MacOverlay()
     return NullOverlay()
 
 

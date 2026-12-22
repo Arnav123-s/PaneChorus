@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -52,3 +52,9 @@ jobs:
         env: { PANECHORUS_MUST_HAVE_DESKTOP: "1", GDK_BACKEND: x11 }
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24" dbus-run-session -- bash -c 'openbox & sleep 1; python -m pytest -v'
+      - name: pytest, with tests against real Mac apps
+        if: runner.os == 'macOS'
+        env: { PANECHORUS_MUST_HAVE_DESKTOP: "1" }
+        run: |
+          sudo xattr -dr com.apple.quarantine '/Applications/Google Chrome.app'  # or macOS asks about it first
+          python -m pytest -v

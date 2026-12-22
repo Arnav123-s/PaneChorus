@@ -60,7 +60,7 @@ def _known_folders() -> dict[str, Path]:
             path = subprocess.run(["xdg-user-dir", key], capture_output=True, text=True, timeout=5, env=_clean_env()).stdout.strip()
             if path and Path(path) != home:  # it answers with the home folder if there is none
                 found[place] = Path(path)
-    return {place: found.get(place, home / place) for place in PLACES}
+    return {place: found.get(place, home / ("Movies" if place == "Videos" and sys.platform == "darwin" else place)) for place in PLACES}
 
 
 class Files:

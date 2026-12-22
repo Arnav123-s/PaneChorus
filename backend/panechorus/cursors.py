@@ -208,7 +208,9 @@ def _ring(figure: Image.Image, radius: int, color: tuple[int, int, int]) -> None
 
 
 class Pointers:
-    """The part of an overlay that the engine talks to about pointers. Both overlays use it."""
+    """The part of an overlay that the engine talks to about pointers. All overlays use it."""
+
+    fine = 1  # pixels for one unit of ``area``, for screens that have more of them
 
     def __init__(self) -> None:
         self._goals: dict[str, tuple[tuple[int, int], float]] = {}
@@ -239,11 +241,12 @@ class Pointers:
             return None
         left, _, right, bottom, scale = self.area
         place = self._menus.setdefault(agent_id, next(n for n in range(99) if n not in self._menus.values()))
-        image, *spots = card.menu(by, color, apps, typed, pressed, scale)
-        wide = image.width + round(12 * scale)
-        x, y = left + round(12 * scale) + place % max((right - left) // wide, 1) * wide, bottom - image.height - round(12 * scale)
-        self._queue.put(("menu", agent_id, image, x, y))
-        field, first = ((x + spot[0], y + spot[1], x + spot[2], y + spot[3]) for spot in spots)
+        fine = self.fine
+        image, *spots = card.menu(by, color, apps, typed, pressed, scale * fine)
+        wide = image.width // fine + round(12 * scale)
+        x, y = left + round(12 * scale) + place % max((right - left) // wide, 1) * wide, bottom - image.height // fine - round(12 * scale)
+        self._queue.put(("menu", agent_id, image, x, y, *([fine] if fine > 1 else [])))
+        field, first = ((x + spot[0] // fine, y + spot[1] // fine, x + spot[2] // fine, y + spot[3] // fine) for spot in spots)
         return field, first
 
     def close_menu(self, agent_id: str) -> None:

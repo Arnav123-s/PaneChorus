@@ -17,7 +17,7 @@ from . import providers
 from .actions import ACTIONS, Action, FINISHED_SCHEMA, InvalidAction, exact_schema, parse_action, schema_for
 from .companion import PETS
 from .cursors import first_word
-from .desktop import Desktop, DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window
+from .desktop import Desktop, DesktopError, Element, NeedsInput, NotAnswering, PointerOverride, Snapshot, Window
 from .desktop.rooms import SHARED
 from .safety import RANKS, SAFE, Risk, classify, may_answer, needs_approval
 from .service_voice import offers
@@ -27,13 +27,16 @@ from .toolbox import CHANGES, FACTS, TOOLS, Toolbox, explained, offered
 from .voice import Voice
 
 APPS = ["notepad", "calculator", "paint", "wordpad", "explorer", "settings", "browser"]
-ALSO_CALLED = {"notepad": "text editor|editor|gedit|kate|mousepad", "calculator": "calc", "explorer": "file manager|nautilus|dolphin", "browser": "firefox|chrome|chromium|edge"}
+ALSO_CALLED = {"notepad": "text ?editor|text ?edit|editor|gedit|kate|mousepad", "calculator": "calc", "explorer": "file manager|nautilus|dolphin|finder", "browser": "firefox|chrome|chromium|edge|safari"}
 OVERRIDE_PX = {"high": 14, "medium": 28, "low": 56}
 SHOWN_AS = {"click": "click", "write_text": "type", "press_keys": "type", "scroll": "click", "run_command": "run", "open_app": "open", "open_url": "open", "message_agent": "talk",
             "look_up": "open", "read_page": "open", "save_file": "type", "draw": "type"}
-# What the menu calls the apps, on Windows and elsewhere.
-APP_NAMES = {"notepad": ("Notepad", "Text Editor"), "calculator": ("Calculator",) * 2, "paint": ("Paint",) * 2, "wordpad": ("WordPad", "Writer"),
-             "explorer": ("File Explorer", "Files"), "settings": ("Settings",) * 2, "browser": ("Web Browser",) * 2}
+# What the menu calls the apps.
+APP_NAMES = {
+    "windows": {"notepad": "Notepad", "calculator": "Calculator", "paint": "Paint", "wordpad": "WordPad", "explorer": "File Explorer", "settings": "Settings", "browser": "Web Browser"},
+    "linux": {"notepad": "Text Editor", "calculator": "Calculator", "paint": "Paint", "wordpad": "Writer", "explorer": "Files", "settings": "Settings", "browser": "Web Browser"},
+    "mac": {"notepad": "TextEdit", "calculator": "Calculator", "paint": "Preview", "wordpad": "Pages", "explorer": "Finder", "settings": "System Settings", "browser": "Web Browser"},
+}
 FIELDS = ("Edit", "Document", "ComboBox")  # what text can be written into
 DESKTOP_ACTIONS = {"open_app", "open_url", "click", "write_text", "press_keys", "scroll", "run_command", *CHANGES}
 TERMINAL_WORDS = re.compile(r"\b(powershell|bash|shell|terminal|command line|script|disk (?:space|usage)|process(?:es)?|services?)\b", re.I)
@@ -83,9 +86,11 @@ def for_system(prompt: str, system: str) -> str:
     """The prompts are written for Windows."""
     if system == "windows":
         return prompt
+    mac = system == "mac"
+    editor, files, shortcut = ("TextEdit", "the Finder", "cmd") if mac else ("the text editor", "the file manager", "ctrl")
     for here, there in (
-        ("a real Windows PC", "a real Linux computer"), ("one PowerShell command", "one bash command"), ("this PowerShell command: Get-Date", "this command: date"),
-        ('"target":"Get-Date"', '"target":"date"'), ("For explorer, text", "notepad is the text editor and explorer the file manager. For explorer, text"),
+        ("a real Windows PC", "a real Mac" if mac else "a real Linux computer"), ("ctrl+s", f"{shortcut}+s"), ("one PowerShell command", "one bash command"), ("this PowerShell command: Get-Date", "this command: date"),
+        ('"target":"Get-Date"', '"target":"date"'), ("For explorer, text", f"notepad is {editor} and explorer {files}. For explorer, text"),
     ):
         prompt = prompt.replace(here, there)
     return prompt
@@ -218,7 +223,7 @@ MORE_WORK = re.compile(r"\b(?:then|and (?:open|write|tell|show|save|click))\b", 
 ABOUT_COMMANDS = re.compile(r"\b(?:run|commands?|powershell|bash|shell|terminal|free space|disk|folders?|files?)\b", re.I)
 ABOUT_WEB = re.compile(r"https?:|www\.|\.(?:com|org|net|io)\b|\b(?:web|website|site|page|online|internet|url|link|browser?|google|search)\b", re.I)
 PATIENCE = 60  # seconds that an agent waits for a pause in the user's typing
-RESERVED_NAMES = {"you", "me", "user", "owner", "admin", "system", "windows", "linux", "panechorus", "all", "everyone", "auto", "yes", "no"}
+RESERVED_NAMES = {"you", "me", "user", "owner", "admin", "system", "windows", "linux", "mac", "panechorus", "all", "everyone", "auto", "yes", "no"}
 MAX_MESSAGES = 5  # per task, so that agents cannot chat forever at the user's cost
 WAIT_FOR_WINDOW = 180
 
@@ -861,7 +866,13 @@ class Engine:
                         lines.append("(more elements are not shown)")
                     if mode != "ui_tree" and task.agent.get("supportsVision"):
                         handle = task.window.handle if mode == "active_window" else None
-                        image = await self.in_background(self.desktop.screenshot, handle)
+                        try:
+                            image = await self.in_background(self.desktop.screenshot, handle)
+                        except DesktopError as exc:
+                            lines.append(f"(no picture this time: {exc})")
+                except NotAnswering as exc:
+                    task.snapshot = None  # it is still its window
+                    lines.append(f"You are working in {task.window.title!r}. {exc}")
                 except DesktopError as exc:
                     task.window = None
                     lines.append(f"Your window is not available: {exc}")
@@ -1261,7 +1272,7 @@ class Engine:
     async def _open_by_hand(self, task: Task, target: str) -> None:
         """Its pointer goes to a small menu, looks for the app there and presses it. No model is asked for this, so it costs no tokens."""
         key = target.strip().lower()
-        names = {app: name[self.desktop.system != "windows"] for app, name in APP_NAMES.items()}
+        names = APP_NAMES[self.desktop.system]
         name = names.get(self.desktop.aliases.get(key, key))
         if not name or not self._by_hand(task):
             return
@@ -1721,7 +1732,13 @@ class Engine:
             if handle in task.shared and element:
                 # Look again: a teammate may have written since the agent last looked.
                 for wait in (0.2, 0.4, 0.8, 1.6, 0):  # a field can be missing for a moment while the teammate writes in it
-                    task.snapshot = await self._on_ui(self.desktop.snapshot, handle, task.id)
+                    try:
+                        task.snapshot = await self._on_ui(self.desktop.snapshot, handle, task.id)
+                    except DesktopError:
+                        if not wait:
+                            raise
+                        await asyncio.sleep(wait)
+                        continue
                     now = next((e for e in task.snapshot.elements if (e.type, e.name) == (element.type, element.name)), None)
                     if now:
                         break
@@ -1886,7 +1903,7 @@ class Engine:
         """The desktop may only become ready after the app has started, and nobody should have to restart the app for that."""
         while not self.desktop.available and (again := self.desktop.again):
             await asyncio.sleep(pause)
-            pause = min(pause * 2, longest)
+            pause = min(pause * 2, longest, self.desktop.longest)
             self.desktop = await self.in_background(again)
             if self.desktop.available:
                 self.on_change()
