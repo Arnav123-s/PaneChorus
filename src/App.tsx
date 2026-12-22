@@ -1,5 +1,5 @@
 import { AlertCircle, Menu, Moon, OctagonX, Pause, Play, PlugZap, Sun } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { send, useStudio } from './api';
 import { AgentsView } from './components/AgentsView';
 import { ApprovalStack } from './components/ApprovalStack';
@@ -13,6 +13,7 @@ import { StudioView } from './components/StudioView';
 import { SystemView } from './components/SystemView';
 import { Button } from './components/ui';
 import { isActive } from './labels';
+import { useLook } from './looks';
 import type { NavSection } from './types';
 
 const TITLES: Record<NavSection, string> = {
@@ -28,19 +29,7 @@ export default function App() {
   const { state, connection, error, clearError, run } = useStudio();
   const [section, setSection] = useState<NavSection>('studio');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [dark, setDark] = useState(() => localStorage.getItem('panechorus.dark') === 'true');
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark);
-    localStorage.setItem('panechorus.dark', String(dark));
-  }, [dark]);
-
-  const [calm, setCalm] = useState(() => localStorage.getItem('panechorus.calm') === 'true');
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('calm', calm);
-    localStorage.setItem('panechorus.calm', String(calm));
-  }, [calm]);
+  const { look, dark, change } = useLook();
 
   if (!state || connection !== 'open') {
     return (
@@ -103,7 +92,7 @@ export default function App() {
             <button
               type="button"
               aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
-              onClick={() => setDark((d) => !d)}
+              onClick={() => change({ light: dark ? 'light' : 'dark' })}
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -124,11 +113,11 @@ export default function App() {
             </div>
           )}
           <ApprovalStack approvals={state.approvals} tasks={state.tasks} run={run} />
-          {section === 'studio' && <StudioView state={state} run={run} onOpenAgents={() => setSection('agents')} />}
+          {section === 'studio' && <StudioView state={state} run={run} look={look} onOpenAgents={() => setSection('agents')} />}
           {section === 'chat' && <GroupChatView state={state} run={run} onOpenStudio={() => setSection('studio')} />}
           {section === 'agents' && <AgentsView state={state} run={run} />}
           {section === 'history' && <HistoryView sessions={state.sessions} run={run} />}
-          {section === 'safety' && <SafetyView state={state} run={run} dark={dark} onDark={setDark} calm={calm} onCalm={setCalm} />}
+          {section === 'safety' && <SafetyView state={state} run={run} look={look} dark={dark} change={change} />}
           {section === 'system' && <SystemView state={state} run={run} />}
         </main>
       </div>

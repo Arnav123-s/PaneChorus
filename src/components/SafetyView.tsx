@@ -1,6 +1,8 @@
 import { send, type Run } from '../api';
 import { MODE_LABELS, RANK_LABELS } from '../labels';
 import type { DesktopMode, SafetyPolicy, SettingsPatch, StudioSettings, StudioState } from '../types';
+import type { Look } from '../looks';
+import { LookPicker } from './LookPicker';
 import { Card, Field, INPUT, Toggle } from './ui';
 
 const CONFIRM: [keyof SafetyPolicy, string, string][] = [
@@ -15,14 +17,15 @@ const KINDS = {
 } as const;
 const BOSSES = ['submanager', 'manager', 'head'] as const;
 
-export function SafetyView({ state, run, dark, onDark, calm, onCalm }: {
-  state: StudioState; run: Run; dark: boolean; onDark: (on: boolean) => void; calm: boolean; onCalm: (on: boolean) => void;
+export function SafetyView({ state, run, look, dark, change }: {
+  state: StudioState; run: Run; look: Look; dark: boolean; change: (part: Partial<Look>) => void;
 }) {
   const { policy, settings } = state;
   const save = (patch: SettingsPatch) => void run(send('PUT', '/settings', patch));
 
   return (
     <div className="space-y-5 max-w-3xl">
+      <LookPicker look={look} dark={dark} change={change} />
       <Card title="Ask me before" hint="Checked by PaneChorus itself, from what is really on screen. A model cannot switch this off or talk its way past it.">
         <div className="divide-y divide-slate-100 dark:divide-slate-800">
           {CONFIRM.map(([key, title, hint]) => (
@@ -116,12 +119,6 @@ export function SafetyView({ state, run, dark, onDark, calm, onCalm }: {
           </Row>
           <Row title="Start tasks straight after dictation" hint="Off: you can read the text first.">
             <Toggle label="Start tasks straight after dictation" checked={policy.voiceAutoSend} onChange={(on) => save({ policy: { voiceAutoSend: on } })} />
-          </Row>
-          <Row title="Playful animations" hint="The pets, the meadow and other small movements in this window.">
-            <Toggle label="Playful animations" checked={!calm} onChange={(on) => onCalm(!on)} />
-          </Row>
-          <Row title="Dark mode">
-            <Toggle label="Dark mode" checked={dark} onChange={onDark} />
           </Row>
         </div>
       </Card>

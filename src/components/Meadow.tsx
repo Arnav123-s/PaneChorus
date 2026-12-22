@@ -1,4 +1,5 @@
-import { useMemo, type ReactNode, type RefObject } from 'react';
+import { useMemo, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import type { Look } from '../looks';
 import type { Treat } from './useLives';
 
 /**
@@ -63,17 +64,18 @@ function scatter(count: number, top: number, seed: number) {
 const TUFTS = scatter(110, HORIZON + 4, 7);
 const SHADES = scatter(80, HORIZON + 3, 23);
 const BLOOMS = scatter(26, HORIZON + 6, 41);
+const FLAKES = scatter(26, 0, 77);
 const BANDS = [0, 12, 23, 33, 42];
 
-export function Meadow({ title, field, treat, onTreat, children }: {
-  title: string; field: RefObject<HTMLDivElement | null>; treat: Treat | null; onTreat: (clientX: number) => void; children: ReactNode;
+export function Meadow({ title, look, field, treat, onTreat, children }: {
+  title: string; look: Look; field: RefObject<HTMLDivElement | null>; treat: Treat | null; onTreat: (clientX: number) => void; children: ReactNode;
 }) {
   const hour = new Date().getHours();
-  const time = hour < 6 || hour >= 21 ? 'night' : hour < 8 || hour >= 18 ? 'evening' : 'day';
+  const time = look.time !== 'clock' ? look.time : hour < 6 || hour >= 21 ? 'night' : hour < 8 || hour >= 18 ? 'evening' : 'day';
   const hello = hour < 5 || hour >= 18 ? 'Good evening!' : hour < 12 ? 'Good morning!' : 'Good afternoon!';
   return (
     <div
-      ref={field} className="meadow relative overflow-hidden" data-time={time}
+      ref={field} className="meadow relative overflow-hidden" data-look={look.theme} data-time={time}
       onClick={(e) => { if (!(e.target as Element).closest('label, button, input')) onTreat(e.clientX); }}
     >
       <svg aria-hidden="true" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="xMidYMin slice" shapeRendering="crispEdges" className="absolute inset-0 h-full w-full">
@@ -151,6 +153,12 @@ export function Meadow({ title, field, treat, onTreat, children }: {
         {[[84, 58], [140, 50], [186, 70], [232, 60], [300, 72], [344, 52], [40, 74]].map(([x, y], i) => (
           <rect key={x} x={x} y={y} width={1} height={1} fill="var(--fire)" className="fire" style={{ animationDelay: `${i * 0.7}s` }} />
         ))}
+        {/* petals, leaves or snow */}
+        <g className="fall" fill="var(--fall)">
+          {FLAKES.map(([x, y], i) => (
+            <path key={i} d={i % 3 ? 'M0 0h1v1h-1z' : 'M0 0h2v1h-2zM0 1h1v1h-1z'} style={{ '--x': `${x}px`, animationDuration: `${9 + (i % 5) * 2}s`, animationDelay: `${-(y / HEIGHT) * 9 - i * 0.7}s` } as CSSProperties} />
+          ))}
+        </g>
       </svg>
       <div className="relative min-h-44" style={{ aspectRatio: `${WIDTH} / ${HORIZON - 2}` }}>
         <p className="hello absolute left-5 top-4 right-5 sm:left-6 sm:top-5 text-sm font-semibold">{hello}</p>

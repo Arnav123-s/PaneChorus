@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./looks.css";
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* Honey paper, cocoa and moss: warm, and darker than white, so it is easy on the eyes. */
@@ -226,11 +227,16 @@
 .meadow .flap-a { animation: flipOut 0.4s step-end infinite; }
 .meadow .flap-b { opacity: 0; animation: flipIn 0.4s step-end infinite; }
 .meadow[data-time="night"] .flutter, .dark .meadow .flutter { display: none; }
+.meadow .fall { display: none; }
+.meadow:is([data-look="blossom"], [data-look="autumn"], [data-look="snow"]) .fall { display: block; }
+.meadow .fall path { animation: fall 12s steps(90) infinite; }
+.calm .meadow .fall { display: none; }
 .meadow .fire { opacity: 0; animation: glow 4.8s steps(8) infinite; }
 @keyframes drift { from { transform: translateX(0); } to { transform: translateX(-60px); } }
 @keyframes smoke { from { opacity: 0.8; transform: translateY(1px); } to { opacity: 0; transform: translateY(-4px); } }
 @keyframes treat { from { transform: translateY(-40px); } to { transform: none; } }
 @keyframes flutter { 0% { transform: none; } 20% { transform: translate(14px, -9px); } 40% { transform: translate(30px, 3px); } 60% { transform: translate(22px, 14px); } 80% { transform: translate(44px, 6px); } 100% { transform: translate(58px, -6px); } }
+@keyframes fall { from { transform: translate(var(--x), -4px); } 50% { transform: translate(calc(var(--x) - 9px), 48px); } to { transform: translate(calc(var(--x) - 4px), 104px); } }
 @keyframes glow { 0%, 100% { opacity: 0; transform: none; } 50% { opacity: 1; transform: translate(3px, -3px); } }
 
 /* Switched off in Settings */

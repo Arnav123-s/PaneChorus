@@ -11,6 +11,7 @@ import { Meadow } from './Meadow';
 import { RankTag } from './RankTag';
 import { Setup } from './Setup';
 import { useLives } from './useLives';
+import type { Look } from '../looks';
 import { Button, Card, IconButton, INPUT, Segmented } from './ui';
 
 const MODE_HINTS: Record<DesktopMode, string> = {
@@ -19,7 +20,7 @@ const MODE_HINTS: Record<DesktopMode, string> = {
   control: 'One agent uses your real mouse. Move the mouse to take it back at any time.',
 };
 
-export function StudioView({ state, run, onOpenAgents }: { state: StudioState; run: Run; onOpenAgents: () => void }) {
+export function StudioView({ state, run, look, onOpenAgents }: { state: StudioState; run: Run; look: Look; onOpenAgents: () => void }) {
   const [agentId, setAgentId] = useState('auto');
   const [mode, setMode] = useState<DesktopMode>(state.policy.defaultMode);
   const [text, setText] = useState('');
@@ -73,7 +74,7 @@ export function StudioView({ state, run, onOpenAgents }: { state: StudioState; r
 
       {ready.length > 0 && (
         <section className="overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
-          <Meadow title="What can we do for you?" field={field} treat={treat} onTreat={drop}>
+          <Meadow title="What can we do for you?" look={look} field={field} treat={treat} onTreat={drop}>
             <fieldset aria-label="Agent">
               <legend className="sr-only">Who should do it?</legend>
               <div className="flex flex-wrap items-end justify-center gap-x-5 gap-y-4">
