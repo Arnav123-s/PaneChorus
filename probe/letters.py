@@ -41,7 +41,10 @@ threads = [threading.Thread(target=work, args=(str(n), windows[n], job)) for n, 
 threading.Thread(target=eyes, daemon=True).start(); [t.start() for t in threads]
 while clock() < 40:
     c = "abcdefghijklmnopqrstuvwxyz"[len(typed) % 26]; key = ord(c.upper()); typed.append((clock(), c)); user32.keybd_event(key, 0, 0, 0); user32.keybd_event(key, 0, 2, 0); time.sleep(0.03)
-done.set(); [t.join() for t in threads]; time.sleep(1)
+done.set(); [t.join() for t in threads]; ended = clock(); time.sleep(1); early = len(saved.read_text()); same = 0
+while same < 15 and clock() < ended + 60:
+    n = len(saved.read_text()); time.sleep(0.2); same = same + 1 if len(saved.read_text()) == n else 0
+print("after 1 s", early, "| after", round(clock() - ended, 1), "s", len(saved.read_text()), "of", len(typed))
 text, all_ = saved.read_text(), "".join(c for _, c in typed); lost = []
 for op, a, b, *_ in difflib.SequenceMatcher(None, all_, text, autojunk=False).get_opcodes():
     if op in ("delete", "replace"): lost += range(a, b)
