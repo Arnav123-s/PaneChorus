@@ -1107,10 +1107,11 @@ async def test_a_small_model_is_not_done_before_it_clicked(make_engine, desktop,
 async def test_a_small_model_goes_on_after_an_answer_that_was_cut_off(make_engine, desktop, until):
     """A task from the chat does not say which app to use. One answer that was cut off is no reason to give up."""
     engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("finish"), step("write_text", element=1, text="Together")])
-    offered, answer = [], engine.ask
+    offered, answer, free = [], engine.ask, []
 
     async def watch(agent, system, prompt, schema, image=None):
         if "anyOf" in schema:
+            free.append(agent.get("temperature", 0))
             offered.append([v["properties"]["action"]["enum"][0] for v in schema["anyOf"]])
             if len(offered) == 2:
                 raise InvalidAction("Too long.")
@@ -1120,6 +1121,7 @@ async def test_a_small_model_goes_on_after_an_answer_that_was_cut_off(make_engin
     task = engine.start_task("agent-ollama", "Write a two-line poem about teamwork.")
     await until(lambda: ("write_text", "Together") in desktop.calls)
     assert "fail" in offered[1] and "fail" not in offered[2]
+    assert free[:4] == [0, 0, 0.6, 0]  # the same question again would only give the same answer
     assert not {"finish", "fail", "wait"} & set(offered[3])  # it said that it was done, with nothing written
 
 

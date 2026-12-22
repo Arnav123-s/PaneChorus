@@ -576,7 +576,8 @@ class Engine:
             self.on_change()
             prompt, image = await self._observe(task)
             try:
-                reply = await self._ask(task.agent, for_system(LOCAL_SYSTEM if providers.is_local(task.agent) else SYSTEM, self.desktop.system).format(name=task.name), prompt, self._schema(task), image)
+                agent = {**task.agent, "temperature": 0.6} if invalid and providers.is_local(task.agent) else task.agent  # or it gets stuck in the same way again
+                reply = await self._ask(agent, for_system(LOCAL_SYSTEM if providers.is_local(task.agent) else SYSTEM, self.desktop.system).format(name=task.name), prompt, self._schema(task), image)
                 task.tokens += reply.tokens
                 if isinstance(label := reply.data.get("element"), str) and label in task.labels:
                     reply.data["element"] = task.labels[label]
