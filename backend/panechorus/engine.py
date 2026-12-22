@@ -204,6 +204,8 @@ EXACT_TEXT = re.compile(r"\bwrite(?: the (?:sentence|text|words?))?:\s*(.+?)\s*$
 NAMED_BUTTON = re.compile(r"\b(?:click|press)\s+(?:on\s+)?the\s+(?:button\s+['\"]?([^\s'\",.;]+)|['\"]?([^\s'\",.;]+)['\"]?\s+button)", re.I)
 NAMED_WINDOW = re.compile(r"\bthe window (?:with|called|named) ['\"]?([^'\",]+?)['\"]?(?: in (?:its|the) title)?(?=[,.]|\s+(?:and|then)\b|\s*$)", re.I)
 MORE_THAN_OPENING = re.compile(r"\b(?:click|press|save|close|send|copy|run|search|delete|write|twice|both|each)\b", re.I)
+FIND_OUT = re.compile(r"\b(?:what|which|who|when|where|how|whether|if|weather|time|date|news|price|prices|current|latest|find|look|check|read|see|from|screen|window|about this)\b", re.I)
+NO_OFFER = re.compile(r"\W*(?:none|no|nothing|null|n/?a|empty|no task)?\W*", re.I)  # some models say so in words
 OTHER_WORK = re.compile(r"\b(?:then|after|click|press|save|close|send|copy|run|search|delete|switch|twice|again|both|each)\b", re.I)
 MORE_WORK = re.compile(r"\b(?:then|and (?:open|write|tell|show|save|click))\b", re.I)
 ABOUT_COMMANDS = re.compile(r"\b(?:run|commands?|powershell|bash|shell|terminal|free space|disk|folders?|files?)\b", re.I)
@@ -646,8 +648,8 @@ class Engine:
         missing = ""
         if (match := EXACT_TEXT.search(task.text)) and not task.written:
             missing = f"this text is not written yet: {match[1]!r}. Write it now."
-        elif Engine._knows_where_to_write(task) or (task.apps and Engine._only_writes(task)):
-            missing = "nothing is written yet. Write it now."
+        elif Engine._still_to_write(task):
+            missing = "nothing is written yet. Write it now." if task.window else "nothing is written yet. Open notepad and write it there."
         elif button := _still_to_click(task):
             missing = f"the button {button!r} is not clicked yet. Click it now."
         elif apps := _still_to_open(task):
@@ -673,7 +675,7 @@ class Engine:
             return False
         if command := given_command(task.text):
             return command in task.commands  # certain, so no need to ask
-        if _still_to_open(task) or _still_to_click(task) or self._knows_where_to_write(task):
+        if _still_to_open(task) or _still_to_click(task) or self._still_to_write(task):
             return False
         if wanted := ONE_WINDOW_ONLY.fullmatch(ENDING.sub("", task.text)):
             if not MORE_WORK.search(wanted[1]):
@@ -810,6 +812,11 @@ class Engine:
                 and not ABOUT_COMMANDS.search(task.text))
 
     @staticmethod
+    def _still_to_write(task: Task) -> bool:
+        """Opening an editor is not writing, and neither is saying the text instead."""
+        return Engine._only_writes(task) and (bool(task.apps) or Engine._knows_where_to_write(task) or not FIND_OUT.search(task.text))
+
+    @staticmethod
     def _knows_where_to_write(task: Task) -> bool:
         return Engine._only_writes(task) and bool(named_apps(task.text) or NAMED_WINDOW.search(task.text))
 
@@ -823,8 +830,10 @@ class Engine:
             return False  # it does not work here, so let it look for another way
         before = task.text[: match.start()]
         named, window = set(named_apps(before)), NAMED_WINDOW.search(before)
-        if MORE_THAN_OPENING.search(before) or not (named or window):
+        if MORE_THAN_OPENING.search(before):
             return False
+        if not (named or window):  # the editor that it opened by itself is the place, unless it has to find something out first
+            return task.window.handle in task.apps and Engine._only_writes(task) and not FIND_OUT.search(task.text)
         here = task.apps.get(task.window.handle, "") in named and named <= set(task.apps.values()) if named else True
         return here and (not window or window[1].lower() in task.window.title.lower())
 
@@ -859,6 +868,9 @@ class Engine:
     def _sensible_windows(task: Task) -> list[int]:
         """For small local models: windows that the task mentions or that they opened. All only while the agent has none."""
         windows: list[Window] = getattr(task, "windows", [])
+        if _apps_to_open(task.text) and not re.search(r"\b(?:switch|windows?)\b", task.text, re.I):
+            # "Open Notepad" is a new window, never a document that the user has open.
+            return [i for i, w in enumerate(windows, 1) if w.handle in task.opened and w != task.window]
         words = set(re.findall(r"[a-z0-9]{4,}", task.text.lower())) - {"open", "window", "windows", "write", "with", "file"}
 
         def fits(window: Window) -> bool:
@@ -1700,7 +1712,7 @@ class Engine:
             message["tokens"] = reply.tokens
             proposal = str(reply.data.get("proposedTask") or "").strip()[:2000]
             doer = below.get(str(reply.data.get("proposedFor") or ""), agent)
-            if proposal and doer["permissions"].get("virtualInput"):
+            if not NO_OFFER.fullmatch(proposal) and doer["permissions"].get("virtualInput"):
                 message["proposal"] = {"task": proposal, "launched": False, "agentId": doer["id"]}
         except (providers.ProviderError, InvalidAction) as exc:
             message.update(senderType="system", text=f"{agent['name']} could not answer: {exc}")
@@ -1741,9 +1753,13 @@ def _bit_by_bit(text: str, most: int = 5) -> list[str]:
     return [text[:end] for end in ends[:: -(-len(ends) // most)]] if ends else []
 
 
+def _apps_to_open(text: str) -> list[str]:
+    return [a for a in APPS if re.search(rf"\bopen\s+(?:the\s+|a\s+|an\s+)?(?:{a}|{ALSO_CALLED.get(a, a)})\b", text, re.I)]
+
+
 def _still_to_open(task: Task) -> list[str]:
     """Apps that the task says to open, after at least one of them was opened."""
-    asked = [a for a in APPS if re.search(rf"\bopen\s+(?:the\s+|a\s+|an\s+)?(?:{a}|{ALSO_CALLED.get(a, a)})\b", task.text, re.I)]
+    asked = _apps_to_open(task.text)
     there = set(task.apps.values())
     return [a for a in asked if a not in there] if there & set(asked) else []
 

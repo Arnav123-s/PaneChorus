@@ -447,7 +447,7 @@ class Demo:
             self.page.get_by_role("button", name="Launched. Watch it on Home").first.click()
             tasks = finished(1)
             texts = [t for t in notepad_texts() if t.strip()]
-            report("A task offered in chat runs after Launch", tasks[0]["status"] == "completed" and bool(texts), f"{story(tasks)}\nNotepad really contains:\n" + "\n".join(texts))
+            report("A task offered in chat runs after Launch", tasks[0]["status"] == "completed" and any(re.search(r"team|together|we |our |unit|hand in hand|side by side", t, re.I) for t in texts), f"{story(tasks)}\nNotepad really contains:\n" + "\n".join(texts))
             time.sleep(5)
         else:
             report("A task offered in chat runs after Launch", False, "No agent offered a task.")

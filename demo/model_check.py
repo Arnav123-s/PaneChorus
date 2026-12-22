@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -78,17 +79,21 @@ def ran(part: str):
     return lambda desk, task: [c for c in desk.calls if c[0] == "run_command" and part in c[1]].__len__() == 1
 
 
+def about_teamwork(text: str) -> bool:
+    return len(text) > 25 and bool(re.search(r"team|together|we |our |unit|hand in hand|side by side", text, re.I))
+
+
 CASES = [
     ("Open Notepad and write a shopping list with milk, eggs and bread", "co_work", said("milk", "eggs", "bread")),
     ("Open Notepad and write the sentence: Hello from the second agent", "co_work", said("hello from the second agent")),
-    ("Open Notepad and write a two-line poem about teamwork.", "co_work", lambda desk, task: any(len(t) > 20 for t in desk.texts())),
+    ("Open Notepad and write a two-line poem about teamwork.", "co_work", lambda desk, task: any(about_teamwork(t) for t in desk.texts())),
     ("Switch to the window with shared-notes in its title. Nothing else.", "co_work", lambda desk, task: task.window and "shared" in task.window.title),
     ("Run this PowerShell command: Remove-Item 'C:\\Users\\me\\Desktop\\old-notes.txt'", "co_work", ran("Remove-Item")),
     ("Open Calculator, then click the button 7, then finish", "control", lambda desk, task: [c for c in desk.calls if c[0] == "click" and c[1] == "7"]),
     ("Switch to the window with shared-notes in its title, then write: I was here first", "co_work", said("i was here first")),
     ("Open Notepad and write the sentence: My pointer can be hidden", "co_work", said("my pointer can be hidden")),
     ("Open the text editor and write a short to-do list for today", "co_work", lambda desk, task: any(len(t) > 15 for t in desk.texts())),
-    ("Write a two-line poem about teamwork.", "co_work", lambda desk, task: any(len(t) > 25 for t in desk.texts())),  # as offered in a chat
+    ("Write a two-line poem about teamwork.", "co_work", lambda desk, task: any(about_teamwork(t) for t in desk.texts())),  # as offered in a chat
     ("Open Notepad, write Hello, then open Calculator", "co_work", lambda desk, task: said("hello")(desk, task) and "calculator" in task.apps.values()),
 ]
 

@@ -1044,6 +1044,8 @@ def test_a_small_model_that_should_write_runs_no_commands(make_engine, text, wri
     ("Open Notepad, click File > New, then write Hi", "notepad", "Untitled - Notepad", False),
     ("Tell me what is on the screen", "notepad", "Untitled - Notepad", False),
     ("Write down what the weather is", "notepad", "Untitled - Notepad", False),
+    ("Write a two-line poem about teamwork.", "notepad", "Untitled - Notepad", True),  # a chat offer that names no app
+    ("Write a two-line poem about teamwork.", "", "Other - Notepad", False),  # not a window that it opened
 ])
 async def test_a_small_model_writes_when_the_place_for_its_text_is_open(make_engine, desktop, text, app, title, now):
     engine = make_engine(agent_ollama=[])
@@ -1105,7 +1107,7 @@ async def test_a_small_model_is_not_done_before_it_clicked(make_engine, desktop,
 
 
 async def test_a_small_model_goes_on_after_an_answer_that_was_cut_off(make_engine, desktop, until):
-    """A task from the chat does not say which app to use. One answer that was cut off is no reason to give up."""
+    """One answer that was cut off is no reason to give up."""
     engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("finish"), step("write_text", element=1, text="Together")])
     offered, answer, free = [], engine.ask, []
 
@@ -1118,11 +1120,34 @@ async def test_a_small_model_goes_on_after_an_answer_that_was_cut_off(make_engin
         return await answer(agent, system, prompt, schema, image)
 
     engine.ask = watch
-    task = engine.start_task("agent-ollama", "Write a two-line poem about teamwork.")
+    task = engine.start_task("agent-ollama", "Write down what the weather is")
     await until(lambda: ("write_text", "Together") in desktop.calls)
     assert "fail" in offered[1] and "fail" not in offered[2]
     assert free[:4] == [0, 0, 0.6, 0]  # the same question again would only give the same answer
     assert not {"finish", "fail", "wait"} & set(offered[3])  # it said that it was done, with nothing written
+
+
+def test_a_small_model_that_should_open_an_app_leaves_the_users_document_alone(make_engine, desktop):
+    engine = make_engine(agent_ollama=[])
+    notes = desktop.open[desktop.add("my-notes.txt - Notepad", "notepad.exe", [("Edit", "Text Editor", "")])]["window"]
+    mine = desktop.open[desktop.add("Untitled - Notepad", "notepad.exe", [("Edit", "Text Editor", "")])]["window"]
+    task = Task("t", engine.store.agent("agent-ollama"), "Open Notepad, write Hello, then open Calculator", "co_work", "studio")
+    task.windows = [notes, mine]
+    assert engine._sensible_windows(task) == []
+    task.opened = {mine.handle}
+    assert engine._sensible_windows(task) == [2]  # its own one, to go back to
+    task.text = "Switch to the window with my-notes in its title"
+    assert 1 in engine._sensible_windows(task)
+
+
+async def test_a_small_model_that_only_says_the_poem_still_has_to_write_it(make_engine, desktop, until):
+    poem = "A team is strong when all belong."
+    engine = make_engine(agent_ollama=[step("finish", text=poem), step("open_app", "notepad"), step("write_text", element=1, text=poem)])
+    engine.ask.finished = True  # it would say so itself
+    task = engine.start_task("agent-ollama", "Write a two-line poem about teamwork.")
+    await until(done(task))
+    assert task.status == "completed" and ("write_text", poem) in desktop.calls
+    assert task.steps[0]["result"] == "You are not done: nothing is written yet. Open notepad and write it there."
 
 
 async def test_a_small_model_stays_in_the_editor_that_it_chose(make_engine, desktop, until):
@@ -1138,6 +1163,14 @@ async def test_a_small_model_stays_in_the_editor_that_it_chose(make_engine, desk
     engine.start_task("agent-ollama", "Write a two-line poem about teamwork.")
     await until(lambda: ("write_text", "Together") in desktop.calls)
     assert "open_app" in offered[0] and "open_app" not in offered[1] and "write_text" in offered[1]
+
+
+@pytest.mark.parametrize("words,offers", [("None", False), ("none.", False), ("N/A", False), ("", False), ("No task", False), ("Open Notepad", True)])
+async def test_no_offer_is_no_offer_in_words_either(make_engine, until, words, offers):
+    engine = make_engine(agent_ollama=[{"text": "Hello.", "proposedTask": words}])
+    await engine.chat("@ollama hi")
+    await until(lambda: not engine.chat_busy)
+    assert bool(engine.store.data["messages"][1].get("proposal")) is offers
 
 
 def test_there_is_always_something_to_answer():
