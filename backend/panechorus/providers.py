@@ -135,7 +135,7 @@ async def _openai_compatible(agent: dict, system: str, prompt: str, schema: dict
     except (KeyError, IndexError, TypeError) as exc:
         raise ProviderError(f"{agent['name']} returned an unexpected response.") from exc
     if choice.get("finish_reason") == "length":
-        raise InvalidAction("The answer was too long and was cut off.")
+        raise InvalidAction("The answer was too long and was cut off. Keep it short.")
     usage = payload.get("usage") or {}
     return Reply(extract_json(text), int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0), str(payload.get("model") or ""))
 

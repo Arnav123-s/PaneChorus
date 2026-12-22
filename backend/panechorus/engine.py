@@ -201,6 +201,7 @@ ONE_COMMAND = re.compile(r"\s*(?:please )?run (?:this|the)(?: powershell| bash| 
 ONE_WINDOW_ONLY = re.compile(
     r"\s*(?:please )?(?:switch|go|change) to the window (?:(?:with|called|named) )?['\"]?([^'\",]+?)['\"]?(?: in (?:its|the) title)?", re.I)
 EXACT_TEXT = re.compile(r"\bwrite(?: the (?:sentence|text|words?))?:\s*(.+?)\s*$", re.I | re.S)
+NAMED_BUTTON = re.compile(r"\b(?:click|press)\s+(?:on\s+)?the\s+(?:button\s+['\"]?([^\s'\",.;]+)|['\"]?([^\s'\",.;]+)['\"]?\s+button)", re.I)
 NAMED_WINDOW = re.compile(r"\bthe window (?:with|called|named) ['\"]?([^'\",]+?)['\"]?(?: in (?:its|the) title)?(?=[,.]|\s+(?:and|then)\b|\s*$)", re.I)
 MORE_THAN_OPENING = re.compile(r"\b(?:click|press|save|close|send|copy|run|search|delete|write|twice|both|each)\b", re.I)
 OTHER_WORK = re.compile(r"\b(?:then|after|click|press|save|close|send|copy|run|search|delete|switch|twice|again|both|each)\b", re.I)
@@ -586,6 +587,8 @@ class Engine:
                     task.status, task.summary = "failed", f"The model kept giving unusable answers: {exc}"
                     return
                 self._add_step(task, Action("wait"), SAFE, "failed", f"Unusable answer: {exc}")
+                if providers.is_local(task.agent):
+                    task.blocked.add("fail")  # for one step: small models give up after this, though another try often works
                 continue
 
             if task.agent.get("paused"):
@@ -641,8 +644,10 @@ class Engine:
         missing = ""
         if (match := EXACT_TEXT.search(task.text)) and not task.written:
             missing = f"this text is not written yet: {match[1]!r}. Write it now."
-        elif Engine._knows_where_to_write(task):
+        elif Engine._knows_where_to_write(task) or (task.apps and Engine._only_writes(task)):
             missing = "nothing is written yet. Write it now."
+        elif button := _still_to_click(task):
+            missing = f"the button {button!r} is not clicked yet. Click it now."
         elif apps := _still_to_open(task):
             missing = f"{apps[0]} is not open yet. Open it now."
         task.reminded += bool(missing)
@@ -666,7 +671,7 @@ class Engine:
             return False
         if command := given_command(task.text):
             return command in task.commands  # certain, so no need to ask
-        if _still_to_open(task) or self._knows_where_to_write(task):
+        if _still_to_open(task) or _still_to_click(task) or self._knows_where_to_write(task):
             return False
         if wanted := ONE_WINDOW_ONLY.fullmatch(ENDING.sub("", task.text)):
             if not MORE_WORK.search(wanted[1]):
@@ -1732,6 +1737,12 @@ def _still_to_open(task: Task) -> list[str]:
     asked = [a for a in APPS if re.search(rf"\bopen\s+(?:the\s+|a\s+|an\s+)?(?:{a}|{ALSO_CALLED.get(a, a)})\b", task.text, re.I)]
     there = set(task.apps.values())
     return [a for a in asked if a not in there] if there & set(asked) else []
+
+
+def _still_to_click(task: Task) -> str:
+    """The button that the task names, while nothing was clicked at all. Its name may differ on the screen, such as "Seven"."""
+    match = NAMED_BUTTON.search(task.text)
+    return (match[1] or match[2]) if match and not any(d.startswith("Clicked ") for d in task.did) else ""
 
 
 def _takes_much_text(element: Element) -> bool:

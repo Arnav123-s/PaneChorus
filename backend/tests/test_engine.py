@@ -4,7 +4,7 @@ import json
 import pytest
 
 from fakes import step
-from panechorus.actions import exact_schema, parse_action
+from panechorus.actions import InvalidAction, exact_schema, parse_action
 from panechorus.companion import PETS
 from panechorus.desktop import DesktopError, Element, Window
 from panechorus.engine import EngineError, Task, _joined, all_done, described, finished_question, given_command
@@ -1064,6 +1064,35 @@ async def test_a_small_model_is_not_done_before_it_wrote(make_engine, desktop, u
     await until(done(task))
     assert task.status == "completed" and ("write_text", "Water the plants") in desktop.calls
     assert any(s["result"] == "You are not done: nothing is written yet. Write it now." for s in task.steps)
+
+
+@pytest.mark.parametrize("wish", ["click the button 7", "press the 7 button"])
+async def test_a_small_model_is_not_done_before_it_clicked(make_engine, desktop, until, wish):
+    engine = make_engine(agent_ollama=[step("open_app", "calculator"), step("finish", text="It shows 7."), step("click", element=1), step("finish", text="ok")])
+    engine.ask.finished = True  # it would say so itself
+    task = engine.start_task("agent-ollama", f"Open Calculator, then {wish}, then finish")
+    await until(done(task))
+    assert task.status == "completed" and any(c[0] == "click" for c in desktop.calls)
+    assert any(s["result"] == "You are not done: the button '7' is not clicked yet. Click it now." for s in task.steps)
+
+
+async def test_a_small_model_goes_on_after_an_answer_that_was_cut_off(make_engine, desktop, until):
+    """A task from the chat does not say which app to use. One answer that was cut off is no reason to give up."""
+    engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("finish"), step("write_text", element=1, text="Together")])
+    offered, answer = [], engine.ask
+
+    async def watch(agent, system, prompt, schema, image=None):
+        if "anyOf" in schema:
+            offered.append([v["properties"]["action"]["enum"][0] for v in schema["anyOf"]])
+            if len(offered) == 2:
+                raise InvalidAction("Too long.")
+        return await answer(agent, system, prompt, schema, image)
+
+    engine.ask = watch
+    task = engine.start_task("agent-ollama", "Write a two-line poem about teamwork.")
+    await until(lambda: ("write_text", "Together") in desktop.calls)
+    assert "fail" in offered[1] and "fail" not in offered[2]
+    assert not {"finish", "fail", "wait"} & set(offered[3])  # it said that it was done, with nothing written
 
 
 def test_there_is_always_something_to_answer():
