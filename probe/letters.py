@@ -11,7 +11,15 @@ user32 = ctypes.windll.user32
 class Info(ctypes.Structure): _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), *((n, wintypes.HWND) for n in "active focus capture menu move caret".split()), ("rect", wintypes.RECT)]
 server = ThreadingHTTPServer(("127.0.0.1", 0), Shop); threading.Thread(target=server.serve_forever, daemon=True).start(); shop = f"http://127.0.0.1:{server.server_port}"
 place = Path(tempfile.mkdtemp()); w.WHILE_COVERED += [f"--user-data-dir={place}\\profile", "--test-type"]
-d = w.WindowsDesktop(); windows = [d.open_url(f"{shop}/search?q=kite&sort=size") for _ in "ab"]; saved = place / "typed.txt"
+d = w.WindowsDesktop(); d._com(); client = w.auto.uiautomation._AutomationClient.instance() if hasattr(w.auto, "uiautomation") else w.auto._AutomationClient.instance(); core = client.UIAutomationCore
+try: two = client.IUIAutomation.QueryInterface(core.IUIAutomation2); print("the usual client knows AutoSetFocus:", two.AutoSetFocus)
+except Exception as e:
+    print("the usual client does not know it", repr(e)[:90])
+    if sys.argv[2] == "off":
+        import comtypes.client
+        two = comtypes.client.CreateObject("{e22ad333-b25f-460c-83d0-0581107395c9}", interface=core.IUIAutomation2); print("the newer one:", two.AutoSetFocus); client.IUIAutomation = two; client.ViewWalker = two.RawViewWalker
+if sys.argv[2] == "off": two.AutoSetFocus = False; print("now", two.AutoSetFocus)
+windows = [d.open_url(f"{shop}/search?q=kite&sort=size") for _ in "ab"]; saved = place / "typed.txt"
 mine = subprocess.Popen([sys.executable, "-c", USERS_WINDOW, str(saved)]); time.sleep(4); users = w._front(); print("user", users, w._title(users)); thread = user32.GetWindowThreadProcessId(wintypes.HWND(users), None)
 begun = time.monotonic(); clock = lambda: round(time.monotonic() - begun, 4)
 done, steps, fronts, gives, typed = threading.Event(), [], [], [], []
@@ -36,7 +44,7 @@ def follow(o, x):
     if links: d.click(o, links[0], False, 28)
 mode = sys.argv[1]
 does = {"scroll": [[("down", lambda o, x: d.scroll(x.handle, "down")), ("top", lambda o, x: d.scroll(x.handle, "top"))]], "links": [[("link", follow), ("back", lambda o, x: d.press_keys(x.handle, "alt+left"))]]}
-does["both"] = does["scroll"] + does["links"]
+does["none"] = []; does["both"] = does["scroll"] + does["links"]
 threads = [threading.Thread(target=work, args=(str(n), windows[n], job)) for n, job in enumerate(does[mode])]
 threading.Thread(target=eyes, daemon=True).start(); [t.start() for t in threads]
 while clock() < 40:
@@ -49,8 +57,8 @@ text, all_ = saved.read_text(), "".join(c for _, c in typed); lost = []
 for op, a, b, *_ in difflib.SequenceMatcher(None, all_, text, autojunk=False).get_opcodes():
     if op in ("delete", "replace"): lost += range(a, b)
 away = [(t, fronts[i + 1][0] if i + 1 < len(fronts) else 99, f) for i, (t, f) in enumerate(fronts) if f[0] != users]; nofocus = [(t, fronts[i + 1][0] if i + 1 < len(fronts) else 99, f) for i, (t, f) in enumerate(fronts) if f[0] == users and not f[2]]
-print(mode, "typed", len(all_), "lost", len(lost), "| away", len(away), "times,", round(sum(b - a for a, b, _ in away), 3), "s, longest", max((round(b - a, 3) for a, b, _ in away), default=0), "| in front but without focus", len(nofocus), "times,", round(sum(b - a for a, b, _ in nofocus), 3), "s, longest", max((round(b - a, 3) for a, b, _ in nofocus), default=0), "| given back", len(gives), "| steps", len(steps))
+print(mode, sys.argv[2], "MISSING", len(all_) - len(text), "typed", len(all_), "lost", len(lost), "| away", len(away), "times,", round(sum(b - a for a, b, _ in away), 3), "s, longest", max((round(b - a, 3) for a, b, _ in away), default=0), "| in front but without focus", len(nofocus), "times,", round(sum(b - a for a, b, _ in nofocus), 3), "s, longest", max((round(b - a, 3) for a, b, _ in nofocus), default=0), "| given back", len(gives), "| steps", len(steps))
 names = lambda f: tuple(w._title(x)[:18] if x != users else "USER" for x in f)
-for i in lost[:14]:
+for i in lost[:3]:
     t = typed[i][0]; print("LOST", t, [(round(a - t, 3), round(b - t, 3)) for a, b in gives if abs(a - t) < .08][:3], "fronts", [(round(a - t, 3), names(f)) for a, f in fronts if -.06 < a - t < .04][:7], "step", [s for s in steps if s[0] <= t <= s[1]])
 mine.kill()
