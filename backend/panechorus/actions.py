@@ -83,6 +83,8 @@ def exact_schema(actions: list[str], apps: list[str], windows: list[int], agents
             **shape,
         }
         variants.append({"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False})
+    if not variants and actions != ["wait"]:  # such as while a window is still empty
+        return exact_schema(["wait"], [], [], [], [], [])
     return {"anyOf": variants}
 
 

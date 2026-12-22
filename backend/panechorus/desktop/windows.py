@@ -390,7 +390,7 @@ class WindowsDesktop:
         elements: list[Element] = []
         controls: dict[int, auto.Control] = {}
         stack, visited, truncated = [root], 0, False
-        minimized = bool(user32.IsIconic(wintypes.HWND(handle)))  # then everything counts as off screen, yet still works
+        away = bool(user32.IsIconic(wintypes.HWND(handle))) or _cloaked(handle)  # minimized or on another desktop: all counts as off screen, yet still works
         while stack:
             control = stack.pop()
             visited += 1
@@ -399,7 +399,7 @@ class WindowsDesktop:
                 break
             try:
                 kind = INTERESTING.get(control.ControlTypeName)
-                if kind and (minimized or not control.IsOffscreen):
+                if kind and (away or not control.IsOffscreen):
                     name = (control.Name or "").strip()
                     value = "" if control.IsPassword else self._read(control, kind)
                     if name or value or kind in ("Edit", "Document"):

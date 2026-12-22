@@ -1057,6 +1057,20 @@ async def test_a_small_model_does_not_stop_after_half_of_the_task(make_engine, d
     assert any(s["result"] == "You are not done: calculator is not open yet. Open it now." for s in task.steps)
 
 
+async def test_a_small_model_is_not_done_before_it_wrote(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("finish"), step("write_text", element=1, text="Water the plants")])
+    engine.ask.finished = True  # it would say so itself
+    task = engine.start_task("agent-ollama", "Open the text editor and write a short to-do list for today")
+    await until(done(task))
+    assert task.status == "completed" and ("write_text", "Water the plants") in desktop.calls
+    assert any(s["result"] == "You are not done: nothing is written yet. Write it now." for s in task.steps)
+
+
+def test_there_is_always_something_to_answer():
+    shapes = exact_schema(["open_app", "click"], [], [], [], [], [])["anyOf"]
+    assert [s["properties"]["action"]["enum"] for s in shapes] == [["wait"]]
+
+
 def test_menus_are_told_in_few_words():
     elements = [Element(1, "Edit", "Text Editor", "Hi"), Element(2, "MenuItem", "File > New", ""), Element(3, "MenuItem", "File > Save", "", enabled=False),
                 Element(4, "MenuItem", "File > Recent > Clear", ""), Element(5, "MenuItem", "File", ""), Element(6, "Button", "OK", "")]

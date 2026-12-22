@@ -599,7 +599,7 @@ class Engine:
 
             if action.action == "finish" and (missing := self._not_done_yet(task)):
                 self._add_step(task, Action("wait"), SAFE, "failed", f"You are not done: {missing}")
-                task.blocked.add("finish")  # for one step
+                task.blocked |= {"finish", "fail", "wait"}  # for one step
                 continue
 
             if action.action in ("finish", "fail"):
@@ -641,6 +641,8 @@ class Engine:
         missing = ""
         if (match := EXACT_TEXT.search(task.text)) and not task.written:
             missing = f"this text is not written yet: {match[1]!r}. Write it now."
+        elif Engine._knows_where_to_write(task):
+            missing = "nothing is written yet. Write it now."
         elif apps := _still_to_open(task):
             missing = f"{apps[0]} is not open yet. Open it now."
         task.reminded += bool(missing)
@@ -664,7 +666,7 @@ class Engine:
             return False
         if command := given_command(task.text):
             return command in task.commands  # certain, so no need to ask
-        if _still_to_open(task):
+        if _still_to_open(task) or self._knows_where_to_write(task):
             return False
         if wanted := ONE_WINDOW_ONLY.fullmatch(ENDING.sub("", task.text)):
             if not MORE_WORK.search(wanted[1]):
@@ -781,7 +783,7 @@ class Engine:
             return schema_for(actions)
         if not ABOUT_WEB.search(task.text):
             actions = [a for a in actions if a != "open_url"]
-        if self._only_writes(task) and ("write_text" in actions or named_apps(task.text) or NAMED_WINDOW.search(task.text)):
+        if self._only_writes(task) and ("write_text" in actions or self._knows_where_to_write(task)):
             actions = [a for a in actions if a != "run_command"]
         if "write_text" in actions and self._writes_now(task):
             actions = ["write_text"]  # or they say that they are done, or wait
@@ -798,6 +800,10 @@ class Engine:
         """For small local models: their text is still to be written, and the task says nothing about commands."""
         return (not task.last_text and bool(re.search(r"\b(?:write|type)\b", task.text, re.I))
                 and not re.search(r"\b(?:run|command|powershell|bash|shell|terminal|free space|disk|folder|file)\b", task.text, re.I))
+
+    @staticmethod
+    def _knows_where_to_write(task: Task) -> bool:
+        return Engine._only_writes(task) and bool(named_apps(task.text) or NAMED_WINDOW.search(task.text))
 
     @staticmethod
     def _writes_now(task: Task) -> bool:
