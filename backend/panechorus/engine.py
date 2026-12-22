@@ -1882,6 +1882,15 @@ class Engine:
     async def check_all(self) -> None:
         await asyncio.gather(*(self.check_agent(a["id"]) for a in list(self.store.agents)), return_exceptions=True)
 
+    async def find_desktop(self, pause: float = 5, longest: float = 60) -> None:
+        """The desktop may only become ready after the app has started, and nobody should have to restart the app for that."""
+        while not self.desktop.available and (again := self.desktop.again):
+            await asyncio.sleep(pause)
+            pause = min(pause * 2, longest)
+            self.desktop = await self.in_background(again)
+            if self.desktop.available:
+                self.on_change()
+
 
 def _bit_by_bit(text: str, most: int = 5) -> list[str]:
     """The text as it grows, without the whole text at the end: at most ``most`` parts that end after a word."""

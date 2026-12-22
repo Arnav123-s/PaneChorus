@@ -615,7 +615,7 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
             await asyncio.sleep(0.08)  # merge bursts of small changes
 
     async def lifecycle(_app):
-        jobs = [asyncio.create_task(broadcast()), asyncio.create_task(engine.check_all())]
+        jobs = [asyncio.create_task(work) for work in (broadcast(), engine.check_all(), engine.find_desktop())]
         yield
         for socket in list(app[SOCKETS]):
             await socket.close()

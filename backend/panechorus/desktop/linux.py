@@ -736,11 +736,16 @@ class LinuxDesktop:
             "This is a Wayland session: agents read, click and write, but cannot show their cursors, press keys or borrow your mouse. "
             "Choose an X11 (Xorg) session when you sign in for everything."
         )
-        self.rooms = None
+        self._rooms: Rooms | None = None
         if self._x11:
             self._screen.front()
-            if self._screen.number("_NET_NUMBER_OF_DESKTOPS"):
-                self.rooms = Rooms(_Workspaces(lambda: self._screen))
+
+    @property
+    def rooms(self) -> Rooms | None:
+        # Asked again until the window manager says that it has desktops: it may start after us.
+        if self._rooms is None and self._x11 and self._screen.number("_NET_NUMBER_OF_DESKTOPS"):
+            self._rooms = Rooms(_Workspaces(lambda: self._screen))
+        return self._rooms
 
     @property
     def _bus(self) -> _Bus:

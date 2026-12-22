@@ -552,6 +552,8 @@ def main() -> None:
         if not state:
             report("The packaged app starts", False, (out / "app.log").read_text()[-1500:])
             sys.exit(1)
+        # On a busy PC the accessibility service starts late. The app then finds it by itself.
+        state = wait_for(lambda: (now := api("GET", "/state"))["desktopAvailable"] and now, 60) or state
         report("The packaged app starts", state["desktopAvailable"] and not state["desktopNote"], f"Version {state['version']}. {state['desktopNote']}")
         qwen = next(a for a in state["agents"] if a["id"] == "agent-ollama")
         api("PUT", "/agents", {**qwen, "name": "Qwen", "shortTag": "Qwen", "model": MODELS["Qwen"], "cursorColor": "#4F46E5", "pet": "cat", "notes": "Local model on this computer."})

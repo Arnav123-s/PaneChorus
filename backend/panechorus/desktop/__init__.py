@@ -95,6 +95,7 @@ class UnavailableDesktop:
     available = False
     rooms = None
     aliases: dict[str, str] = {}
+    again: Callable[[], Desktop] | None = None  # another try, where it may only not have been ready yet
     system = {"win32": "windows", "darwin": "mac"}.get(sys.platform, "linux")
 
     def __init__(self, note: str) -> None:
@@ -119,16 +120,31 @@ class UnavailableDesktop:
         return None
 
 
+PATIENCE = 10.0  # seconds for the accessibility service of Linux to start; then the app opens, and Engine.find_desktop goes on
+
+
+def _linux_desktop(patience: float) -> Desktop:
+    """Right after signing in, or on a busy PC, the accessibility service takes a while to start."""
+    deadline = time.monotonic() + patience
+    while True:
+        try:
+            from .linux import LinuxDesktop
+
+            return LinuxDesktop()
+        except Exception as exc:  # no desktop, or one without the accessibility service
+            if isinstance(exc, TimeoutError) and time.monotonic() < deadline:
+                continue  # it is there, but does not answer yet
+            why = "it did not answer in time" if isinstance(exc, TimeoutError) else str(exc) or type(exc).__name__
+            missing = UnavailableDesktop(f"Desktop control needs a Linux desktop with the accessibility service at-spi2-core ({why}).")
+            missing.again = lambda: _linux_desktop(0)
+            return missing  # type: ignore[return-value]
+
+
 def get_desktop() -> Desktop:
     if sys.platform == "win32":
         from .windows import WindowsDesktop
 
         return WindowsDesktop()
     if sys.platform.startswith("linux"):
-        try:
-            from .linux import LinuxDesktop
-
-            return LinuxDesktop()
-        except Exception as exc:  # no desktop, or one without the accessibility service
-            return UnavailableDesktop(f"Desktop control needs a Linux desktop with the accessibility service at-spi2-core ({exc or type(exc).__name__}).")  # type: ignore[return-value]
+        return _linux_desktop(PATIENCE)
     return UnavailableDesktop("Desktop control needs Windows 10 or 11, or Linux.")  # type: ignore[return-value]

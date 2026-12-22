@@ -6,7 +6,7 @@ import pytest
 from fakes import step
 from panechorus.actions import InvalidAction, exact_schema, parse_action
 from panechorus.companion import PETS
-from panechorus.desktop import DesktopError, Element, Window
+from panechorus.desktop import DesktopError, Element, UnavailableDesktop, Window
 from panechorus.engine import EngineError, Task, _joined, all_done, described, finished_question, given_command
 from panechorus.providers import ProviderError
 from panechorus.safety import SAFE
@@ -1220,3 +1220,19 @@ async def test_an_agent_opens_its_apps_on_its_own_desktop_if_there_is_one(make_e
     task = engine.start_task("agent-ollama", "Open Notepad")
     await until(done(task))
     assert task.status == "completed" and "on the user's desktop: No." in task.steps[0]["result"]
+
+
+async def test_a_desktop_that_is_ready_later_is_found_without_a_restart(make_engine, desktop):
+    engine, told = make_engine(), []
+    engine.on_change = lambda: told.append(engine.state()["desktopAvailable"])
+    first, second = UnavailableDesktop("Not ready yet."), UnavailableDesktop("Still not ready.")
+    first.again, second.again = lambda: second, lambda: desktop
+    engine.desktop = first
+    with pytest.raises(EngineError, match="Not ready yet"):
+        engine.start_task("agent-ollama", "Open Notepad")
+    await engine.find_desktop(pause=0.01)
+    assert engine.desktop is desktop and told == [True]
+
+    engine.desktop = UnavailableDesktop("Desktop control needs Windows 10 or 11, or Linux.")
+    await asyncio.wait_for(engine.find_desktop(pause=0.01), 1)  # nothing to wait for
+    assert not engine.desktop.available

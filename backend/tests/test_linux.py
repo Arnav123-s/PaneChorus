@@ -25,6 +25,7 @@ from fakes import Script, step
 from Xlib.ext import xtest
 
 from panechorus.desktop import DesktopError, NeedsInput, PointerOverride, UnavailableDesktop, get_desktop
+from panechorus import desktop as desktop_module
 from panechorus.desktop import linux as linux_module
 from panechorus.desktop.linux import _Screen
 from panechorus.engine import Engine
@@ -59,6 +60,33 @@ def desktop():
     for window in desktop.windows():
         if window.handle not in before:
             close(desktop, window)
+
+
+def test_an_accessibility_service_that_is_still_starting(monkeypatch):
+    """On a busy PC it took longer than three seconds, and all agents were without a desktop until the app was started again."""
+    send, slow = linux_module._Bus._send, [TimeoutError(), TimeoutError()]
+
+    def busy(connection, message):
+        if slow:
+            raise slow.pop()
+        return send(connection, message)
+    monkeypatch.setattr(linux_module._Bus, "_send", staticmethod(busy))
+    assert get_desktop().available and not slow
+
+    monkeypatch.setattr(desktop_module, "PATIENCE", 0)
+    slow.append(TimeoutError())
+    missing = get_desktop()
+    assert not missing.available and "(it did not answer in time)" in missing.note
+    assert missing.again().available
+
+
+def test_a_window_manager_that_starts_after_the_app(monkeypatch):
+    number = _Screen.number
+    monkeypatch.setattr(_Screen, "number", lambda self, name: 0)
+    desktop = get_desktop()
+    assert desktop.available and desktop.rooms is None
+    monkeypatch.setattr(_Screen, "number", number)
+    assert desktop.rooms and desktop.rooms is desktop.rooms
 
 
 def close(desktop, window):
