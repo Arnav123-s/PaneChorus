@@ -189,6 +189,7 @@ class Task:
     started_iso: str = field(default_factory=now_iso)
     written: set[str] = field(default_factory=set)
     last_text: str = ""
+    encouraged: bool = False
     apps: dict[int, str] = field(default_factory=dict)  # which app each window it opened belongs to
     did: list[str] = field(default_factory=list)  # what it did, in plain words
     labels: dict[str, int] = field(default_factory=dict)  # how a local model names the elements on the screen
@@ -435,6 +436,12 @@ class Engine:
             if task.agent.get("paused"):
                 continue  # look again after the pause, because the screen may be different then
 
+            if action.action == "fail" and self._gave_up_too_soon(task):
+                where = f" You are in the window '{task.window.title}'." if task.window else ""
+                self._add_step(task, Action("wait"), SAFE, "failed", f"Do not give up yet: your last step worked.{where} Do the next part of the task.")
+                task.blocked.add("fail")  # for one step
+                continue
+
             if action.action in ("finish", "fail"):
                 task.status = "completed" if action.action == "finish" else "failed"
                 task.summary = action.text.strip() or action.thought or "Done."
@@ -457,6 +464,14 @@ class Engine:
                 task.status, task.summary = "completed", f"{task.steps[-1]['title']}: {task.steps[-1]['result']}"
                 return
         task.status, task.summary = "failed", f"Stopped after {settings['maxStepsPerTask']} steps."
+
+    @staticmethod
+    def _gave_up_too_soon(task: Task) -> bool:
+        """Small local models sometimes stop right after a step that worked. They are asked once to go on."""
+        if task.encouraged or not providers.is_local(task.agent) or not task.steps or task.steps[-1]["status"] != "completed":
+            return False
+        task.encouraged = True
+        return True
 
     @staticmethod
     def _exact_text_is_there(task: Task) -> bool:

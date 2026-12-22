@@ -522,3 +522,24 @@ async def test_exactly_given_text_ends_the_task_once_it_is_written(make_engine, 
         assert (task.status, len(task.steps)) == ("completed", 2 if ends else 3), text
         desktop.open = {h: w for h, w in list(desktop.open.items())[:1]}
         desktop.open[100]["elements"] = [("Edit", "Text Editor", "")]
+
+
+async def test_a_small_model_that_gives_up_after_a_good_step_is_asked_once_to_go_on(make_engine, desktop, until):
+    desktop.add("shared-notes.txt - Notepad", "notepad.exe", [("Edit", "Text Editor", "")])
+    text = "Switch to the window with shared-notes in its title, then write: I was here"
+    give_up = step("fail", text="Could not find the window.")
+    engine = make_engine(agent_ollama=[step("focus_window", "w1"), give_up, step("write_text", element=1, text="I was here")])
+    task = engine.start_task("agent-ollama", text)
+    await until(done(task))
+    assert task.status == "completed"
+    assert "shared-notes.txt" in task.steps[1]["result"]
+
+    engine = make_engine(agent_ollama=[step("focus_window", "w1"), give_up, step("wait"), give_up])
+    task = engine.start_task("agent-ollama", "Find the window with invoices")
+    await until(done(task))
+    assert (task.status, task.summary) == ("failed", "Could not find the window.")  # the second time it is believed
+
+    engine = make_engine(agent_ollama=[give_up])
+    task = engine.start_task("agent-ollama", "Do something impossible")
+    await until(done(task))
+    assert (task.status, len(task.steps)) == ("failed", 0)
