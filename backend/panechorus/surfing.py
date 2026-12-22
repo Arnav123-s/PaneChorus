@@ -49,6 +49,7 @@ _FIELDS = {"Edit", "ComboBox", "Document"}
 _COMMON = set("the a an of on in at to for and or is are it its this that with from by me tell show find write what which who how when where does do please page site notepad short one two sentence".split())
 _NO_ANSWER = re.compile(r"\b(?:(?:does|do|did|is|are|was) ?(?:not|n[o']t)|doesn['’]t|no information|cannot find|not (?:listed|mentioned|given|found|there|on (?:this|the) page))\b", re.I)
 _NOTHING = "none of these"
+_REPEATS = re.compile(r"\b(?:search|results?)\b", re.I)  # a search field and "4 results for ..." only repeat what was typed
 MOST_LINKS, MOST_TEXT, MOST_SCREENS = 40, 2500, 5
 
 ANSWER_SYSTEM = (
@@ -88,8 +89,8 @@ def shorter(text: str, about: str, most: int = MOST_TEXT) -> str:
 
 def to_the_point(text: str, about: str) -> str:
     """Only the lines around the words that the question has and hardly any other line. In a list of prices, a small model takes the first one."""
-    lines = text.split("\n")
-    where = [[at for at, line in enumerate(lines[1:], 1) if re.search(rf"\b{re.escape(w)}", line, re.I)] for w in set(re.findall(r"\w{3,}", about.lower())) - _COMMON]
+    lines, about = text.split("\n"), _SITE_IN.sub(" ", about)
+    where = [[at for at, line in enumerate(lines[1:], 1) if not _REPEATS.search(line) and re.search(rf"\b{re.escape(w)}", line, re.I)] for w in set(re.findall(r"\w{3,}", about.lower())) - _COMMON]
     near = {at + step for places in where if 1 <= len(places) <= 2 for at in places for step in (0, 1, 2)}
     kept = [lines[at] for at in sorted(near) if at < len(lines)]
     return "\n".join([lines[0], *kept]) if kept and len(kept) < len(lines) / 2 else ""
@@ -114,6 +115,15 @@ def _subject(question: str) -> list[str]:
     """The words that say what a question is about, without their endings."""
     question = re.sub(r"\b(?:how (?:much|many|long|far|old|big|tall|heavy)|thing|things|something|anything|there|have|about|can|you)\b", " ", _SITE_IN.sub(" ", question), flags=re.I)
     return [w[:-1] if len(w) > 4 and w.endswith("s") else w for w in re.findall(r"\w{4,}", question.lower()) if w not in _COMMON]
+
+
+def talks_about(task: Any, question: str) -> bool:
+    """If the part of the page that shows says something about it. The title and the search field do not count: they repeat what was looked for."""
+    lines = [line.lower() for line in as_text(task).split("\n")[1:] if not _REPEATS.search(line)]
+    names = re.findall(r"(?<=\s)[A-Z]\w{2,}", _SITE_IN.sub(" ", question)) or re.findall(r"\w{3,}", task.searched)
+    if names := [n.lower() for n in names if n.lower() not in _COMMON]:
+        return any(all(n in line for n in names) for line in lines)  # not every kite is the Kite Storm
+    return any(w in line for w in _subject(question) for line in lines)
 
 
 def believable(said: str, facts: str, question: str) -> bool:
@@ -286,12 +296,11 @@ def _search(task: Any, words: str) -> Step | None:
 async def _answered(engine: Any, task: Any, part: str) -> Step | None:
     """Look on this page, further down, then with the search of the site, and then where a link leads."""
     note(task)
-    seen, clicks = as_text(task).lower(), len(_done(task, "click"))
+    clicks = len(_done(task, "click"))
     more = task.snapshot.below and len(_done(task, "scroll")) < MOST_SCREENS * (clicks + 1)
     field = None if task.searched else search_field(task.snapshot.elements)
-    mentioned = any(w in seen for w in _subject(part))
     # A small model answers anything about any page. So it is only asked where the page says something about it, or at the end of it.
-    if mentioned or not more and not (field and _SITE_IN.search(part)):
+    if talks_about(task, part) or not more and not (field and _SITE_IN.search(part)):
         if said := await answer(engine, task, part):
             task.facts.append(f"{part}: {said}")
             return {"action": "finish", "text": said}, True

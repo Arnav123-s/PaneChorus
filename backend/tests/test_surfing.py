@@ -103,6 +103,17 @@ async def test_results_are_counted_in_a_small_window(engine, desktop, until, mon
     assert task.status == "completed" and desktop.open[task.window.handle]["window"].title == f"Kite {name} - Little Shop", task.steps
 
 
+@pytest.mark.parametrize("wish", ["How much is the Kite Storm on shop.example.com?", "How much is the kite storm on shop.example.com?"])
+async def test_the_price_of_the_last_kite_in_the_list(engine, desktop, until, wish):
+    """It is further down. Until then only the title and the search field have its name, and a small model takes the first price that it sees."""
+    def first_price(prompt):
+        page = prompt.split("</page>")[0]
+        return {"on_page": "euros" in page, "answer": next((line for line in page.split("\n") if "euros" in line), "")}
+    engine = engine(on_page=first_price, words={"words": "Kite Storm"})
+    task = await run(engine, until, wish)
+    assert task.status == "completed" and task.summary.startswith("65 euros"), engine.asked
+
+
 async def test_an_answer_behind_a_link(engine, desktop, until):
     engine = engine(on_page=lambda prompt: {"on_page": True, "answer": "Within 45 days." if "45 days" in prompt else "Within 30 days."}, words={"words": "returns"}, link={"link": "Help"})
     task = await run(engine, until, "How long can I send things back at shop.example.com?")

@@ -60,6 +60,24 @@ def outline(window, most=2500):
     return "\n".join([f"{visited} controls", *lines])
 
 
+class Fronts:
+    """Which window was in front, and since which step."""
+
+    def __init__(self):
+        self.seen, self.step, self.on = [], "start", True
+        self.eyes = threading.Thread(target=self._watch, daemon=True)
+        self.eyes.start()
+
+    def _watch(self):
+        while self.on:
+            if (now := windows_module._front()) and (not self.seen or self.seen[-1][1] != now):
+                self.seen.append((self.step, now, windows_module._process_name(now)[1], windows_module._title(now)[:40]))
+            time.sleep(0.002)
+
+    def __str__(self):
+        return "\n".join(map(str, self.seen))
+
+
 def ways(desktop, shop, window):
     """Which way of pressing Enter works here, for when none did."""
     said = [f"In front: {windows_module._front()}, the browser: {window.handle}, page: {desktop._face(window.handle)}"]
@@ -101,38 +119,57 @@ def test_an_agent_uses_a_website(desktop, shop, covered):
         later = [(e.type, e.name) for e in see(desktop, window).elements]
         pytest.fail(f"Seen: {seen}\n8 seconds later: {later}\nFace: {desktop._face(window.handle)}\n{first}")
     assert ("Edit", "Search") in seen and ("Button", "Go") in seen and ("Text", "We sell kites: from 12 €") in seen
-    if covered:
-        cover = subprocess.Popen([sys.executable, "-c", "import tkinter; r = tkinter.Tk(); r.title('Cover'); r.state('zoomed'); r.attributes('-topmost', True); r.mainloop()"])
-        time.sleep(2)
+    cover, fronts = None, Fronts()
     try:
+        if covered:
+            cover = subprocess.Popen([sys.executable, "-c", "import tkinter; r = tkinter.Tk(); r.title('Cover'); r.state('zoomed'); r.attributes('-topmost', True); r.after(300, r.focus_force); r.mainloop()"])
+            deadline = time.monotonic() + 10
+            while windows_module._title(windows_module._front()) != "Cover" and time.monotonic() < deadline:
+                time.sleep(0.1)
         front = windows_module._front()
+        assert not covered or windows_module._title(front) == "Cover", f"The user is not in the window that covers the browser:\n{fronts}"
+
+        def now(step):
+            time.sleep(0.3)
+            assert not covered or windows_module._front() == front, f"Before {step!r}, the user's window is not in front any more:\n{fronts}"
+            fronts.step = step
+
+        now("write")
         desktop.write_text("t", find(desktop, window, "Edit", "Search"), "red kite")
+        now("enter")
         try:
             desktop.press_keys(window.handle, "enter")
         except NeedsInput:
             pytest.fail(ways(desktop, shop, window))
+        now("scroll")
         first = see(desktop, window)
         shown = [e.name for e in first.elements]
         assert first.window.title.startswith("red kite by price") and "red kite number 1" in shown and "red kite number 60" not in shown
         assert first.below and not first.above
         desktop.scroll(window.handle, "down")
         assert "red kite number 1" not in names(desktop, window)
+        now("scroll to words")
         desktop.scroll(window.handle, "down", "kite number 40")
         assert "red kite number 40" in names(desktop, window)
         with pytest.raises(DesktopError, match="not on this page"):
             desktop.scroll(window.handle, "down", "blue whale")
+        now("scroll to the end")
         desktop.scroll(window.handle, "bottom")
         last = see(desktop, window)
         assert last.above and not last.below and "end of the page" in desktop.scroll(window.handle, "down")
+        now("click")
         desktop.click("t", find(desktop, window, "Hyperlink", "red kite number 60"), False, 28)
         assert "All about red kite 60" in names(desktop, window)
+        now("go back")
         desktop.press_keys(window.handle, "alt+left")
         assert see(desktop, window).window.title.startswith("red kite by price")
+        now("go to an address")
         again = desktop.open_url(f"{shop}/search?q=big%20ball&sort=size", frozenset(), window.handle)
         assert see(desktop, again).window.title.startswith("big ball by size") and again.handle == window.handle
-        assert windows_module._front() == front or not covered
+        now("end")
     finally:
-        if covered:
+        fronts.on = False
+        if cover:
             cover.kill()
 
 

@@ -572,6 +572,11 @@ class WindowsDesktop:
     def scroll(self, handle: int, where: str, words: str = "") -> str:
         """Move a web page inside its window. The user's mouse wheel and focus are not used."""
         self._com()
+        pid = _pid(handle)
+        with _user_keeps_focus(lambda front: _pid(front) == pid, linger=0.1):
+            return self._scroll(handle, where, words)
+
+    def _scroll(self, handle: int, where: str, words: str) -> str:
         page = self._page(handle) if self._window(handle).process in BROWSERS else None
         if not page:
             raise DesktopError("Only web pages can be scrolled.")
