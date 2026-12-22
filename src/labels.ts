@@ -13,7 +13,7 @@ import type {
   TaskStatus,
 } from './types';
 
-export const CURSOR_PALETTE = ['#0067C0', '#0F766E', '#B45309', '#4F46E5', '#BE123C', '#A21CAF', '#334155'];
+export const CURSOR_PALETTE = ['#B4532A', '#2F7F73', '#7256A8', '#3B6EA5', '#A8324E', '#93468F', '#5A5048'];
 
 export const DEFAULT_PERMISSIONS: AgentPermissions = {
   readScreen: true,

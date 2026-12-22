@@ -255,7 +255,7 @@ function Who({ id, name, chosen, onChoose, disabled = false, note = '', rank, ta
 }) {
   const on = chosen === id;
   const sign = `inline-flex items-center gap-1.5 rounded-full border-2 px-3 py-1 text-sm font-bold transition group-has-focus-visible:outline-2 group-has-focus-visible:outline-offset-2 group-has-focus-visible:outline-brand ${
-    on ? 'border-brand bg-brand text-white' : 'border-transparent bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-100 group-hover:border-brand/50'
+    on ? 'border-white dark:border-slate-200 bg-brand text-white shadow-sm' : 'border-transparent bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-100 group-hover:border-brand/50'
   }`;
   const words = (
     <>

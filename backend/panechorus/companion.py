@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageColor, ImageDraw
+from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
 from .card import font
 
@@ -107,8 +107,9 @@ def draw(style: str, name: str, color: str, scale: float, frame: int, pose: tupl
     label = round(letters.getlength(name) + 16 * scale), round(20 * scale)
     figure = _pet(pet, color, frame, *pose) if style == "pet" else _pointer(color, frame)
     # A pet grows by whole pixels only, else its squares come out uneven.
-    body = figure.height * max(round(3 * scale), 1) if style == "pet" else round(30 * scale)
-    image = Image.new("RGBA", (max(label[0], round(66 * scale)) + 2, body + label[1] + round(4 * scale)))
+    body = figure.height * max(round(2 * scale), 1) if style == "pet" else round(30 * scale)
+    wide = max(label[0], round(66 * scale), round(figure.width * body / figure.height))
+    image = Image.new("RGBA", (wide + 2, body + label[1] + round(4 * scale)))
     smooth = Image.Resampling.NEAREST if style == "pet" else Image.Resampling.LANCZOS
     figure = figure.resize((round(figure.width * body / figure.height), body), smooth)
     image.alpha_composite(figure, ((image.width - figure.width) // 2, 0))
@@ -123,32 +124,41 @@ def draw(style: str, name: str, color: str, scale: float, frame: int, pose: tupl
 def _pet(pet: str, color: str, frame: int, doing: str, right: int, down: int) -> Image.Image:
     """The pixel pet: it waves, walks along, blinks, looks at the mouse, and is happy when the mouse visits it."""
     its = _SHAPES["pets"].get(pet) or _SHAPES["pets"]["cat"]
-    image = Image.new("RGBA", (18, 16))
-    pen = ImageDraw.Draw(image)
+    wide, high = _SHAPES["size"]
+    figure = Image.new("RGBA", (wide + 2, high + 3))
+    pen = ImageDraw.Draw(figure)
     beat, up = frame % 2, 1 if doing != "wave" and frame % 2 else 0  # it bounces while it walks and when it is happy
-    paint = ImageColor.getrgb(color)
+    paint = {**_SHAPES["colors"], **its["colors"], "r": color, "R": tuple(round(part * 0.72) for part in ImageColor.getrgb(color)[:3])}
+    paint["f"] = paint[its["feet"]]
 
-    def pixels(runs, fill, dx: int = 0, dy: int = 0, edge: int = 0) -> None:
-        for x, y, width in runs:
-            x, y = x + 1 + dx, y + 3 + dy - up
-            pen.rectangle((x - edge, y - edge, x + width - 1 + edge, y + edge), fill=fill)
+    def pixels(left: int, top: int, rows: list[str]) -> None:
+        for y, row in enumerate(rows, top + 2 - up):
+            for x, letter in enumerate(row, left + 1):
+                if letter != ".":
+                    pen.point((x, y), paint[letter])
 
-    shape = its["body"] + its["tail"][beat] + (_SHAPES["feet"][1 + beat] if doing == "walk" else _SHAPES["feet"][0])
+    def picture(of: dict) -> None:
+        pixels(of["x"], of["y"], of["rows"])
+
+    picture(its["tail"][beat])
     if doing == "wave":
-        shape = shape + _SHAPES["paw"][beat]
-    pixels(shape, "white", edge=1)  # a white edge first, so that it can be seen on every background
-    pixels(shape, color)
-    pixels(its["dark"], tuple(round(part * 0.72) for part in paint))
-    pixels(its["light"], tuple(round(part + (255 - part) * 0.65) for part in paint))
+        picture(_SHAPES["paw"][beat])
+    pixels(0, 0, its["body"])
+    picture(_SHAPES["feet"][1 + beat if doing == "walk" else 0])
+    paint["i"], paint["w"] = its["eye"], "white"
     left, other, top = its["eyes"]
-    if doing == "happy":
-        pixels([[left, top, 1], [left - 1, top + 1, 1], [left + 1, top + 1, 1], [other + 1, top, 1], [other, top + 1, 1], [other + 2, top + 1, 1]], "white")
-    elif frame % 13 == 11:
-        pixels([[left, top + 1, 2], [other, top + 1, 2]], "white")
-    else:
-        pixels([[x, y, 2] for x in (left, other) for y in (top, top + 1)], "white")
-        pixels([[left, top, 1], [other, top, 1]], "#0f172a", right, down)
-    pixels(its["nose"], its["noseColor"])
+    for x in (left, other):
+        if doing == "happy":
+            pixels(x - 1, top, ["..i..", ".i.i.", "i...i"])
+        elif frame % 13 == 11:
+            pixels(x, top + 2, ["iii"])
+        else:
+            pixels(x + 2 * right - 1, top + down, ["wii", "wii", "iii", "iii"])
+    # A light edge around it, so that it can be seen on every background.
+    solid = figure.getchannel("A")
+    image = Image.new("RGBA", figure.size)
+    image.paste("#fffaf0", mask=solid.filter(ImageFilter.MaxFilter(3)))
+    image.alpha_composite(figure)
     return image
 
 

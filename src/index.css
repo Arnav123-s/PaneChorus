@@ -1,25 +1,52 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* A warm, quiet palette: paper, wood and leaves instead of cold grey and blue. */
+/* Honey paper, cocoa and moss: warm, and darker than white, so it is easy on the eyes. */
 @theme {
   --font-sans: "Nunito", "Segoe UI", system-ui, sans-serif;
-  --color-white: #fffdf7;
-  --color-slate-50: #faf5ea;
-  --color-slate-100: #f3ecdc;
-  --color-slate-200: #e7dcc6;
-  --color-slate-300: #d3c4a7;
-  --color-slate-400: #a39276;
-  --color-slate-500: #75664f;
-  --color-slate-600: #5f523f;
-  --color-slate-700: #4d4233;
-  --color-slate-800: #3a3126;
-  --color-slate-900: #2a231b;
-  --color-slate-950: #1d1813;
-  --color-page: #f6efe0;
-  --color-brand: #2f7a58;
-  --color-brand-dark: #25654a;
-  --color-brand-soft: #a3dcbb;
+  --color-white: #fbf4e4;
+  --color-slate-50: #f5ebd5;
+  --color-slate-100: #ecdfc4;
+  --color-slate-200: #dccaa8;
+  --color-slate-300: #c4ad85;
+  --color-slate-400: #b39b76;
+  --color-slate-500: #6f5b40;
+  --color-slate-600: #5a4932;
+  --color-slate-700: #4a3a2a;
+  --color-slate-800: #3e2f23;
+  --color-slate-900: #2f231a;
+  --color-slate-950: #221912;
+  --color-page: #e6d6b8;
+  --color-brand: #4d6b35;
+  --color-brand-dark: #3a5227;
+  --color-brand-soft: #c5d69a;
+  --color-rose-50: #fae6da;
+  --color-rose-200: #efc3b3;
+  --color-rose-400: #e8927f;
+  --color-rose-500: #c04f42;
+  --color-rose-600: #a83a32;
+  --color-rose-700: #8f2f2a;
+  --color-rose-800: #74251f;
+  --color-rose-900: #5a1f1a;
+  --color-rose-950: #3a1512;
+  --color-emerald-50: #ebf0d6;
+  --color-emerald-200: #cfdcab;
+  --color-emerald-400: #a9c983;
+  --color-emerald-600: #4f7a3a;
+  --color-emerald-700: #3f652e;
+  --color-emerald-900: #2c4420;
+  --color-emerald-950: #1d2e16;
+  --color-amber-50: #fbefd0;
+  --color-amber-100: #f6e2b4;
+  --color-amber-200: #eccd8a;
+  --color-amber-300: #e5bd6c;
+  --color-amber-400: #e9ab45;
+  --color-amber-500: #c98419;
+  --color-amber-600: #95590b;
+  --color-amber-700: #824c0b;
+  --color-amber-800: #6b3f0d;
+  --color-amber-900: #54320e;
+  --color-amber-950: #33200b;
   --radius-lg: 0.8rem;
   --radius-xl: 1rem;
   --radius-2xl: 1.4rem;
@@ -104,12 +131,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(117, 102, 79, 0.32);
+  background: rgba(111, 91, 64, 0.32);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(117, 102, 79, 0.5);
+  background: rgba(111, 91, 64, 0.5);
 }
 
 /* The pixel pets move in steps, like old games: two pictures that take turns. That costs next to nothing. */
@@ -121,6 +148,7 @@
 .buddy:hover .flip-a, .buddy:hover .flip-b { animation-duration: 0.4s; }
 .buddy-sleeping .flip-a, .buddy-sleeping .flip-b, .buddy-away .flip-a, .buddy-away .flip-b { animation: none; }
 .buddy-blink { opacity: 0; animation: buddyBlink 4.6s step-end infinite; }
+.buddy-open { animation: buddyOpen 4.6s step-end infinite; }
 .buddy-tear { animation: buddyTear 1.8s steps(4) infinite; }
 .buddy-working .buddy-all { animation: buddyBob 0.6s step-end infinite; }
 .buddy-sleeping .buddy-all { animation: buddyBob 2.4s step-end infinite; }
@@ -136,8 +164,9 @@
 @keyframes flipOut { 0% { opacity: 1; } 50% { opacity: 0; } }
 @keyframes flipIn { 0% { opacity: 0; } 50% { opacity: 1; } }
 @keyframes buddyBlink { 0% { opacity: 0; } 96% { opacity: 1; } }
+@keyframes buddyOpen { 0% { opacity: 1; } 96% { opacity: 0; } }
 @keyframes buddyTear { from { transform: translateY(0); } to { transform: translateY(4px); opacity: 0; } }
-@keyframes buddyBob { 0% { transform: none; } 50% { transform: translateY(0.5px); } }
+@keyframes buddyBob { 0% { transform: none; } 50% { transform: translateY(1px); } }
 @keyframes buddyHop { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
 @keyframes buddyHeart { from { opacity: 1; transform: translateY(1px); } to { opacity: 0; transform: translateY(-5px); } }
 @keyframes buddyZ { from { opacity: 1; transform: translate(0, 4px); } to { opacity: 0; transform: translate(6px, -8px); } }
@@ -146,27 +175,39 @@
 .pop-in { animation: popIn 260ms cubic-bezier(0.2, 1.2, 0.4, 1) both; }
 @keyframes popIn { from { opacity: 0; transform: translateY(10px) scale(0.98); } to { opacity: 1; transform: none; } }
 
-/* The meadow on the home page: the same drawing by day, in the evening and at night. */
+/* The meadow on the home page: the same drawing by day, in the evening and at night. s1 to s5 is the sky from top to bottom. */
 .meadow {
-  --sky-top: #bfe6ee; --sky: #eaf6e6; --hello: #2d4a3f; --sun: #ffd977; --cloud: #ffffff; --hill: #bcdc9f; --grass: #a3cd84;
-  --leaf: #6aa468; --leaf-light: #8cc07f; --trunk: #96714d; --roof: #cf7a5c; --wall: #fbeed2; --window: #8fc4d4;
-  background: linear-gradient(var(--sky-top), var(--sky) 9rem, var(--grass) 9rem);
+  --s1: #7fb0ad; --s2: #9bc0ae; --s3: #bdd0a8; --s4: #e2d8a1; --s5: #f3dda2; --hello: #20302a; --sun: #fff0c0; --halo: #ffe39a; --cloud: #fbf0d6;
+  --far: #93b293; --mid: #6b9160; --mid-light: #7da46c; --hill: #84a452; --hill-light: #98b761; --grass: #6f9443; --grass-dark: #5b7d38; --grass-light: #87a951;
+  --leaf: #4f7a3c; --leaf-dark: #3b6033; --leaf-light: #79a04c; --trunk: #7a5236; --trunk-dark: #5d3d2a; --blossom: #e5978a; --blossom-light: #f5bfa9;
+  --roof: #b7583a; --roof-dark: #96432e; --wall: #f0d9ad; --wall-dark: #d9bb88; --window: #ffe3a0; --path: #d4b67c; --path-dark: #bd9d64;
+  --water: #6fa7a8; --water-light: #a3cbbd; --petal: #f7e6bd; --petal-2: #e88f6f; --fire: transparent;
+  background: var(--grass);
 }
 .meadow[data-time="evening"] {
-  --sky-top: #f6c3a0; --sky: #fdebc8; --hello: #5b3524; --sun: #ff9d6c; --cloud: #fff3e4; --hill: #c5cd8c; --grass: #a8bf78; --window: #ffe08a;
+  --s1: #5f4569; --s2: #985a6b; --s3: #cf755c; --s4: #ea9d62; --s5: #f7c57b; --hello: #fdf0d8; --sun: #ffd98a; --halo: #f9b56b; --cloud: #e2906c;
+  --far: #96606b; --mid: #6d5652; --mid-light: #80655a; --hill: #737346; --hill-light: #8a854f; --grass: #5c683a; --grass-dark: #4a5631; --grass-light: #737e46;
+  --leaf: #4c5c34; --leaf-dark: #39482d; --leaf-light: #747a42; --trunk: #5e4030; --trunk-dark: #463025; --blossom: #b9655f; --blossom-light: #d98a72;
+  --roof: #974835; --roof-dark: #7a382d; --wall: #d9ab7c; --wall-dark: #b98960; --window: #ffd982; --path: #b08d5c; --path-dark: #94744c;
+  --water: #a9695f; --water-light: #eba56d; --petal: #ecc992; --petal-2: #d3785a; --fire: #ffe08a;
 }
 .meadow[data-time="night"], .dark .meadow {
-  --sky-top: #232c4a; --sky: #435377; --hello: #f6efe0; --sun: #f7efcf; --cloud: #5b6a8f; --hill: #3f6257; --grass: #355349;
-  --leaf: #2b473e; --leaf-light: #3b5d4f; --trunk: #4d3d33; --roof: #7d4c43; --wall: #a89a85; --window: #ffd977;
+  --s1: #211d36; --s2: #2c2846; --s3: #3c3657; --s4: #514768; --s5: #6b5873; --hello: #f8ecd4; --sun: #f7ebc6; --halo: #8a7a8a; --cloud: #4b4264;
+  --far: #3d3954; --mid: #2d3b3d; --mid-light: #374848; --hill: #31483a; --hill-light: #3d5742; --grass: #2b3f32; --grass-dark: #223329; --grass-light: #3c5543;
+  --leaf: #29442f; --leaf-dark: #1e3427; --leaf-light: #3f5f3d; --trunk: #43322a; --trunk-dark: #33261f; --blossom: #6d4652; --blossom-light: #85586080;
+  --roof: #633a34; --roof-dark: #4d2d2a; --wall: #8f7657; --wall-dark: #735d46; --window: #ffd577; --path: #6d5d48; --path-dark: #57493a;
+  --water: #35435f; --water-light: #6f7a92; --petal: #a49a80; --petal-2: #8a5a4c; --fire: #ffe08a;
 }
 .meadow .hello { color: var(--hello); }
 .meadow .stars { display: none; }
 .meadow[data-time="night"] .stars, .dark .meadow .stars { display: block; }
 .meadow .drift { animation: drift 90s steps(60) infinite alternate; }
 .meadow .smoke { animation: smoke 3s steps(4) infinite; }
-.meadow .buddy svg { filter: drop-shadow(1px 0 0 #fffdf7) drop-shadow(-1px 0 0 #fffdf7) drop-shadow(0 1px 0 #fffdf7) drop-shadow(0 -1px 0 #fffdf7); }
+.meadow .ripple { animation: flipOut 2.6s step-end infinite; }
+.meadow .fire { opacity: 0; animation: glow 4.8s steps(8) infinite; }
 @keyframes drift { from { transform: translateX(0); } to { transform: translateX(-60px); } }
-@keyframes smoke { from { opacity: 0.9; transform: translateY(1px); } to { opacity: 0; transform: translateY(-3px); } }
+@keyframes smoke { from { opacity: 0.8; transform: translateY(1px); } to { opacity: 0; transform: translateY(-4px); } }
+@keyframes glow { 0%, 100% { opacity: 0; transform: none; } 50% { opacity: 1; transform: translate(3px, -3px); } }
 
 /* Switched off in Settings */
 .calm *, .calm *::before, .calm *::after { animation: none !important; transition: none !important; }

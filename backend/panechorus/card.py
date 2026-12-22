@@ -40,6 +40,9 @@ def _readable(text: str) -> bool:
     return all(" " <= c <= "~" or "\xa1" <= c <= "\u017f" and c != "\xad" or c in _ALSO_READABLE for c in text)
 
 
+INK, PAPER, LEAF = "#261c15", "#fbf4e4", "#4d6b35"  # the colors of the app
+
+
 def draw(request: dict, scale: float = 1.0) -> tuple[Image.Image, dict[str, tuple[int, int, int, int]]]:
     """The picture of the card, and the place of each answer: "no", "yes" and "always"."""
     def px(value: float) -> int:
@@ -49,17 +52,17 @@ def draw(request: dict, scale: float = 1.0) -> tuple[Image.Image, dict[str, tupl
     big, small = font(px(13)), font(px(12))
     asks = {"guide": "asks you to:", "borrow": "asks to borrow your mouse or keyboard:"}.get(kind, "wants to:")
     exact = "" if request["exact"].strip() in request["title"] else request["exact"].replace("\t", "    ")
-    content = [(line, big, "#0f172a") for line in _wrap(request["title"], big, width - 2 * pad)]
-    content += [(line, small, "#334155") for line in _wrap(exact, small, width - 2 * pad)] if exact else []
+    content = [(line, big, INK) for line in _wrap(request["title"], big, width - 2 * pad)]
+    content += [(line, small, "#5a4932") for line in _wrap(exact, small, width - 2 * pad)] if exact else []
     complete = len(content) <= MOST_LINES and _readable(request["title"] + exact)
     if not complete:
-        content = [("This is too long or unusual to show here.", big, "#0f172a"), ("Open PaneChorus to read it before you allow it.", big, "#0f172a")]
+        content = [("This is too long or unusual to show here.", big, INK), ("Open PaneChorus to read it before you allow it.", big, INK)]
     if request["window"]:
-        content.append((_wrap(f"In: {request['window']}", small, width - 2 * pad)[0], small, "#64748b"))
+        content.append((_wrap(f"In: {request['window']}", small, width - 2 * pad)[0], small, "#6f5b40"))
     if request["reason"] and kind == "risk":
-        content += [(line, small, "#92400e") for line in _wrap(request["reason"], small, width - 2 * pad)[:2]]
+        content += [(line, small, "#824c0b") for line in _wrap(request["reason"], small, width - 2 * pad)[:2]]
     if (request.get("review") or {}).get("verdict") == "be_careful":
-        content.append((f"{request['review']['agentName'][:24]} says: be careful. See PaneChorus.", small, "#be123c"))
+        content.append((f"{request['review']['agentName'][:24]} says: be careful. See PaneChorus.", small, "#8f2f2a"))
 
     names = {"guide": ("End", "Done, next"), "borrow": ("Not now", "Allow once")}.get(kind, ("Deny", "Allow once"))
     answers = [("no", names[0])] + ([("yes", names[1])] if complete else [])
@@ -67,9 +70,9 @@ def draw(request: dict, scale: float = 1.0) -> tuple[Image.Image, dict[str, tupl
 
     line, top = px(19), px(40)
     height = top + line * len(content) + px(52)
-    image = Image.new("RGB", (width, height), "white")
+    image = Image.new("RGB", (width, height), PAPER)
     pen = ImageDraw.Draw(image)
-    pen.rectangle((0, 0, width - 1, height - 1), outline="#94a3b8")
+    pen.rectangle((0, 0, width - 1, height - 1), outline="#937c5a")
     pen.rectangle((0, 0, px(5), height), fill=request["color"])
     pen.text((pad, px(12)), _wrap(f"{request['agentName']} {asks}", big, width - 2 * pad)[0], fill=request["color"], font=big)
     for number, (text, letters, color) in enumerate(content):
@@ -79,8 +82,8 @@ def draw(request: dict, scale: float = 1.0) -> tuple[Image.Image, dict[str, tupl
         left = right - round(big.getlength(name)) - px(22)
         place = places[answer] = (left, height - px(40), right, height - px(12))
         main = answer == "yes"
-        pen.rounded_rectangle(place, px(5), fill="#0067c0" if main else "white", outline="#0067c0" if main else "#94a3b8")
-        pen.text(((left + right) // 2, (place[1] + place[3]) // 2), name, fill="white" if main else "#0f172a", font=big, anchor="mm")
+        pen.rounded_rectangle(place, px(5), fill=LEAF if main else PAPER, outline=LEAF if main else "#937c5a")
+        pen.text(((left + right) // 2, (place[1] + place[3]) // 2), name, fill="white" if main else INK, font=big, anchor="mm")
         right = left - px(8)
     return image, places
 

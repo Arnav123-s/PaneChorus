@@ -9,14 +9,14 @@ import { Button, INPUT } from './ui';
 type Way = 'account' | 'free' | 'key';
 
 const ACCOUNTS: { provider: AgentProvider; name: string; tag: string; plan: string; color: string; install: string; signIn: string; then?: string; app?: string }[] = [
-  { provider: 'claude_cli', name: 'Claude', tag: 'ClaudeCode', plan: 'with your Claude plan', color: '#BE123C', install: 'npm install -g @anthropic-ai/claude-code', signIn: 'claude auth login', app: 'Claude' },
-  { provider: 'codex_cli', name: 'ChatGPT', tag: 'Codex', plan: 'through Codex', color: '#0F766E', install: 'npm install -g @openai/codex', signIn: 'codex login', app: 'Codex' },
-  { provider: 'gemini_cli', name: 'Gemini', tag: 'GeminiCLI', plan: 'with your Google account', color: '#334155', install: 'npm install -g @google/gemini-cli', signIn: 'gemini', then: 'Choose “Sign in with Google”.' },
-  { provider: 'copilot_cli', name: 'Copilot', tag: 'Copilot', plan: 'with your GitHub account', color: '#4F46E5', install: 'npm install -g @github/copilot', signIn: 'copilot login' },
+  { provider: 'claude_cli', name: 'Claude', tag: 'ClaudeCode', plan: 'with your Claude plan', color: '#B4532A', install: 'npm install -g @anthropic-ai/claude-code', signIn: 'claude auth login', app: 'Claude' },
+  { provider: 'codex_cli', name: 'ChatGPT', tag: 'Codex', plan: 'through Codex', color: '#2F7F73', install: 'npm install -g @openai/codex', signIn: 'codex login', app: 'Codex' },
+  { provider: 'gemini_cli', name: 'Gemini', tag: 'GeminiCLI', plan: 'with your Google account', color: '#3B6EA5', install: 'npm install -g @google/gemini-cli', signIn: 'gemini', then: 'Choose “Sign in with Google”.' },
+  { provider: 'copilot_cli', name: 'Copilot', tag: 'Copilot', plan: 'with your GitHub account', color: '#7256A8', install: 'npm install -g @github/copilot', signIn: 'copilot login' },
 ];
 const KEYS: { provider: AgentProvider; name: string; color: string; model: string; endpoint: string; envVarName: string; vision: boolean; where: string }[] = [
-  { provider: 'anthropic', name: 'Claude', color: '#B45309', model: 'claude-opus-5-6', endpoint: '', envVarName: 'ANTHROPIC_API_KEY', vision: true, where: 'platform.claude.com' },
-  { provider: 'gemini', name: 'Gemini', color: '#0067C0', model: 'gemini-3.8-flash', endpoint: '', envVarName: 'GEMINI_API_KEY', vision: true, where: 'aistudio.google.com' },
+  { provider: 'anthropic', name: 'Claude', color: '#B4532A', model: 'claude-opus-5-6', endpoint: '', envVarName: 'ANTHROPIC_API_KEY', vision: true, where: 'platform.claude.com' },
+  { provider: 'gemini', name: 'Gemini', color: '#3B6EA5', model: 'gemini-3.8-flash', endpoint: '', envVarName: 'GEMINI_API_KEY', vision: true, where: 'aistudio.google.com' },
 ];
 const BASE = { accountLabel: '', notes: '', model: 'default', endpoint: '', envVarName: '', supportsVision: false, permissions: DEFAULT_PERMISSIONS };
 const LOCAL_MODEL = 'qwen2.5:7b';
@@ -51,7 +51,7 @@ export function Setup({ state, run, onMore }: { state: StudioState; run: Run; on
   return (
     <section aria-label="First start" className="pop-in rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm p-6 sm:p-8">
       <div className="flex items-center gap-4">
-        <Buddy color="#2F7A58" mood={way ? 'thinking' : 'asking'} size={72} />
+        <Buddy color="#B4532A" mood={way ? 'thinking' : 'asking'} size={72} />
         <div>
           <h2 className="text-xl font-bold">{way ? 'Good choice. Nearly there.' : 'Hi! Let’s wake up your first agent.'}</h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
@@ -91,7 +91,7 @@ export function Setup({ state, run, onMore }: { state: StudioState; run: Run; on
           </Step>
           <Step number={3}>
             <Result agent={find('openai_compatible')} busy={checking === 'openai_compatible'}
-              onCheck={() => void check('openai_compatible', { name: 'Local', model: LOCAL_MODEL, endpoint: 'http://127.0.0.1:11434/v1', cursorColor: '#0F766E' })} />
+              onCheck={() => void check('openai_compatible', { name: 'Local', model: LOCAL_MODEL, endpoint: 'http://127.0.0.1:11434/v1', cursorColor: '#2F7F73' })} />
           </Step>
         </ol>
       )}

@@ -28,10 +28,10 @@ export function Sidebar({ active, onSelect, defaultAgent, counts, mobileOpen, on
   };
 
   const content = (
-    <div className="flex h-full flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
+    <div className="dark flex h-full flex-col bg-slate-900 text-slate-100 border-r border-slate-800">
       <div className="flex h-16 items-center justify-between px-5 border-b border-slate-200 dark:border-slate-800">
         <span className="flex items-center gap-2 text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
-          <Buddy color="#2F7A58" size={34} /> PaneChorus
+          <Buddy color="#B4532A" size={44} /> PaneChorus
         </span>
         <button
           type="button"

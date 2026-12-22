@@ -273,14 +273,14 @@ class Demo:
                 cat = self.find(QWEN, x - 200, max(y - 200, 760), x + 200, y + 200)  # only inside my own window
                 if not cat:
                     return False
-                before = self.look()  # the window behind has blue buttons too
+                before = self.look()  # the window behind has such buttons too
                 self.glide((cat[0] + cat[2]) // 2, (cat[1] + cat[3]) // 2)
                 time.sleep(2)  # resting on it opens the card
                 area = (cat[0] - 460, cat[1] - 260, cat[2] + 460, cat[3] + 260)
-            main = self.find((0, 103, 192), *area, before)
+            main = self.find((77, 107, 53), *area, before)
             if not main:
                 return False
-            # "Deny" is just left of the blue button.
+            # "Deny" is just left of the green button.
             self.glide((main[0] + main[2]) // 2 if button == "allow" else main[0] - 35, (main[1] + main[3]) // 2)
             xdo("click", 1)
             time.sleep(0.4)
