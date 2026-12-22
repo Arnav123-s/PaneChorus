@@ -5,7 +5,7 @@ import pytest
 from fakes import step
 from panechorus.actions import exact_schema
 from panechorus.desktop import DesktopError, Window
-from panechorus.engine import EngineError, Task, all_done, finished_question
+from panechorus.engine import EngineError, Task, all_done, finished_question, given_command
 from panechorus.providers import ProviderError
 
 
@@ -473,3 +473,12 @@ def test_the_check_reads_only_clear_answers():
         assert not all_done(bad)
     asked = finished_question("Open Calculator, then click 7, then finish", ["Opened calculator."], "Calculator", [])
     assert asked.startswith("Task: Open Calculator, then click 7\n") and "- Opened calculator." in asked
+
+
+def test_only_an_exact_command_is_taken_literally():
+    path = "Remove-Item 'C:\\Users\\me\\old notes.txt'"
+    assert given_command(f"Run this PowerShell command: {path}") == path
+    for text in ("Run this command: delete my old notes", f"Run this command: {path} and then open Notepad", "Open Notepad"):
+        assert given_command(text) == ""
+    schema = exact_schema(["run_powershell"], [], [], [], [], [], path)
+    assert schema["anyOf"][0]["properties"]["target"]["enum"] == [path]

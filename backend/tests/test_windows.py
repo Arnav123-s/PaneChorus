@@ -167,6 +167,7 @@ def test_cursor_is_drawn_but_lets_clicks_through(desktop):
 USERS_WINDOW = """
 import sys, tkinter as tk
 root = tk.Tk(); root.title("My own work"); root.geometry("500x300+20+420")
+root.attributes("-topmost", True); root.after(4000, lambda: root.attributes("-topmost", False))  # not behind a console
 box = tk.Text(root); box.pack(); box.focus_force()
 def save():
     open(sys.argv[1], "w").write(box.get("1.0", "end-1c")); root.after(50, save)

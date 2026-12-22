@@ -139,9 +139,20 @@ Task: Open Paint, then open Settings
 Done so far:
 - Opened paint.
 - Opened settings.
-Answer: {"parts": [{"part": "Open Paint", "done": true}, {"part": "Open Settings", "done": true}]}"""
+Answer: {"parts": [{"part": "Open Paint", "done": true}, {"part": "Open Settings", "done": true}]}
+
+Task: Go to the window called budget
+Done so far:
+- Switched to the window 'budget.xlsx - Excel'.
+Answer: {"parts": [{"part": "Go to the window called budget", "done": true}]}
+
+Task: Go to the window called budget
+Done so far:
+- Switched to the window 'Calculator'.
+Answer: {"parts": [{"part": "Go to the window called budget", "done": false}]}"""
 ENDING = re.compile(r"[\s,.;]*(?:(?:and |then |and then )(?:finish|stop)|nothing else)[\s.]*$", re.I)  # not a part of the work
-ONE_COMMAND = re.compile(r"\s*(?:please )?run (?:this|the)(?: powershell)? command:\s*(.+?)\s*", re.I | re.S)
+ONE_COMMAND = re.compile(r"\s*(?:please )?run (?:this|the)(?: powershell)? command:\s*([a-z]+-[a-z]+\b[^\n]*?)\s*", re.I)
+MORE_WORK = re.compile(r"\b(?:then|and (?:open|write|tell|show|save|click))\b", re.I)
 ABOUT_WEB = re.compile(r"https?:|www\.|\.(?:com|org|net|io)\b|\b(?:web|website|site|page|online|internet|url|link|browser?|google|search)\b", re.I)
 MAX_MESSAGES = 5  # per task, so that agents cannot chat forever at the user's cost
 WAIT_FOR_WINDOW = 180
@@ -454,9 +465,8 @@ class Engine:
         """Small local models do a task well but often miss that it is done. One plain question helps them."""
         if not providers.is_local(task.agent):
             return False
-        if command := ONE_COMMAND.fullmatch(task.text):
-            if command[1] in task.commands or not task.commands:
-                return bool(task.commands)  # certain, so no need to ask
+        if command := given_command(task.text):
+            return command in task.commands  # certain, so no need to ask
         shown: list[str] = []
         if task.window and task.agent["permissions"].get("readScreen"):
             try:
@@ -536,6 +546,7 @@ class Engine:
         return exact_schema(
             actions, self._sensible_apps(task), self._sensible_windows(task), [t.tag for t in self.running() if t is not task],
             [label for label, kind in usable if kind in ("Edit", "Document", "ComboBox")], [label for label, kind in usable if kind != "Text"],
+            given_command(task.text),
         )
 
     @staticmethod
@@ -1104,6 +1115,12 @@ def _value(element: Element) -> str:
         shown = value[:600] + (f"... ({len(value)} characters)" if len(value) > 600 else "")
         line += f" contains {shown!r}" if value else " (empty)"
     return line if element.enabled else line + " (disabled)"
+
+
+def given_command(text: str) -> str:
+    """The exact PowerShell command, if running it is the whole task."""
+    match = ONE_COMMAND.fullmatch(text)
+    return match[1] if match and not MORE_WORK.search(match[1]) else ""
 
 
 def finished_question(task: str, did: list[str], window: str, shown: list[str]) -> str:
