@@ -31,6 +31,7 @@ import mss
 # Threads share what the accessibility service gives them. Windows only allows that in this mode, which it also asks programs like this one to use.
 # In the usual one, two agents in one window sometimes got "The parameter is incorrect" until the window closed.
 sys.coinit_flags = 0
+import comtypes.client  # noqa: E402
 import uiautomation as auto  # noqa: E402
 import winreg
 from PIL import Image
@@ -388,6 +389,23 @@ def _all_windows() -> list[int]:
     return found
 
 
+_client_lock = threading.Lock()
+
+
+def _leave_the_focus_alone() -> None:
+    """Windows gives the focus to whatever a program is about to use, unless told not to. The user then lost up to four of a hundred letters.
+
+    Only the newer kind of client can be told, and the library starts with the older one.
+    """
+    ours = auto.uiautomation._AutomationClient.instance()
+    with _client_lock:
+        if getattr(ours, "leaves_focus", False):
+            return
+        client = comtypes.client.CreateObject("{e22ad333-b25f-460c-83d0-0581107395c9}", interface=ours.UIAutomationCore.IUIAutomation2)
+        client.AutoSetFocus = False
+        ours.IUIAutomation, ours.ViewWalker, ours.leaves_focus = client, client.RawViewWalker, True
+
+
 class WindowsDesktop:
     available = True
     aliases = APP_ALIASES
@@ -408,6 +426,7 @@ class WindowsDesktop:
     def _com(self) -> None:
         if not getattr(self._thread, "ready", None):
             self._thread.ready = auto.UIAutomationInitializerInThread()
+            _leave_the_focus_alone()
             auto.SetGlobalSearchTimeout(2)
 
     # -- reading ----------------------------------------------------------

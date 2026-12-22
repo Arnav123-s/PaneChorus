@@ -242,7 +242,7 @@ def test_two_agents_use_one_browser_while_the_user_types(desktop, shop, tmp_path
         until = time.monotonic() + 20  # a busy computer shows them later
         while len(saved.read_text()) < len(typed) and time.monotonic() < until:
             time.sleep(0.2)
-        assert len(saved.read_text()) >= len(typed) - 2, f"{len(saved.read_text())} of {len(typed)} letters arrived. {detail}"
+        assert not stolen and len(saved.read_text()) == len(typed), f"{len(saved.read_text())} of {len(typed)} letters arrived. {detail}"
     finally:
         done.set()
         fronts.on = False
