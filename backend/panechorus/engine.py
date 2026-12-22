@@ -144,6 +144,7 @@ ENDING = re.compile(r"[\s,.;]*(?:(?:and |then |and then )(?:finish|stop)|nothing
 ONE_COMMAND = re.compile(r"\s*(?:please )?run (?:this|the)(?: powershell)? command:\s*([a-z]+-[a-z]+\b[^\n]*?)\s*", re.I)
 ONE_WINDOW_ONLY = re.compile(
     r"\s*(?:please )?(?:switch|go|change) to the window (?:(?:with|called|named) )?['\"]?([^'\",]+?)['\"]?(?: in (?:its|the) title)?", re.I)
+OTHER_WORK = re.compile(r"\b(?:then|after|click|press|save|close|send|copy|run|search|delete|switch|twice|again|both|each)\b", re.I)
 MORE_WORK = re.compile(r"\b(?:then|and (?:open|write|tell|show|save|click))\b", re.I)
 ABOUT_WEB = re.compile(r"https?:|www\.|\.(?:com|org|net|io)\b|\b(?:web|website|site|page|online|internet|url|link|browser?|google|search)\b", re.I)
 MAX_MESSAGES = 5  # per task, so that agents cannot chat forever at the user's cost
@@ -462,6 +463,11 @@ class Engine:
         if wanted := ONE_WINDOW_ONLY.fullmatch(ENDING.sub("", task.text)):
             if not MORE_WORK.search(wanted[1]):
                 return bool(task.window) and wanted[1].lower() in task.window.title.lower()
+        if "write_text" in task.blocked and not OTHER_WORK.search(task.text):
+            # It wants to write the same text again, which is there already. If all named apps are open too, nothing is left.
+            named = {a for a in APPS if re.search(rf"\b{a}\b", task.text.lower())}
+            if named and named <= set(task.apps.values()):
+                return True
         shown: list[str] = []
         if task.window and task.agent["permissions"].get("readScreen"):
             try:

@@ -492,3 +492,12 @@ async def test_switching_to_a_window_is_checked_by_its_title(make_engine, deskto
     task = engine.start_task("agent-ollama", text)
     await until(done(task))
     assert task.status == "completed" and task.window.title.startswith("shared-notes") and len(task.steps) == 2
+
+
+async def test_writing_the_same_again_ends_only_a_plain_writing_task(make_engine, desktop, until):
+    again = [step("open_app", "notepad"), *[step("write_text", element=1, text="milk")] * 2]
+    for text, steps in (("Open Notepad and write milk", 3), ("Open Notepad, write milk, then save it", 4), ("Open Notepad and Paint, and write milk", 4)):
+        engine = make_engine(agent_ollama=[*again, step("wait")])
+        task = engine.start_task("agent-ollama", text)
+        await until(done(task))
+        assert (task.status, len(task.steps)) == ("completed", steps), text
