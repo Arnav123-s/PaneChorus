@@ -17,6 +17,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+sys.stdout.reconfigure(encoding="utf-8")  # texts from the web can contain any letter
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend" / "tests")]
 

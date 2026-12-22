@@ -11,7 +11,7 @@ from panechorus.engine import EngineError, Task
 from panechorus.files import FileError
 from panechorus.providers import ProviderError
 from panechorus.safety import SAFE
-from panechorus.shortcuts import opens
+from panechorus.shortcuts import draw_schema, named_shapes, opens
 from fakes import step
 
 
@@ -27,6 +27,12 @@ def engine(make_engine):
         return engine
 
     return make
+
+
+def plan(*named, others=()):
+    """How a local model answers when it plans a picture."""
+    place = {"x": 50, "y": 60, "size": 20, "color": "navy", "more": ""}
+    return {**{kind: place for kind in named}, "others": [{**place, "shape": kind} for kind in others]}
 
 
 # -- splitting ------------------------------------------------------------
@@ -140,8 +146,7 @@ async def test_a_big_task_from_start_to_end_and_back(engine, desktop, until, mon
     drawing.picture("sky").save(shown[0])
     monkeypatch.setattr(wallpaper, "current", lambda: shown[-1])
     monkeypatch.setattr(wallpaper, "change", lambda path: shown.append(str(path)))
-    shapes = [{"shape": s, "x": 50, "y": 50, "size": 20, "color": "navy", "more": ""} for s in ("sky", "sea", "boat")]
-    engine = engine(agent_ollama=[{"shapes": shapes}, {"text": "socks\nhats"}])
+    engine = engine(agent_ollama=[plan("sky", "sea", "boat"), {"text": "socks\nhats"}])
     home = tmp_path / "home"
     task = engine.start_task("agent-ollama", "Make a folder called Trip on my desktop, draw a boat on the sea, set it as my wallpaper, "
                                              "write a packing list with socks and hats, then save it as packing in documents")
@@ -173,12 +178,27 @@ async def test_what_was_looked_up_is_used_for_the_text(engine, desktop, until, m
 
 
 async def test_the_user_sees_the_picture_grow(engine, until):
-    shapes = [{"shape": s, "x": 50, "y": 50, "size": 20, "color": "navy", "more": ""} for s in ("sky", "sun", "house")]
-    engine = engine(agent_ollama=[{"shapes": shapes}])
+    engine = engine(agent_ollama=[plan("sky", "house", others=["sun"])])
     engine.store.data["settings"]["byHand"] = True
     task = engine.start_task("agent-ollama", "Draw a house")
     await until(over(task), 8)
     assert task.status == "completed" and engine.overlay.easels == [(524, 300)] * 3 + [None]
+
+
+@pytest.mark.parametrize("words,shapes", [
+    ("Draw a sunset over the sea", ["sun", "sea"]), ("Draw a house with a tree next to it", ["house", "tree"]), ("draw a forest at night", ["stars", "moon", "ground", "tree"]),
+    ("Draw a season", []), ("draw a star", ["star"]),
+])
+def test_what_the_user_names_is_in_the_picture(words, shapes):
+    assert named_shapes(words) == shapes
+    assert draw_schema(shapes)["required"] == ["sky", *shapes, "others"]
+
+
+async def test_a_picture_is_not_all_clouds(engine, until):
+    engine = engine(agent_ollama=[plan("sky", "sun", "sea", others=["cloud"] * 9)])
+    task = engine.start_task("agent-ollama", "Draw a sunset over the sea")
+    await until(over(task))
+    assert task.steps[0]["result"].endswith("with 6 shapes.")  # three clouds are enough
 
 
 async def test_deleting_always_asks_and_goes_to_the_bin(engine, until, tmp_path):

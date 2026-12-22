@@ -25,6 +25,7 @@ from pathlib import Path
 import imageio_ffmpeg
 from playwright.sync_api import Page, expect, sync_playwright
 
+sys.stdout.reconfigure(encoding="utf-8")  # texts from the web can contain any letter
 PORT = 4782
 TOKEN = "demo-" + os.urandom(12).hex()
 BASE = f"http://127.0.0.1:{PORT}"

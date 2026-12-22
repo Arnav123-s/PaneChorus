@@ -29,23 +29,40 @@ WRITE_SYSTEM = (
 )
 WRITE_SCHEMA = {"type": "object", "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 3000}}, "required": ["text"], "additionalProperties": False}
 DRAW_SYSTEM = """You plan simple pictures from ready-made shapes. x is from 0 (left) to 100 (right), y from 0 (top) to 100 (bottom): the middle of the shape. size is its width, from 3 to 60.
-Every picture starts with a sky. Things stand on the ground or float on the sea, so y is 60 to 85 for them, and 10 to 35 for things in the air. Use 5 to 10 shapes, only those that fit. "more" is a second color, or the words of a text, or empty.
+Things stand on the ground or float on the sea, so y is 60 to 85 for them, and 10 to 35 for things in the air. Put things in different places. "others" are a few more shapes that make the picture nicer, only those that fit. "more" is a second color, or the words of a text, or empty.
 
 Example, a farm in the morning:
-{"shapes": [{"shape": "sky", "x": 0, "y": 0, "size": 50, "color": "skyblue", "more": "beige"}, {"shape": "sun", "x": 80, "y": 20, "size": 12, "color": "gold", "more": ""}, {"shape": "ground", "x": 50, "y": 70, "size": 50, "color": "green", "more": ""}, {"shape": "house", "x": 35, "y": 65, "size": 20, "color": "beige", "more": "red"}, {"shape": "tree", "x": 65, "y": 65, "size": 14, "color": "darkgreen", "more": ""}]}"""
-DRAW_SCHEMA = {
-    "type": "object",
-    "properties": {"shapes": {"type": "array", "minItems": 3, "maxItems": 12, "items": {
-        "type": "object",
-        "properties": {
-            "shape": {"type": "string", "enum": list(drawing.SHAPES)},
-            "x": {"type": "integer", "minimum": 0, "maximum": 100}, "y": {"type": "integer", "minimum": 0, "maximum": 100}, "size": {"type": "integer", "minimum": 1, "maximum": 100},
-            "color": {"type": "string", "enum": list(drawing.COLORS)}, "more": {"type": "string", "maxLength": 40},
-        },
-        "required": ["shape", "x", "y", "size", "color", "more"], "additionalProperties": False,
-    }}},
-    "required": ["shapes"], "additionalProperties": False,
+{"sky": {"x": 0, "y": 0, "size": 50, "color": "skyblue", "more": "beige"}, "house": {"x": 35, "y": 65, "size": 20, "color": "beige", "more": "red"}, "others": [{"shape": "ground", "x": 50, "y": 70, "size": 50, "color": "green", "more": ""}, {"shape": "sun", "x": 80, "y": 20, "size": 12, "color": "gold", "more": ""}, {"shape": "tree", "x": 65, "y": 65, "size": 14, "color": "darkgreen", "more": ""}]}"""
+IN_WORDS = {  # what people say for the shapes that there are
+    "stars": "night|starry|stars", "sun": "sun|sunny|sunset|sunrise|sundown|dawn|dusk", "moon": "moon|moonlight|night", "cloud": "cloudy?|clouds", "bird": "birds?|seagulls?",
+    "mountain": "mountains?|alps", "hill": "hills?", "sea": "sea|seaside|ocean|lake|beach|water|harbou?r", "ground": "meadow|field|garden|park|grass|farm|forest|woods",
+    "house": "houses?|homes?|cottage|cabin|farm|village|barn", "tree": "trees?|forest|woods", "flower": "flowers?|garden|tulips?|roses?", "boat": "boats?|ships?|sail\\w*",
+    "person": "person|people|man|woman|boy|girl|child|children|friends?", "rainbow": "rainbows?", "heart": "hearts?|love", "circle": "circles?|balls?", "square": "squares?|box(?:es)?",
+    "triangle": "triangles?", "star": "star",
 }
+HEIGHT = {"sun": (10, 55), "moon": (10, 45), "cloud": (8, 35), "bird": (10, 45), "stars": (10, 40), "mountain": (45, 75), "hill": (50, 80), "sea": (50, 75), "ground": (55, 80),
+          "house": (50, 80), "tree": (50, 85), "flower": (65, 90), "boat": (60, 85), "person": (55, 85)}
+
+
+def named_shapes(part: str) -> list[str]:
+    """The shapes that the user asked for in words. These have to be in the picture, whatever else a small model thinks of."""
+    return [kind for kind in drawing.SHAPES if kind in IN_WORDS and re.search(rf"\b(?:{IN_WORDS[kind]})\b", part, re.I)]
+
+
+def draw_schema(named: list[str]) -> dict:
+    """Each named shape has a place of its own in the answer, so a small model cannot leave it out. Where it goes is up to the model."""
+    def shape(kind: str = "", kinds: list[str] | None = None) -> dict:
+        low, high = HEIGHT.get(kind, (0, 100))
+        fields = {
+            **({"shape": {"type": "string", "enum": kinds}} if kinds else {}),
+            "x": {"type": "integer", "minimum": 0, "maximum": 100}, "y": {"type": "integer", "minimum": low, "maximum": high}, "size": {"type": "integer", "minimum": 1, "maximum": 100},
+            "color": {"type": "string", "enum": list(drawing.COLORS)}, "more": {"type": "string", "maxLength": 40},
+        }
+        return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
+
+    others = [k for k in drawing.SHAPES if k != "sky" and k not in named]
+    fields = {**{kind: shape(kind) for kind in ["sky", *named]}, "others": {"type": "array", "minItems": 0 if len(named) > 1 else 2, "maxItems": 5, "items": shape(kinds=others)}}
+    return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
 async def compose(engine: Any, task: Any, part: str) -> str:
@@ -73,13 +90,22 @@ async def compose(engine: Any, task: Any, part: str) -> str:
 
 async def sketch(engine: Any, task: Any, part: str) -> str:
     """Where goes what? The shapes themselves are drawn by drawing.py."""
+    named = named_shapes(part)
     try:
-        reply = await engine._ask(task.agent, DRAW_SYSTEM, f"Plan this picture: {part}", DRAW_SCHEMA, None)
+        reply = await engine._ask({**task.agent, "maxTokens": 900}, DRAW_SYSTEM, f"Plan this picture: {part}", draw_schema(named), None)
     except InvalidAction:
         task.stuck = True
         return ""
     task.tokens += reply.tokens
-    return drawing.as_lines(reply.data.get("shapes"))
+    shapes = [{**reply.data[kind], "shape": kind} for kind in ["sky", *named] if isinstance(reply.data.get(kind), dict)]
+    for other in reply.data.get("others") or []:
+        kind = other.get("shape") if isinstance(other, dict) else None
+        if kind in drawing.SHAPES and sum(s["shape"] == kind for s in shapes) < 3:  # they sometimes repeat one shape again and again
+            low, high = HEIGHT.get(kind, (0, 100))
+            y = other.get("y")
+            shapes.append({**other, "y": min(max(y, low), high) if isinstance(y, (int, float)) else (low + high) // 2})
+    task.stuck = not shapes
+    return drawing.as_lines(shapes)
 
 
 def opens(part: str) -> str:
