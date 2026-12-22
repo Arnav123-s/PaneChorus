@@ -103,6 +103,26 @@ async def test_the_part_before_says_where_to_write(engine, desktop, until, first
     assert ("write_text", "Thank you, dear neighbour.") in desktop.calls
 
 
+@pytest.mark.parametrize("answers", [
+    ["shopping_list = [", "shopping_list = ["],
+    ["Milk", "shopping_list = ["],
+    ["Milk", "Milk, bread"],
+])
+async def test_a_list_has_what_the_user_named_whatever_the_model_says(engine, desktop, until, answers):
+    engine = engine(agent_ollama=[{"text": a} for a in answers])
+    task = engine.start_task("agent-ollama", "Open Notepad and write a shopping list with milk, eggs and bread")
+    await until(over(task))
+    assert task.status == "completed" and desktop.calls[-1] == ("write_text", "milk\neggs\nbread")
+
+
+async def test_code_is_only_written_when_the_user_wants_it(engine, desktop, until):
+    engine = engine(agent_ollama=[{"text": "poem = ["}, {"text": "Snow falls."}, {"text": "names = ['Ada']"}])
+    await until(over(engine.start_task("agent-ollama", "Open Notepad and write a short poem about snow")))
+    assert desktop.calls[-1] == ("write_text", "Snow falls.")
+    await until(over(engine.start_task("agent-ollama", "Open Notepad and write a Python script with a list of names")))
+    assert desktop.calls[-1] == ("write_text", "names = ['Ada']")
+
+
 async def test_messages_of_others_do_not_change_the_exact_words(engine, desktop, until):
     engine = engine(agent_ollama=[])
     task = engine.start_task("agent-ollama", "Open Notepad, then write: Llama brings the cake")

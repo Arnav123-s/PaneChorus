@@ -108,6 +108,14 @@ def exact_words(part: str) -> str:
     return words.strip()
 
 
+def named_items(part: str) -> list[str]:
+    """What the user wants on a list, in their own words, if they said so: "a shopping list with milk, eggs and bread"."""
+    match = re.search(r"\blist with\s+(.+?)[.!]?$", part, re.I)
+    if not match or not re.search(r",|\band\b", match[1]):
+        return []
+    return [w.strip() for w in re.split(r",\s*(?:and\s+)?|\s+and\s+", match[1]) if w.strip()]
+
+
 def left_out(part: str, text: str) -> list[str]:
     """Things that a list should have and does not: "a shopping list with milk, eggs and bread"."""
     match = re.search(r"\blist (?:with|of|for)\s+(.+?)[.!]?$", part, re.I)

@@ -65,6 +65,10 @@ def draw_schema(named: list[str]) -> dict:
     return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
+CODE = re.compile(r"```|[A-Za-z_]\w*\s*=\s*[\[{(\"']|(?:def|import|function|const|let|var)\s+\w+.*[;:({=]")  # small models slip into it now and then
+WANTS_CODE = re.compile(r"\b(code|script|program|function|python|javascript|java|html|css|json|sql|formula)\b", re.I)
+
+
 async def compose(engine: Any, task: Any, part: str) -> str:
     """One short question instead of the whole screen: what is the text?"""
     question = f"Write this: {WRITES.sub('', PLACE.sub('', part)).strip(' .:') or part}"
@@ -80,10 +84,14 @@ async def compose(engine: Any, task: Any, part: str) -> str:
         except InvalidAction:
             continue
         task.tokens += reply.tokens
-        text = str(reply.data.get("text") or "").replace("\\n", "\n").strip()
-        missing = parts.left_out(part, text)
-        if text and not missing:
+        answer = str(reply.data.get("text") or "").replace("\\n", "\n").strip()
+        if not answer or (CODE.match(answer) and not WANTS_CODE.search(part)):
+            continue
+        text, missing = answer, parts.left_out(part, answer)
+        if not missing:
             break
+    if (missing or not text) and (items := parts.named_items(part)):
+        text = "\n".join(items)  # the user named them, so nothing has to be made up
     task.stuck = not text
     return text
 
