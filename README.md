@@ -7,7 +7,7 @@ Several AI agents working on your Windows 10 or 11 PC, each with its own model a
 - **Control**: one agent uses your real mouse. Move the mouse and it pauses.
 - **Pause**: stop one agent, or all of them, and let them go on later. The others keep working.
 - **In the background**: agents keep working when you cover or minimize their window. Windows itself puts minimized Store apps, such as Settings, to sleep; cover those instead.
-- **Taking turns**: if two agents need the same window, the second one writes to the first, waits, and gets it next. You can read what they write in the chat, and choose per agent who may do this.
+- **Taking turns**: if two agents need the same window, such as a document you have open, the second one writes to the first, waits, and gets it next. You can read what they write in the chat, and choose per agent who may do this.
 - **Chats**: talk to all agents, make groups, or open a private chat. Every answer comes from that agent's own model. Agents can offer tasks; nothing starts until you launch it.
 - **Split across agents**: one agent divides a goal, and each ready agent does its part.
 

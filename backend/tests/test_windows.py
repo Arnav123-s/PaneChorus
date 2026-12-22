@@ -316,7 +316,34 @@ def test_cursor_stays_away_from_windows_in_front_of_its_own(desktop, notepad):
         subprocess.run(["taskkill", "/F", "/IM", "mspaint.exe"], capture_output=True, check=False)
 
 
+def raw_windows():
+    """Every top-level window with its class, also the ones the app leaves out. Explains failures on other Windows versions."""
+    user32, found = ctypes.windll.user32, []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(handle, _):
+        title, kind, cloaked, pid = ctypes.create_unicode_buffer(60), ctypes.create_unicode_buffer(60), wintypes.DWORD(), wintypes.DWORD()
+        user32.GetWindowTextW(wintypes.HWND(handle), title, 60)
+        user32.GetClassNameW(wintypes.HWND(handle), kind, 60)
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(handle), 14, ctypes.byref(cloaked), 4)
+        user32.GetWindowThreadProcessId(wintypes.HWND(handle), ctypes.byref(pid))
+        if title.value and ("Core" in kind.value or "Frame" in kind.value or user32.IsWindowVisible(wintypes.HWND(handle))):
+            found.append((handle, title.value, kind.value, cloaked.value, pid.value, user32.IsWindowVisible(wintypes.HWND(handle))))
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return tuple(found)
+
+
 def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path):
+    watched, stop = [], threading.Event()
+
+    def watch():
+        while not stop.wait(0.2):
+            if (now := raw_windows()) not in watched:
+                watched.append(now)
+
+    threading.Thread(target=watch, daemon=True).start()
     engine = Engine(Store(tmp_path / "home"), desktop, Overlay(), Script(
         agent_a=[step("open_app", "settings"), *[step("run_powershell", f"Get-Date -Day {n}") for n in range(1, 8)]],
         agent_b=[step("open_app", "settings")],
@@ -342,13 +369,47 @@ def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path
     try:
         first, second, waited, said = asyncio.run(work())
         assert (first.status, second.status) == ("completed", "completed"), (first.steps, second.steps)
-        windows = [(w.handle, w.title, w.process) for w in desktop.windows()]
-        assert waited, "\n".join([str((t.name, t.window, [(s["title"], s["result"]) for s in t.steps])) for t in (first, second)] + [str(windows), str(said)])
+        stop.set()
+        running = subprocess.run(["tasklist"], capture_output=True, text=True, check=False).stdout.splitlines()
+        assert waited, "\n".join(
+            [str((t.name, t.window, [(s["title"], s["result"]) for s in t.steps])) for t in (first, second)]
+            + [str(w) for w in watched[-12:]] + [line for line in running if "etting" in line or "Frame" in line])
         assert first.window.handle == second.window.handle
         assert first.window.process == "systemsettings.exe"
         assert said == [("b", "a"), ("a", "b")]
     finally:
         subprocess.run(["taskkill", "/F", "/IM", "SystemSettings.exe"], capture_output=True, check=False)
+
+
+def test_two_agents_take_turns_with_the_same_document(desktop, notepad, tmp_path):
+    title = desktop._window(notepad.handle).title
+    engine = Engine(Store(tmp_path / "home"), desktop, Overlay(), Script())
+    desktop.windows = lambda: [desktop._window(notepad.handle)]  # so that its number is known
+    desktop.user_window = lambda: 0
+    engine.ask = Script(
+        agent_a=[step("focus_window", "w1"), step("write_text", element=1, text="from a"), *[step("run_powershell", f"Get-Date -Day {n}") for n in range(1, 6)]],
+        agent_b=[step("focus_window", "w1")],
+    )
+    base = engine.store.agents[0]
+    engine.store.data["agents"] = [{**base, "id": f"agent-{x}", "name": x, "shortTag": x, "lastStatus": "ready"} for x in "ab"]
+
+    async def work():
+        first = engine.start_task("agent-a", "x", "co_work")
+        while first.window is None and first in engine.running():
+            await asyncio.sleep(0.02)
+        second, waited = engine.start_task("agent-b", "y", "co_work"), False
+        for _ in range(1200):
+            waited |= second.status == "waiting" and first in engine.running()
+            if not engine.running():
+                break
+            await asyncio.sleep(0.02)
+        await engine.close()
+        return first, second, waited
+
+    first, second, waited = asyncio.run(work())
+    detail = [(t.status, t.summary, t.window, [(s["title"], s["result"]) for s in t.steps]) for t in (first, second)] + [title]
+    assert waited and first.status == second.status == "completed", detail
+    assert first.window.handle == second.window.handle == notepad.handle, detail
 
 
 def test_memory_check_answers(desktop):

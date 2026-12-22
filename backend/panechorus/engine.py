@@ -151,6 +151,7 @@ class Task:
     inbox: list[str] = field(default_factory=list)
     messages: int = 0
     waiting_for: Task | None = None
+    opened: set[int] = field(default_factory=set)  # windows it opened itself, which other agents leave alone
     may_borrow: bool = True  # False once the user kept their mouse and keyboard to themselves
     resume: asyncio.Event = field(default_factory=asyncio.Event)
     runner: asyncio.Task | None = None
@@ -418,9 +419,11 @@ class Engine:
         if task.agent["permissions"].get("readScreen"):
             mine = task.window.handle if task.window else 0
             windows = [w for w in await self.in_background(self.desktop.windows)
-                       if w.handle != mine and not self._claimed(w.handle, task) and not self._users(w.handle, task)]
+                       if w.handle != mine and not self._private(w.handle, task) and not self._users(w.handle, task)]
             lines.append("<screen>")
-            names = [f"w{i}={w.title[:70]!r} ({w.process})" for i, w in enumerate(windows, 1)]
+            owners = [self._owner(w.handle, task) for w in windows]
+            names = [f"w{i}={w.title[:70]!r} ({w.process}{f', in use by {o.name}: you get it afterwards' if o else ''})"
+                     for i, (w, o) in enumerate(zip(windows, owners), 1)]
             lines.append("Other windows: " + ("; ".join(names) or "none"))
             if task.window:
                 try:
@@ -476,8 +479,10 @@ class Engine:
     def _owner(self, handle: int, task: Task) -> Task | None:
         return next((t for t in self.running() if t is not task and t.window and t.window.handle == handle), None)
 
-    def _claimed(self, handle: int, task: Task) -> bool:
-        return self._owner(handle, task) is not None
+    def _private(self, handle: int, task: Task) -> bool:
+        """An agent's own new window is only for that agent. A window that was there before can be used in turns."""
+        owner = self._owner(handle, task)
+        return owner is not None and handle in owner.opened
 
     def _users(self, handle: int, task: Task) -> bool:
         """In Co-Work, the window the user is working in right now is theirs."""
@@ -600,6 +605,7 @@ class Engine:
             # Some apps reuse a window they already have.
             await self._take_turns(task, opened)
             task.window = opened
+            task.opened.add(opened.handle)
             self._point(task, None)
             return f"Opened {task.window.title!r}."
         if kind == "focus_window":
@@ -608,8 +614,9 @@ class Engine:
             if not match or not 1 <= int(match[1]) <= len(windows):
                 raise DesktopError("There is no such window. Use an id from the list, such as w1.")
             chosen = windows[int(match[1]) - 1]
-            if self._claimed(chosen.handle, task):
+            if self._private(chosen.handle, task):
                 raise DesktopError("Another agent is using that window.")
+            await self._take_turns(task, chosen)
             if self._users(chosen.handle, task):
                 raise DesktopError("The user is working in that window. Open your own.")
             task.window = chosen

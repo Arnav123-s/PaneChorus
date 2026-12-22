@@ -85,7 +85,7 @@ async def test_permissions_are_enforced(make_engine, desktop, until):
     assert "Bank statement" not in engine.ask.prompts[0][1]
 
 
-async def test_agents_work_in_parallel_but_never_in_the_same_window(make_engine, desktop, until):
+async def test_agents_work_in_parallel_but_never_in_the_same_window_at_once(make_engine, desktop, until):
     desktop.add("Shared", "notepad.exe", [("Document", "Text", "")])
     engine = make_engine(
         agent_ollama=[step("focus_window", "w1"), step("run_powershell", "Stop-Service x")],
@@ -94,9 +94,9 @@ async def test_agents_work_in_parallel_but_never_in_the_same_window(make_engine,
     first = engine.start_task("agent-ollama", "a")
     await until(lambda: engine.approvals)
     second = engine.start_task("agent-gemini", "b")
-    await until(done(second))
-    assert "Shared" not in engine.ask.prompts[-1][1]
-    assert second.steps[0]["status"] == "failed"
+    await until(lambda: second.status == "waiting")
+    assert "'Shared' (notepad.exe, in use by Local Ollama: you get it afterwards)" in engine.ask.prompts[-1][1]
+    assert second.window is None
     with pytest.raises(EngineError):
         engine.start_task("agent-claude", "c", "control")
     engine.stop_all()
@@ -304,6 +304,17 @@ async def test_agents_message_each_other_and_take_turns_when_they_clash(make_eng
     assert said == [("Gemini", "Local Ollama", True), ("Local Ollama", "Gemini", False), ("Local Ollama", "Gemini", True)]
     prompts = {agent: prompt for agent, prompt in engine.ask.prompts}
     assert "I will wait" in prompts["agent-ollama"] and "Almost done." in prompts["agent-gemini"]
+
+
+async def test_an_agents_own_new_window_is_not_offered_to_others(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("open_app", "paint"), step("run_powershell", "Stop-Service x")])
+    first = engine.start_task("agent-ollama", "a")
+    await until(lambda: engine.approvals)
+    second = engine.start_task("agent-gemini", "b")
+    await until(done(second))
+    assert "Other windows: none" in engine.ask.prompts[-1][1]
+    engine.stop_all()
+    await until(done(first))
 
 
 async def test_two_agents_waiting_for_each_other_do_not_hang(make_engine, desktop, until):

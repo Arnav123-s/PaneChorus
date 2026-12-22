@@ -346,25 +346,33 @@ class Demo:
         time.sleep(5)
 
     def clash(self) -> None:
-        """Both agents need Settings, which has only one window."""
+        """Both agents need the same document that is already open."""
+        shared = self.out.parent / "shared-notes.txt"
+        shared.write_text("")
+        subprocess.Popen(["notepad.exe", str(shared)])
         self.go("Live Studio")
-        self.say("4. Both agents need the Settings window, and Windows has only one.")
-        self.give("Qwen", "Open Settings")
-        opened = wait_for(lambda: any(s["action"] == "open_app" and s["status"] == "completed" for s in last_tasks(1)[0]["steps"]), 120)
-        api("POST", f"/agents/{last_tasks(1)[0]['agentId']}/pause", {"paused": True})  # keep it busy for as long as we want to look
-        self.give("Llama", "Open Settings")
-        waited = opened and wait_for(lambda: last_tasks(1)[0]["status"] == "waiting", 120)
+        self.say("4. A document is open, and both agents need that same window.")
+        task = "Switch to the window with shared-notes in its title. Nothing else."
+
+        def holds(task: dict) -> bool:
+            return "shared-notes" in task["window"]
+
+        self.give("Qwen", task)
+        # Paused as soon as it has the window, so that it keeps it for as long as we want to look.
+        held = wait_for(lambda: holds(last_tasks(1)[0]) or last_tasks(1)[0]["status"] in DONE, 120) and holds(last_tasks(1)[0])
+        api("POST", f"/agents/{last_tasks(1)[0]['agentId']}/pause", {"paused": True})
+        self.give("Llama", task)
+        waited = held and wait_for(lambda: last_tasks(1)[0]["status"] == "waiting", 120)
         self.say("The second agent does not grab it. It writes to the first one and waits.", 3)
         self.go("Group Chat")
         time.sleep(4)
         api("POST", "/agents/all/pause", {"paused": False})
-        wait_for(lambda: all(t["status"] in DONE for t in last_tasks(2)), 200)
+        got = wait_for(lambda: holds(last_tasks(1)[0]), 200)
+        wait_for(lambda: all(t["status"] in DONE for t in last_tasks(2)), 120)
         said = [f"{m['senderName']} to {m['to']}: {m['text']}" for m in api("GET", "/state")["messages"] if m.get("to")]
-        tasks = last_tasks(2)
         report("Agents that need the same window write to each other and take turns",
-               bool(waited) and len(said) >= 2 and all(t["status"] == "completed" for t in tasks), story(tasks) + "\n" + "\n".join(said))
+               bool(waited and got) and len(said) >= 2, story(last_tasks(2)) + "\n" + "\n".join(said))
         self.say("The first agent is done and hands the window over.", 5)
-        subprocess.run(["taskkill", "/F", "/IM", "SystemSettings.exe"], capture_output=True, check=False)
         api("DELETE", "/chat")
 
     def approval(self) -> None:
