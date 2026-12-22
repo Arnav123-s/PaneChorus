@@ -2,15 +2,18 @@
 
 Needs Ollama with the models named below: python demo/model_check.py [Qwen|Llama] [part/parts]
 With "together", both models work in one document at the same time.
+With "compare MODEL", any other model does the same tasks and its score is shown, whatever it is.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -150,7 +153,7 @@ STATES = [  # task, what was done, text in the window, is the task finished?
 ]
 
 
-async def judge(name: str, states: list) -> None:
+async def judge(name: str, states: list) -> int:
     """Shown for information: how often does the model see that a task is finished?"""
     agent = {"name": name, "provider": "openai_compatible", "endpoint": "http://127.0.0.1:11434/v1", "model": MODELS[name], "id": "x"}
     right = 0
@@ -164,10 +167,36 @@ async def judge(name: str, states: list) -> None:
         if all_done(answer) != finished:
             print(f"     {'missed' if finished else 'TOO EARLY'}: {text[:45]} | {did[-1][:60]} | {str(answer)[:200]}")
     print(f"QUESTION {name}: {right} of {len(states)} right", flush=True)
+    return right
+
+
+def about(model: str) -> str:
+    """Size and license, as Ollama knows them."""
+    def ask(path: str, body: bytes | None = None) -> dict:
+        with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:11434/api/{path}", body), timeout=30) as reply:
+            return json.load(reply)
+
+    size = next((m["size"] for m in ask("tags")["models"] if m["name"] in (model, f"{model}:latest")), 0)
+    lines = [line.strip() for line in str(ask("show", json.dumps({"model": model}).encode()).get("license") or "no license named").splitlines() if line.strip()]
+    return f"{size / 1e9:.1f} GB, {' '.join(lines[:2])[:80]}"
+
+
+async def compare(model: str) -> None:
+    MODELS[model] = model
+    results, times = [], []
+    for text, mode, good in CASES:
+        started = time.monotonic()
+        with tempfile.TemporaryDirectory() as folder:
+            results.append(await run(Path(folder), model, text, mode, good))
+        times.append(time.monotonic() - started)
+    right = await judge(model, STATES)
+    print(f"::notice title={model}::{sum(results)} of {len(results)} tasks, {right} of {len(STATES)} questions, {sorted(times)[len(times) // 2]:.0f} s for a usual task, {about(model)}")
 
 
 async def main() -> None:
     os.environ.setdefault("PANECHORUS_HOME", tempfile.mkdtemp())
+    if "compare" in sys.argv[1:]:
+        return await compare(sys.argv[-1])
     if "together" in sys.argv[1:]:
         results = []
         for names in (list(MODELS), list(MODELS)[::-1]):

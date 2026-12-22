@@ -97,6 +97,14 @@ async def test_openai_compatible_request_and_errors(monkeypatch):
     app = web.Application()
     app.router.add_post("/v1/chat/completions", complete)
 
+    async def picky(request):
+        body = await request.json()
+        if "reasoning_effort" in body:
+            return web.json_response({"error": {"message": "this model cannot stop thinking"}}, status=400)
+        return web.json_response({"choices": [{"message": {"content": '{"action": "wait"}'}}]})
+
+    app.router.add_post("/picky/chat/completions", picky)
+
     async def missing(_request):
         return web.json_response({}, status=404)
 
@@ -107,8 +115,10 @@ async def test_openai_compatible_request_and_errors(monkeypatch):
         assert reply.data == {"action": "wait"} and reply.tokens == 10
         assert seen[0][1]["max_tokens"] and seen[0][1]["temperature"] == 0  # keeps small local models in check
         assert seen[0][0] == "Bearer k" and seen[0][1]["messages"][1]["content"] == "hello"  # no picture without vision
+        assert seen[0][1]["reasoning_effort"] == "none"
         with pytest.raises(ProviderError, match="does not have the model"):
             await providers.ask({**agent, "endpoint": str(server.make_url("/bad"))}, "s", "p", ACTION_SCHEMA)
+        assert (await providers.ask({**agent, "endpoint": str(server.make_url("/picky"))}, "s", "p", ACTION_SCHEMA)).data == {"action": "wait"}
     with pytest.raises(ProviderError, match="Could not reach"):
         await providers.ask({**agent, "endpoint": "http://127.0.0.1:9/v1"}, "s", "p", ACTION_SCHEMA)
 

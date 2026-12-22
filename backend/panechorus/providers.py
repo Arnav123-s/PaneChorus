@@ -101,12 +101,15 @@ async def _openai_compatible(agent: dict, system: str, prompt: str, schema: dict
     }
     if is_local(agent):
         # Small local models sometimes never stop. Hosted reasoning models need the room, and some reject these.
-        body.update(temperature=0, max_tokens=LOCAL_MAX_TOKENS)
+        body.update(temperature=0, max_tokens=LOCAL_MAX_TOKENS, reasoning_effort="none")  # thinking first would take all of it
     url = f"{_endpoint(agent)}/chat/completions"
     timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
     try:
         async with aiohttp.ClientSession(timeout=timeout, headers=_headers(agent)) as session:
             status, payload = await _post(session, url, body)
+            if status == 400 and body.get("reasoning_effort") and re.search("reasoning|think", json.dumps(payload)):
+                body.pop("reasoning_effort")
+                status, payload = await _post(session, url, body)
             if status == 400 and "response_format" in json.dumps(payload):
                 # Older local servers do not know json_schema; ask in words instead.
                 body.pop("response_format")
