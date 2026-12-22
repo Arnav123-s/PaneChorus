@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+import threading
 import time
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
@@ -29,6 +30,39 @@ class PointerOverride(RuntimeError):
 def is_web_address(url: str) -> bool:
     """It goes to the browser as one argument and never through a shell, so "&" and "%" are fine."""
     return bool(re.fullmatch(r"https?://[\w.~-]+(?::\d+)?(?:[/?#][^\s\"<>^|`\\{}]*)?", url, re.I | re.A)) and len(url) <= 2000
+
+
+class Whereabouts:
+    """Where the user is, as all agents know it together.
+
+    A window of one agent can have the keyboard for a few milliseconds just when another agent begins.
+    That is not where the user is, so nobody may take it for the user's window, or the user never gets the keyboard back.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._working: dict[object, Callable[..., bool]] = {}
+        self.users: Any = None  # the window that the user was in last
+
+    def begin(self, agent: object, front: Any, is_agents: Callable[..., bool], *more: Any) -> Any:
+        """An agent starts to work. Says which window the user is in, or None if that is one which this agent works in."""
+        with self._lock:
+            users = self.users if any(works_in(front, *more) for works_in in self._working.values()) else front
+            if not users or is_agents(users, *more):
+                return None
+            self._working[agent], self.users = is_agents, users
+            return users
+
+    def is_agents(self, window: Any, *more: Any) -> bool:
+        """Whether any agent works in this window right now."""
+        return any(works_in(window, *more) for works_in in list(self._working.values()))
+
+    def end(self, agent: object) -> None:
+        with self._lock:
+            self._working.pop(agent, None)
+
+
+whereabouts = Whereabouts()
 
 
 def keep_guard(guard: AbstractContextManager[None], came: Callable[[], bool], seconds: float = 60.0) -> None:

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from ..safety import TERMINALS
-from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard
+from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard, whereabouts
 from . import mac_system as mac
 from .mac_system import Gone, ask, several
 from .pages import on_lines
@@ -119,6 +119,8 @@ class _FocusGuard:
         """``same_app``: the user's window and that of the agent belong to one app, so it matters which of its windows is in front."""
         self._previous, self._is_agents, self._same_app = previous, is_agents, same_app
         self._window = ask(mac.app(previous[0]), "AXFocusedWindow")
+        if same_app and self._window is not None and mac.number_of(self._window) != previous[1]:  # another agent's window has the keyboard just now
+            self._window = next((w for w in ask(mac.app(previous[0]), "AXWindows", ()) if mac.number_of(w) == previous[1]), self._window)
         self._users_until = self._asked_at = 0.0
         self._taken = False  # a window of the agent has the keyboard right now
         self._keys = mac.HeldKeys(lambda: self._taken or mac.front_app() != self._previous[0])
@@ -147,8 +149,9 @@ class _FocusGuard:
         window = _focused_window(pid)
         if (pid, window) == self._previous or (pid == self._previous[0] and not window):
             self._taken = False
-        elif clock < self._users_until or not self._is_agents(pid, window):
+        elif clock < self._users_until or not (self._is_agents(pid, window) or whereabouts.is_agents((pid, window))):
             self._previous, self._window = (pid, window), ask(mac.app(pid), "AXFocusedWindow")
+            whereabouts.users = self._previous
             self._taken = False
         else:
             self._taken = True
@@ -571,15 +574,18 @@ class MacDesktop(Commands):
         previous = _focus()
         known = set(self._frames)
         mine = is_agents or (lambda front, window: front == pid and (window in windows or window not in known))
-        if not previous[0] or mine(*previous):
+        me = object()
+        users = whereabouts.begin(me, previous, lambda window: mine(*window)) if previous[0] else None
+        if not users:
             yield  # the user is not in a window of their own
             return
-        guard = _FocusGuard(previous, mine, same_app=previous[0] == pid)
+        guard = _FocusGuard(users, mine, same_app=users[0] == pid)
         try:
             yield
             time.sleep(linger)  # dialogs can open a moment later
         finally:
             guard.close()
+            whereabouts.end(me)
 
     # -- acting -----------------------------------------------------------
     def _control(self, owner: str, index: int) -> tuple[int, Any, str, bool]:

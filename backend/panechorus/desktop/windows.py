@@ -36,7 +36,7 @@ import winreg
 from PIL import Image
 
 from ..safety import BROWSERS, TERMINALS, is_search
-from . import DesktopError, Element, NeedsInput, NotAnswering, PointerOverride, Snapshot, Window, is_web_address, keep_guard
+from . import DesktopError, Element, NeedsInput, NotAnswering, PointerOverride, Snapshot, Window, is_web_address, keep_guard, whereabouts
 from .pages import on_lines
 from .rooms import Rooms
 
@@ -242,8 +242,8 @@ def _give_focus_back(previous: int) -> None:
 @contextmanager
 def _user_keeps_focus(is_agents: Callable[[int], bool], linger: float = 0.0) -> Iterator[None]:
     """While an agent works, hand focus straight back whenever one of its windows takes it, to the window that the user was in last."""
-    previous = _front()
-    if not previous or is_agents(previous):
+    me = object()
+    if not whereabouts.begin(me, _front(), is_agents):
         yield  # the user is not in a window of their own
         return
     done, there, taken = threading.Event(), set(), [0.0]  # when an agent's window last took the focus
@@ -256,15 +256,15 @@ def _user_keeps_focus(is_agents: Callable[[int], bool], linger: float = 0.0) -> 
     user32.EnumWindows(visit, 0)
 
     def watch() -> None:
-        users = previous
         while not done.is_set():
             now = _front()
-            if now and is_agents(now):
-                taken[0] = time.monotonic()
-                if user32.IsWindow(wintypes.HWND(users)):
-                    _give_focus_back(users)
+            if now and whereabouts.is_agents(now):
+                if is_agents(now):
+                    taken[0] = time.monotonic()
+                if user32.IsWindow(wintypes.HWND(whereabouts.users)):
+                    _give_focus_back(whereabouts.users)
             elif now in there:  # the user went to another window of theirs. A new one may be the agent's that is still coming up
-                users = now
+                whereabouts.users = now
             time.sleep(0.004)
 
     watcher = threading.Thread(target=watch, daemon=True)
@@ -278,6 +278,7 @@ def _user_keeps_focus(is_agents: Callable[[int], bool], linger: float = 0.0) -> 
     finally:
         done.set()
         watcher.join()
+        whereabouts.end(me)
 
 
 def _is_own(title: str, pid: int, process: str) -> bool:

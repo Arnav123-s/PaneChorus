@@ -28,7 +28,7 @@ from jeepney.io.blocking import open_dbus_connection
 
 from ..overlay import has_x11
 from ..safety import TERMINALS
-from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard
+from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard, whereabouts
 from .pages import on_lines
 from .posix import Commands, _clean_env, _normal
 from .rooms import Rooms
@@ -574,8 +574,9 @@ class _FocusGuard:
         x11 = screen.X
         active, user_time, cardinal = (screen.display.intern_atom(n) for n in ("_NET_ACTIVE_WINDOW", "_NET_WM_USER_TIME", "CARDINAL"))
         screen.root.change_attributes(event_mask=x11.SubstructureNotifyMask | x11.PropertyChangeMask)
-        self._users_focus = screen.display.get_input_focus().focus
-        if not isinstance(self._users_focus, int):
+        # None: another agent's window has the keyboard just now, so it is not known yet where in the user's window it was.
+        self._users_focus = screen.display.get_input_focus().focus if screen.front() == self._previous else None
+        if self._users_focus is not None and not isinstance(self._users_focus, int):
             self._users_focus.change_attributes(event_mask=x11.FocusChangeMask)  # the quickest sign
         self._user_time, self._cardinal = user_time, cardinal
         # KWin does not notice a focus that did not come from KWin, and then goes on naming the wrong window as the active one.
@@ -662,7 +663,7 @@ class _FocusGuard:
     def _follow(self, now: int, focus: Any) -> None:
         """The user went to another window of theirs."""
         if now != self._previous:
-            self._previous = now
+            self._previous = whereabouts.users = now
             self._give_time(now)
         self._users_focus = focus
         if focus is not None:
@@ -670,6 +671,8 @@ class _FocusGuard:
 
     def _is_the_agents(self, handle: int) -> bool:
         """The user can open something as well just now, and that must not lose the keyboard."""
+        if handle != self._previous and whereabouts.is_agents(handle, self._screen):
+            return True
         if not self._is_agents(handle) or not self._by_app:
             return self._is_agents(handle)
         if handle not in self._from_app:
@@ -1309,15 +1312,22 @@ class LinuxDesktop(Commands):
                           agents: frozenset[int] = frozenset(), returning: int = 0, by_app: bool = False) -> Iterator[None]:
         """While an agent works, hand focus straight back whenever one of its windows takes it."""
         previous = self._screen.front() if self._x11 else 0
-        if not previous or is_agents(previous):
+        me = object()
+
+        def works_in(handle: int, screen: _Screen) -> bool:
+            return is_agents(handle) and (not by_app or not (pid := screen.made_by(handle)) or is_agents_app(pid))
+
+        users = whereabouts.begin(me, previous, works_in, self._screen) if previous else None
+        if not users:
             yield  # the user is not in a window of their own
             return
-        guard = _FocusGuard(previous, is_agents, is_agents_app, agents, returning, by_app)
+        guard = _FocusGuard(users, is_agents, is_agents_app, agents, returning, by_app)
         try:
             yield
             time.sleep(linger)  # dialogs can open a moment later
         finally:
             guard.close()
+            whereabouts.end(me)
 
     # -- acting -----------------------------------------------------------
     def click(self, owner: str, index: int, real_mouse: bool, override_px: int, borrow: bool = False) -> str:

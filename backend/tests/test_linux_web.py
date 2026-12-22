@@ -289,3 +289,64 @@ async def test_a_small_model_finds_its_way_on_a_real_page(desktop, user, chrome,
     assert task.status == "completed" and task.summary == "It is about red kite 3.", [(s["title"], s["status"], s["result"][:80]) for s in task.steps]
     assert len(asked) == 1 and "All about red kite 2" not in asked[0]
     assert path.read_text() == typed
+
+
+def test_two_agents_use_one_browser_while_the_user_types(desktop, user, chrome, shop):
+    """One scrolls and one follows links, in two windows of the same browser. Either can have the focus for a moment just when the other one begins."""
+    letter, path = user
+    windows, screen = [desktop.open_url(f"{shop}/search?q=kite&sort=size") for _ in "ab"], _Screen()
+    screen.activate(letter.handle)
+    assert wait_for(lambda: screen.front() == letter.handle)
+    done, trouble, steps = threading.Event(), [], []
+
+    def follow(owner, window):
+        links = [e.index for e in desktop.snapshot(window.handle, owner).elements if e.type == "Hyperlink"]
+        if links:
+            desktop.click(owner, links[0], False, 28)
+
+    def work(owner, window, steps_of):
+        try:
+            while not done.is_set():
+                for step in steps_of:
+                    step(owner, window)
+                    steps.append(owner)
+        except Exception as exc:
+            trouble.append(f"{owner}: {exc!r}")
+
+    agents = [
+        threading.Thread(target=work, args=("scrolls", windows[0], [lambda o, w, way=way: desktop.scroll(w.handle, way) for way in ("down", "down", "top")])),
+        threading.Thread(target=work, args=("reads", windows[1], [follow, lambda o, w: desktop.press_keys(w.handle, "alt+left")])),
+    ]
+    typing = Typing()
+    try:
+        for agent in agents:
+            agent.start()
+        time.sleep(12)
+    finally:
+        done.set()
+        for agent in agents:
+            agent.join()
+        typed = typing.stop()
+    assert not trouble and steps.count("scrolls") > 3 < steps.count("reads"), (trouble, steps)
+    assert screen.front() == letter.handle and path.read_text() == typed, (screen.title(screen.front()), len(path.read_text()), len(typed), len(steps))
+
+
+def test_an_agent_that_begins_while_another_one_has_the_keyboard_gives_it_back_to_the_user(desktop, user, chrome, shop, monkeypatch):
+    letter, _ = user
+    a, b = (desktop.open_url(shop).handle for _ in "ab")
+    screen, mine = _Screen(), desktop._screen
+    screen.activate(letter.handle)
+    assert wait_for(lambda: screen.front() == letter.handle)
+    with desktop._user_keeps_focus(lambda front: front == a, lambda _pid: False):
+        real = mine.front
+        monkeypatch.setattr(mine, "front", lambda: a)  # for these few milliseconds
+        second = desktop._user_keeps_focus(lambda front: front == b, lambda _pid: False)
+        second.__enter__()
+        try:
+            monkeypatch.setattr(mine, "front", real)
+            screen.activate(b)
+            time.sleep(0.5)
+            front = screen.front()
+        finally:
+            second.__exit__(None, None, None)
+    assert front == letter.handle == screen.front()
