@@ -18,6 +18,7 @@ import os
 import platform
 import re
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -26,7 +27,11 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 import mss
-import uiautomation as auto
+
+# Threads share what the accessibility service gives them. Windows only allows that in this mode, which it also asks programs like this one to use.
+# In the other one, their calls may fail at any time.
+sys.coinit_flags = 0
+import uiautomation as auto  # noqa: E402
 import winreg
 from PIL import Image
 
@@ -382,21 +387,6 @@ def _all_windows() -> list[int]:
     return found
 
 
-class _Connected(auto.UIAutomationInitializerInThread):
-    """The connection of one thread to the accessibility service.
-
-    Python may throw this object away on any other thread, and that one, which may be in the middle of its work, would lose its connection instead.
-    """
-
-    def __init__(self) -> None:
-        self._thread = threading.get_ident()
-        super().__init__()
-
-    def Uninitialize(self) -> None:
-        if threading.get_ident() == self._thread:
-            super().Uninitialize()
-
-
 class WindowsDesktop:
     available = True
     aliases = APP_ALIASES
@@ -416,7 +406,7 @@ class WindowsDesktop:
 
     def _com(self) -> None:
         if not getattr(self._thread, "ready", None):
-            self._thread.ready = _Connected()
+            self._thread.ready = auto.UIAutomationInitializerInThread()
             auto.SetGlobalSearchTimeout(2)
 
     # -- reading ----------------------------------------------------------

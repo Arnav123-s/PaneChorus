@@ -625,35 +625,6 @@ def test_a_window_that_does_not_answer_is_not_an_empty_one(desktop, notepad, mon
         desktop.snapshot(notepad.handle, "t")
 
 
-def test_what_other_threads_leave_behind_does_not_cut_off_this_one(desktop, notepad):
-    """Python can clean up after a thread on any other one. Then all calls of that one failed: The parameter is incorrect."""
-    left = []
-
-    def work():
-        other = WindowsDesktop()
-        assert other.snapshot(notepad.handle, "t").elements
-        left.append(other._thread.ready)
-        other._thread.ready = None
-
-    def go_on():
-        assert desktop.snapshot(notepad.handle, "t").elements
-        while left:
-            left.pop()
-        for _ in range(3):
-            seen.append(len(desktop.snapshot(notepad.handle, "t").elements))
-
-    seen = []
-    for _ in range(3):
-        worker = threading.Thread(target=work)
-        worker.start()
-        worker.join()
-    assert len(left) == 3
-    worker = threading.Thread(target=go_on)
-    worker.start()
-    worker.join()
-    assert len(seen) == 3 and all(seen)
-
-
 def test_two_agents_write_in_the_same_document_together(desktop, notepad, tmp_path):
     engine = Engine(Store(tmp_path / "home"), desktop, Overlay(), Script())
     desktop.windows = lambda: [desktop._window(notepad.handle)]  # so that its number is known

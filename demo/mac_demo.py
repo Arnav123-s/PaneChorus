@@ -46,7 +46,7 @@ def every(seconds, work): AppKit.NSTimer.scheduledTimerWithTimeInterval_repeats_
 """
 CAPTION = WINDOW + """
 app.setActivationPolicy_(1)
-made, text = window("PaneChorus demo caption", ((0, 0), (wide, 64)), 0, 27, AppKit.NSColor.colorWithRed_green_blue_alpha_(0.06, 0.09, 0.16, 1), 20 if wide > 1400 else 14)
+made, text = window("PaneChorus demo caption", ((0, 0), (wide, int(sys.argv[2]))), 0, 27, AppKit.NSColor.colorWithRed_green_blue_alpha_(0.06, 0.09, 0.16, 1), 20 if wide > 1400 else 14)
 made.setIgnoresMouseEvents_(True); text.setTextColor_(AppKit.NSColor.whiteColor()); made.orderFrontRegardless()
 every(0.15, lambda: text.setString_(open(sys.argv[1]).read())); app.run()
 """
@@ -88,7 +88,8 @@ def post(event) -> None:
 
 
 class Mac:
-    name, caption, color_error = "Mac", 64, 20  # a Mac fits colors to its screen
+    name, color_error = "Mac", 20  # a Mac fits colors to its screen
+    patience = 2.5  # the Macs of GitHub have three processors and nothing that speeds up models
 
     def __init__(self) -> None:
         display = Quartz.CGMainDisplayID()
@@ -98,6 +99,14 @@ class Mac:
         Quartz.CGDisplaySetDisplayMode(display, modes[max(fits, key=lambda size: size[0] * size[1])], None)
         time.sleep(3)
         self.size = (Quartz.CGDisplayPixelsWide(display), Quartz.CGDisplayPixelsHigh(display))
+        # The caption takes the place of the Dock, which windows and the cards of agents leave free.
+        for words in ("autohide", "-bool", "false"), ("orientation", "bottom"), ("tilesize", "-int", "48"):
+            subprocess.run(["defaults", "write", "com.apple.dock", *words], check=True)
+        subprocess.run(["killall", "Dock"], check=False)
+        time.sleep(5)
+        free = subprocess.run([sys.executable, "-c", "import AppKit; print(round(AppKit.NSScreen.screens()[0].visibleFrame().origin.y))"], capture_output=True, text=True, check=True)
+        self.caption = int(free.stdout)
+        print("Height of the Dock:", self.caption, flush=True)
         self.ui = (0, 32, round(self.size[0] * 0.583), self.size[1] - 32 - self.caption)
         print("Used:", self.size, flush=True)
         self.mine: subprocess.Popen | None = None
@@ -185,13 +194,12 @@ class Mac:
             time.sleep(0.25)
 
     def prepare(self) -> None:
-        for words in (("com.apple.dock", "autohide", "-bool", "true"), ("com.apple.TextEdit", "NSShowAppCentricOpenPanelInsteadOfUntitledFile", "-bool", "false"),
+        for words in (("com.apple.TextEdit", "NSShowAppCentricOpenPanelInsteadOfUntitledFile", "-bool", "false"),
                       ("com.apple.TextEdit", "ApplePersistenceIgnoreState", "-bool", "true")):
             subprocess.run(["defaults", "write", *words], check=True)
-        subprocess.run(["killall", "Dock"], check=False)
 
     def show_caption(self, file: Path) -> subprocess.Popen:
-        return subprocess.Popen([sys.executable, "-c", CAPTION, str(file)])
+        return subprocess.Popen([sys.executable, "-c", CAPTION, str(file), str(self.caption)])
 
     def recorder(self) -> list[str]:
         return ["-f", "avfoundation", "-framerate", "30", "-pixel_format", "uyvy422", "-capture_cursor", "1", "-i", "Capture screen 0:none", "-r", "12"]

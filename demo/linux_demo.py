@@ -98,6 +98,7 @@ class Linux:
 
     name, size, caption, ui = "Linux", (1920, 1080), 64, UI
     color_error = 0  # how far a color on the screen can be from the one that was drawn
+    patience = 1.0  # a slower computer needs more
 
     def mouse(self) -> tuple[int, int]:
         x, y = re.findall(r"[xy]:(\d+)", xdo("getmouselocation"))
@@ -194,7 +195,7 @@ def tasks(count: int) -> list[dict]:
 
 
 def finished(count: int, seconds: float = 240) -> list[dict]:
-    wait_for(lambda: len(tasks(count)) == count and all(t["status"] in DONE for t in tasks(count)), seconds)
+    wait_for(lambda: len(tasks(count)) == count and all(t["status"] in DONE for t in tasks(count)), seconds * COMPUTER.patience)
     return tasks(count)
 
 

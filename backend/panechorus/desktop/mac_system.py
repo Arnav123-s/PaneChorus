@@ -12,7 +12,7 @@ import functools
 import os
 import threading
 import time
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import objc
 import Quartz
@@ -295,6 +295,72 @@ def type_text(text: str, pid: int = 0) -> None:
                 Quartz.CGEventKeyboardSetUnicodeString(event, len(char.encode("utf-16-le")) // 2, char)
             _post(event, pid)
         time.sleep(0.004)
+
+
+class HeldKeys(threading.Thread):
+    """While ``wrong()`` says that the keyboard is at the wrong window, what the user types waits, and then goes on in the same order.
+
+    macOS gives the keyboard to an app that opens, and giving it back takes up to a quarter of a second. Nothing waits longer than ``MOST``,
+    nothing is looked at or kept, and if this program ends, macOS just goes on without it.
+    """
+
+    MOST = 0.6
+    OURS = 0x50414E45  # a mark on what has waited already
+
+    def __init__(self, wrong: Callable[[], bool]) -> None:
+        super().__init__(name="held keys", daemon=True)
+        self._wrong, self._held, self._since, self._off_until = wrong, [], 0.0, 0.0
+        self._ready, self._done, self._tap = threading.Event(), threading.Event(), None
+        self.start()
+        self._ready.wait(1)
+
+    def close(self) -> None:
+        self._done.set()
+        self.join(2)
+
+    def run(self) -> None:
+        q = Quartz
+        with pool():
+            kinds = sum(q.CGEventMaskBit(kind) for kind in (q.kCGEventKeyDown, q.kCGEventKeyUp, q.kCGEventFlagsChanged))
+            self._tap = q.CGEventTapCreate(q.kCGSessionEventTap, q.kCGHeadInsertEventTap, q.kCGEventTapOptionDefault, kinds, self._typed, None)
+            if self._tap:
+                q.CFRunLoopAddSource(q.CFRunLoopGetCurrent(), q.CFMachPortCreateRunLoopSource(None, self._tap, 0), q.kCFRunLoopDefaultMode)
+        self._ready.set()
+        if not self._tap:
+            return
+        while not self._done.is_set():
+            with pool():
+                q.CFRunLoopRunInMode(q.kCFRunLoopDefaultMode, 0.005, True)
+                if self._held and (time.monotonic() > self._since + self.MOST or not self._wrong()):
+                    self._go_on()
+        with pool():
+            self._go_on()
+            q.CFRunLoopRunInMode(q.kCFRunLoopDefaultMode, 0.02, False)  # they come by here once more
+            q.CGEventTapEnable(self._tap, False)
+            q.CFMachPortInvalidate(self._tap)
+
+    def _typed(self, _proxy: Any, kind: int, event: Any, _more: Any) -> Any:
+        """Called for every key. None means that nobody gets it now."""
+        if kind in (Quartz.kCGEventTapDisabledByTimeout, Quartz.kCGEventTapDisabledByUserInput):
+            Quartz.CGEventTapEnable(self._tap, True)
+            return event
+        if Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUserData) == self.OURS:
+            return event
+        now = time.monotonic()
+        if not self._held and (now < self._off_until or not self._wrong()):
+            return event
+        if not self._held:
+            self._since = now
+        self._held.append(Quartz.CGEventCreateCopy(event))
+        return None
+
+    def _go_on(self) -> None:
+        if time.monotonic() > self._since + self.MOST:
+            self._off_until = time.monotonic() + 2  # it did not come back, so do not make the user wait again
+        held, self._held = self._held, []
+        for event in held:
+            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGEventSourceUserData, self.OURS)
+            Quartz.CGEventPost(Quartz.kCGSessionEventTap, event)
 
 
 @contextlib.contextmanager

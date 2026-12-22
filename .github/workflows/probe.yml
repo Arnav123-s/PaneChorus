@@ -5,20 +5,25 @@ permissions: { contents: read }
 jobs:
   threads:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix: { how: [old, new], n: [1, 2, 3, 4] }
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 5 }
+        with: { fetch-depth: 20 }
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - run: pip install -q -r backend/requirements-dev.txt
-      - run: |
-          python -m pytest -q --tb=short -k "leave_behind" tests/test_windows.py
-          git show 972c208:backend/panechorus/desktop/windows.py | Out-File -Encoding utf8 panechorus/desktop/windows.py
-          echo "== BEFORE THE FIX"
-          python -m pytest -q --tb=short -k "leave_behind" tests/test_windows.py
-          exit 0
+      - shell: bash
         working-directory: backend
+        run: |
+          if [ ${{ matrix.how }} = old ]; then sed -i 's/^sys.coinit_flags = 0/sys.coinit_flags = 2/' panechorus/desktop/windows.py; fi
+          grep -n "^sys.coinit" panechorus/desktop/windows.py
+          sed -i 's/^\( *\)trouble = trouble or /\1__import__("traceback").print_exc(); print("LOOKED", window, len(elements), threading.current_thread().name, flush=True)\n&/' panechorus/desktop/windows.py
+          grep -n "LOOKED" panechorus/desktop/windows.py
+          end=$((SECONDS+520)); n=0; bad=0
+          while [ $SECONDS -lt $end ]; do n=$((n+1)); python -m pytest -q --tb=short -rA tests/test_windows.py > out.txt 2>&1 || { bad=$((bad+1)); grep -n "^FAILED\|^E  " out.txt | cut -c1-500; }; grep -c LOOKED out.txt; grep -B12 LOOKED out.txt | head -60; done; echo "RUNS $n BAD $bad"
   mac:
     runs-on: macos-latest
     timeout-minutes: 15

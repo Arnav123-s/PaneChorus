@@ -110,7 +110,7 @@ def allowed(ask_for_it: bool = False) -> bool:
 
 
 class _FocusGuard:
-    """While an agent works, hands the keyboard straight back to the user whenever a window of the agent takes it.
+    """While an agent works, hands the keyboard straight back to the user whenever a window of the agent takes it. What the user types meanwhile waits.
 
     If the user goes to another window meanwhile, that is the one that keeps it.
     """
@@ -120,6 +120,8 @@ class _FocusGuard:
         self._previous, self._is_agents, self._same_app = previous, is_agents, same_app
         self._window = ask(mac.app(previous[0]), "AXFocusedWindow")
         self._users_until = self._asked_at = 0.0
+        self._taken = False  # a window of the agent has the keyboard right now
+        self._keys = mac.HeldKeys(lambda: self._taken or mac.front_app() != self._previous[0])
         self._done = threading.Event()
         self._thread = threading.Thread(target=self._watch, name="focus guard", daemon=True)
         self._thread.start()
@@ -127,6 +129,7 @@ class _FocusGuard:
     def close(self) -> None:
         self._done.set()
         self._thread.join()
+        self._keys.close()
 
     def _watch(self) -> None:
         while not self._done.wait(0.004):
@@ -139,15 +142,19 @@ class _FocusGuard:
             self._users_until = clock + 0.4
         pid = mac.front_app()
         if not pid or (pid == self._previous[0] and not self._same_app):
+            self._taken = False
             return
         window = _focused_window(pid)
         if (pid, window) == self._previous or (pid == self._previous[0] and not window):
-            return
-        if clock < self._users_until or not self._is_agents(pid, window):
+            self._taken = False
+        elif clock < self._users_until or not self._is_agents(pid, window):
             self._previous, self._window = (pid, window), ask(mac.app(pid), "AXFocusedWindow")
-        elif clock > self._asked_at + 0.03:  # it needs a moment
-            self._asked_at = clock
-            give_focus(self._previous[0], self._window)
+            self._taken = False
+        else:
+            self._taken = True
+            if clock > self._asked_at + 0.03:  # it needs a moment
+                self._asked_at = clock
+                give_focus(self._previous[0], self._window)
 
 
 def give_focus(pid: int, window: Any = None) -> None:
