@@ -139,19 +139,11 @@ Task: Open Paint, then open Settings
 Done so far:
 - Opened paint.
 - Opened settings.
-Answer: {"parts": [{"part": "Open Paint", "done": true}, {"part": "Open Settings", "done": true}]}
-
-Task: Go to the window called budget
-Done so far:
-- Switched to the window 'budget.xlsx - Excel'.
-Answer: {"parts": [{"part": "Go to the window called budget", "done": true}]}
-
-Task: Go to the window called budget
-Done so far:
-- Switched to the window 'Calculator'.
-Answer: {"parts": [{"part": "Go to the window called budget", "done": false}]}"""
+Answer: {"parts": [{"part": "Open Paint", "done": true}, {"part": "Open Settings", "done": true}]}"""
 ENDING = re.compile(r"[\s,.;]*(?:(?:and |then |and then )(?:finish|stop)|nothing else)[\s.]*$", re.I)  # not a part of the work
 ONE_COMMAND = re.compile(r"\s*(?:please )?run (?:this|the)(?: powershell)? command:\s*([a-z]+-[a-z]+\b[^\n]*?)\s*", re.I)
+ONE_WINDOW_ONLY = re.compile(
+    r"\s*(?:please )?(?:switch|go|change) to the window (?:(?:with|called|named) )?['\"]?([^'\",]+?)['\"]?(?: in (?:its|the) title)?", re.I)
 MORE_WORK = re.compile(r"\b(?:then|and (?:open|write|tell|show|save|click))\b", re.I)
 ABOUT_WEB = re.compile(r"https?:|www\.|\.(?:com|org|net|io)\b|\b(?:web|website|site|page|online|internet|url|link|browser?|google|search)\b", re.I)
 MAX_MESSAGES = 5  # per task, so that agents cannot chat forever at the user's cost
@@ -467,6 +459,9 @@ class Engine:
             return False
         if command := given_command(task.text):
             return command in task.commands  # certain, so no need to ask
+        if wanted := ONE_WINDOW_ONLY.fullmatch(ENDING.sub("", task.text)):
+            if not MORE_WORK.search(wanted[1]):
+                return bool(task.window) and wanted[1].lower() in task.window.title.lower()
         shown: list[str] = []
         if task.window and task.agent["permissions"].get("readScreen"):
             try:

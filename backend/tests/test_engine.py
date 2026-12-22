@@ -482,3 +482,13 @@ def test_only_an_exact_command_is_taken_literally():
         assert given_command(text) == ""
     schema = exact_schema(["run_powershell"], [], [], [], [], [], path)
     assert schema["anyOf"][0]["properties"]["target"]["enum"] == [path]
+
+
+async def test_switching_to_a_window_is_checked_by_its_title(make_engine, desktop, until):
+    desktop.add("Budget.xlsx - Excel", "excel.exe", [("Button", "Save", "")])
+    desktop.add("shared-notes.txt - Notepad", "notepad.exe", [("Edit", "Text Editor", "")])
+    text = "Switch to the window with shared-notes in its title. Nothing else."
+    engine = make_engine(agent_ollama=[step("focus_window", "w1"), step("focus_window", "w1"), step("fail", text="Wrong window.")])
+    task = engine.start_task("agent-ollama", text)
+    await until(done(task))
+    assert task.status == "completed" and task.window.title.startswith("shared-notes") and len(task.steps) == 2
