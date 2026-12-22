@@ -51,19 +51,21 @@ def schema_for(actions: list[str]) -> dict[str, Any]:
     return {**ACTION_SCHEMA, "properties": properties}
 
 
-def exact_schema(actions: list[str], apps: list[str], windows: list[int], agents: list[str], fields: list[int], elements: list[int]) -> dict[str, Any]:
+def exact_schema(actions: list[str], apps: list[str], windows: list[int], agents: list[str], fields: list[str], elements: list[str]) -> dict[str, Any]:
     """One shape per action, listing every valid target.
 
     Local servers turn this into a grammar, so a small model cannot leave out a
-    target or invent an element. Hosted services do not accept schemas like this.
+    target or invent an element. Elements are chosen by label, because small
+    models mix up "button 7" and "element 7". Hosted services do not accept
+    schemas like this.
     """
     some = {"type": "string", "minLength": 1}
     shapes: dict[str, dict[str, Any]] = {
         "open_app": {"target": {"type": "string", "enum": apps}},
         "focus_window": {"target": {"type": "string", "enum": [f"w{n}" for n in windows]}},
         "message_agent": {"target": {"type": "string", "enum": agents}, "text": some},
-        "click": {"element": {"type": "integer", "enum": elements}},
-        "write_text": {"element": {"type": "integer", "enum": fields}, "text": some},
+        "click": {"element": {"type": "string", "enum": elements}},
+        "write_text": {"element": {"type": "string", "enum": fields}, "text": some},
         "open_url": {"target": some}, "press_keys": {"target": some}, "run_powershell": {"target": some},
         "finish": {"text": some}, "fail": {"text": some},
     }

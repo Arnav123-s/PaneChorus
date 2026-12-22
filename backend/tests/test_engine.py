@@ -354,11 +354,11 @@ async def test_a_step_can_be_marked_as_the_last_one(make_engine, desktop, until)
 
 
 def test_the_exact_schema_only_allows_what_exists():
-    schema = exact_schema(["open_app", "focus_window", "click", "write_text", "finish"], ["notepad"], [1, 2], [], [3], [])
+    schema = exact_schema(["open_app", "focus_window", "click", "write_text", "finish"], ["notepad"], [1, 2], [], ["Edit 'Name'"], [])
     by_name = {v["properties"]["action"]["enum"][0]: v["properties"] for v in schema["anyOf"]}
     assert list(by_name) == ["open_app", "focus_window", "write_text", "finish"]  # nothing to click, so no click
     assert by_name["focus_window"]["target"]["enum"] == ["w1", "w2"]
-    assert by_name["write_text"]["element"]["enum"] == [3] and by_name["write_text"]["text"]["minLength"] == 1
+    assert by_name["write_text"]["element"]["enum"] == ["Edit 'Name'"] and by_name["write_text"]["text"]["minLength"] == 1
 
 
 async def test_a_local_model_is_asked_whether_the_task_is_done(make_engine, desktop, until):
@@ -395,3 +395,30 @@ async def test_windows_of_an_agent_that_just_finished_stay_its_own(make_engine, 
     later = engine.start_task("agent-ollama", "c")  # a new task may use it
     await until(done(later))
     assert "Paint" in engine.ask.prompts[-1][1]
+
+
+async def test_a_local_model_chooses_elements_by_name(make_engine, desktop, until):
+    desktop.add("Calculator", "calculator.exe", [("Text", "0", ""), *[("Button", str(n), "") for n in range(9)], ("Button", "7", "")])
+    engine = make_engine(agent_ollama=[
+        step("focus_window", "w1"), {**step("click"), "element": "Button '7'"}, {**step("click"), "element": "Button '7' (number 2)"},
+    ])
+    task = engine.start_task("agent-ollama", "Click 7")
+    await until(done(task))
+    assert [c[1] for c in desktop.calls if c[0] == "click"] == ["7", "7"]
+    screen = engine.ask.prompts[1][1]
+    assert "\nButton '7'\n" in screen and "Button '7' (number 2)" in screen and "[9]" not in screen
+
+
+async def test_a_failed_check_does_not_end_the_task(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("finish", text="Opened.")])
+    answer = engine.ask
+
+    async def ask(agent, system, prompt, schema, image=None):
+        if "finished" in schema.get("properties", {}):
+            raise ProviderError("returned HTTP 500")
+        return await answer(agent, system, prompt, schema, image)
+
+    engine.ask = ask
+    task = engine.start_task("agent-ollama", "Open Notepad")
+    await until(done(task))
+    assert (task.status, task.summary) == ("completed", "Opened.")

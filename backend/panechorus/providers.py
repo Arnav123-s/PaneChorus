@@ -116,6 +116,8 @@ async def _openai_compatible(agent: dict, system: str, prompt: str, schema: dict
     if status == 429:
         raise ProviderError(f"{agent['name']} hit its rate limit. Try again in a moment.")
     if status >= 400:
+        if is_local(agent) and "token repeat limit" in _error_text(payload):
+            raise InvalidAction("The model got stuck repeating itself.")  # worth another try, unlike a broken server
         raise ProviderError(f"{agent['name']} returned HTTP {status}: {_error_text(payload)}")
     try:
         choice = payload["choices"][0]

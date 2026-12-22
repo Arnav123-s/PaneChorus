@@ -51,6 +51,13 @@ Task "Write Hi in Notepad", no window yet: {{"thought":"I need Notepad first.","
 Then, with [1] Edit 'Text Editor' (empty): {{"thought":"The text field is ready.","action":"write_text","target":"","element":1,"text":"Hi","last":true}}
 Then, with [1] Edit 'Text Editor' contains 'Hi': {{"thought":"The text is there, so the task is done.","action":"finish","target":"","element":0,"text":"Notepad now says Hi.","last":false}}
 Task "Run this PowerShell command: Get-Date": {{"thought":"The user gave the command.","action":"run_powershell","target":"Get-Date","element":0,"text":"","last":false}}"""
+# Small local models choose elements by their name, see exact_schema.
+LOCAL_SYSTEM = (
+    SYSTEM.replace("element = number from the element list", "element = one from the element list, exactly as written there")
+    .replace("element = number of an Edit or Document", "element = an Edit or Document from the list")
+    .replace("Only use element numbers and window ids", "Only use elements and window ids")
+    .replace("[1] Edit", "Edit").replace('"element":1', '"element":"Edit \'Text Editor\'"')
+)
 
 CHAT_SCHEMA = {
     "type": "object",
@@ -148,6 +155,7 @@ class Task:
     started: float = field(default_factory=time.time)
     started_iso: str = field(default_factory=now_iso)
     written: set[str] = field(default_factory=set)
+    labels: dict[str, int] = field(default_factory=dict)  # how a local model names the elements on the screen
     commands: set[str] = field(default_factory=set)  # finished without an error
     blocked: set[str] = field(default_factory=set)  # had no effect just now, so not offered next
     number: int = 1  # one agent can work on several tasks, each with its own cursor
@@ -374,8 +382,10 @@ class Engine:
             self.on_change()
             prompt, image = await self._observe(task)
             try:
-                reply = await self.ask(task.agent, SYSTEM.format(name=task.name), prompt, self._schema(task), image)
+                reply = await self.ask(task.agent, (LOCAL_SYSTEM if providers.is_local(task.agent) else SYSTEM).format(name=task.name), prompt, self._schema(task), image)
                 task.tokens += reply.tokens
+                if isinstance(label := reply.data.get("element"), str) and label in task.labels:
+                    reply.data["element"] = task.labels[label]
                 action = parse_action(reply.data)
                 invalid = 0
             except InvalidAction as exc:
@@ -421,8 +431,8 @@ class Engine:
                 pass
         try:
             reply = await self.ask(task.agent, FINISHED_SYSTEM, "\n".join(lines), FINISHED_SCHEMA, None)
-        except InvalidAction:
-            return False
+        except (providers.ProviderError, InvalidAction):
+            return False  # only a check: the task itself goes on
         task.tokens += reply.tokens
         return reply.data.get("finished") is True
 
@@ -442,7 +452,7 @@ class Engine:
             names = ", ".join(t.tag for t in self.running() if t is not task) or "none"
             lines += [f"Agents working now, for message_agent: {names}", ""]
         image = None
-        task.snapshot = None
+        task.snapshot, task.labels = None, {}
         if task.agent["permissions"].get("readScreen"):
             mine = task.window.handle if task.window else 0
             windows = [w for w in await self.in_background(self.desktop.windows)
@@ -457,7 +467,11 @@ class Engine:
                     task.snapshot = await self._on_ui(self.desktop.snapshot, task.window.handle, task.id)
                     task.window = task.snapshot.window
                     lines.append(f"You are working in {task.window.title!r}. Elements:")
-                    lines += [describe(e) for e in task.snapshot.elements]
+                    task.labels = labels_of(task.snapshot.elements)
+                    if providers.is_local(task.agent):
+                        lines += [label + _value(e) for label, e in zip(task.labels, task.snapshot.elements)]
+                    else:
+                        lines += [describe(e) for e in task.snapshot.elements]
                     if task.snapshot.truncated:
                         lines.append("(more elements are not shown)")
                     if mode != "ui_tree" and task.agent.get("supportsVision"):
@@ -480,10 +494,10 @@ class Engine:
         actions = self._possible(task)
         if not providers.is_local(task.agent):
             return schema_for(actions)
-        elements = [e for e in (task.snapshot.elements if task.snapshot else []) if e.enabled]
+        usable = [(label, e.type) for label, e in zip(task.labels, task.snapshot.elements if task.snapshot else []) if e.enabled]
         return exact_schema(
             actions, APPS, self._sensible_windows(task), [t.tag for t in self.running() if t is not task],
-            [e.index for e in elements if e.type in ("Edit", "Document", "ComboBox")], [e.index for e in elements if e.type != "Text"],
+            [label for label, kind in usable if kind in ("Edit", "Document", "ComboBox")], [label for label, kind in usable if kind != "Text"],
         )
 
     @staticmethod
@@ -1009,8 +1023,26 @@ def _plain(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def labels_of(elements: list[Element]) -> dict[str, int]:
+    """A readable, unique name for each element, such as: Button '7'."""
+    labels: dict[str, int] = {}
+    for element in elements:
+        name = f"{element.type} {element.name[:80]!r}"
+        same = 1
+        label = name
+        while label in labels:
+            same += 1
+            label = f"{name} (number {same})"
+        labels[label] = element.index
+    return labels
+
+
 def describe(element: Element) -> str:
-    line = f"[{element.index}] {element.type} {element.name!r}"
+    return f"[{element.index}] {element.type} {element.name!r}" + _value(element)
+
+
+def _value(element: Element) -> str:
+    line = ""
     if element.type in ("Edit", "Document", "ComboBox", "CheckBox"):
         value = element.value
         shown = value[:600] + (f"... ({len(value)} characters)" if len(value) > 600 else "")
