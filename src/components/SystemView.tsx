@@ -6,10 +6,11 @@ import { Button, Card, Toggle } from './ui';
 
 export function SystemView({ state, run }: { state: StudioState; run: Run }) {
   const [testing, setTesting] = useState(false);
+  const linux = state.system === 'linux';
   const ready = state.agents.filter((a) => a.lastStatus === 'ready');
   const checks: [boolean, string, string][] = [
-    [true, 'Desktop service', `Version ${state.version}, reachable from this PC only.`],
-    [state.desktopAvailable, 'Desktop control', state.desktopAvailable ? 'Windows UI Automation is available.' : 'Needs Windows 10 or 11.'],
+    [true, 'Desktop service', `Version ${state.version}, reachable from this computer only.`],
+    [state.desktopAvailable, 'Desktop control', state.desktopNote || (linux ? 'The Linux accessibility service is available.' : 'Windows UI Automation is available.')],
     [ready.length > 0, 'Agents', ready.length ? `Ready: ${ready.map((a) => a.name).join(', ')}.` : 'No agent is ready. Set one up on the Agents page.'],
   ];
   const testAll = async () => {
@@ -46,7 +47,7 @@ export function SystemView({ state, run }: { state: StudioState; run: Run }) {
         <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
           <p>
             Claude Desktop and other apps that can start local MCP servers can give tasks to your agents. They cannot approve anything:
-            risky steps still wait for you here. Any app on this PC under your Windows account can use this while it is on.
+            risky steps still wait for you here. Any app on this computer under your user account can use this while it is on.
           </p>
           {state.settings.allowOtherApps && (
             <>
@@ -60,15 +61,15 @@ export function SystemView({ state, run }: { state: StudioState; run: Run }) {
       </Card>
       <Card title="Stopping agents">
         <p className="text-xs text-slate-600 dark:text-slate-300">
-          Press <kbd className="font-mono font-semibold">Ctrl+Alt+Esc</kbd> anywhere in Windows to stop every agent, or use Stop all at the top of this window.
+          Press <kbd className="font-mono font-semibold">Ctrl+Alt+Esc</kbd> anywhere to stop every agent, or use Stop all at the top of this window.
         </p>
       </Card>
       <Card title="Limits to know about">
         <ul className="list-disc pl-4 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
-          <li>Agents cannot use windows that run as administrator, UAC prompts, or the lock screen.</li>
+          <li>Agents cannot use {linux ? 'the lock screen, or windows that ask for your system password' : 'windows that run as administrator, UAC prompts, or the lock screen'}.</li>
           <li>Agents cannot see or click PaneChorus itself, and cannot fill in password fields.</li>
           <li>Some apps do not support background control. In Co-Work the agent then asks before it uses your mouse or keyboard for a moment. If you say no, it looks for another way.</li>
-          <li>What an agent reads is sent to that agent&apos;s provider. With a local model it stays on this PC.</li>
+          <li>What an agent reads is sent to that agent&apos;s provider. With a local model it stays on this computer.</li>
           <li>Tasks, chat and settings are saved in the .panechorus folder in your user folder.</li>
         </ul>
       </Card>

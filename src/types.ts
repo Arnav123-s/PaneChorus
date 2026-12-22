@@ -39,6 +39,7 @@ export interface AgentProfile {
   supportsVision: boolean;
   isDefault: boolean;
   paused?: boolean;
+  showPointer?: boolean;
   notes: string;
   permissions: AgentPermissions;
   lastStatus: AgentStatus;
@@ -90,6 +91,7 @@ export interface Approval {
   window: string;
   riskCategory: RiskCategory;
   reason: string;
+  canRemember: boolean;
   review: { agentName: string; verdict: string; opinion: string } | null;
 }
 
@@ -145,6 +147,8 @@ export interface StudioSettings {
   maxTokensPerTask: number;
   allowOtherApps: boolean;
   maxAgentsAtOnce: number;
+  showPointers: boolean;
+  askOnScreen: boolean;
 }
 
 export interface RoutingConfig {
@@ -175,6 +179,9 @@ export interface StudioState {
   version: string;
   mcpCommand: string[];
   desktopAvailable: boolean;
+  /** What does not work on this computer, or empty. */
+  desktopNote: string;
+  system: 'windows' | 'linux' | 'mac';
   agents: AgentProfile[];
   policy: SafetyPolicy;
   settings: StudioSettings;

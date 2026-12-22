@@ -1,7 +1,7 @@
 import pytest
 
 from panechorus.actions import Action, InvalidAction, extract_json, parse_action
-from panechorus.safety import classify, is_read_only_powershell, needs_approval
+from panechorus.safety import classify, is_read_only_bash, is_read_only_powershell, needs_approval
 
 ON = {k: True for k in ("confirmFileDelete", "confirmAdminShell", "confirmExternalMessage", "confirmSystemConfig")}
 OFF = dict.fromkeys(ON, False)
@@ -96,3 +96,27 @@ def test_model_answers_are_validated():
                 {"action": "open_app", "target": ""}):
         with pytest.raises(InvalidAction):
             parse_action(bad)
+
+
+@pytest.mark.parametrize("command", [
+    "date", "date +%H:%M", "df -h", "free -m", "ls -la ~/Documents", "ls | wc -l", "du -sh . | sort -rh", "ps -eo pid,comm,%mem --sort=-%mem | head -n 5",
+])
+def test_plain_read_only_linux_commands_run_without_asking(command):
+    assert classify(Action("run_command", target=command), system="linux").category == "none"
+    assert classify(Action("run_command", target="Get-Date"), system="linux").category == "admin_shell"
+
+
+@pytest.mark.parametrize("command", [
+    "rm x", "ls; rm x", "ls\nrm x", "ls & x", "ls > x", "ls $HOME", "ls `x`", "ls | xargs rm", "ls | tee x", "ls | sort -o x", "ls | sort -ox", "ls | head x",
+    "ls | sort --compress-program=x", "cat x", "head x", "env", "A=1 ls", "./ls", "date -s x", "hostname x", "ps aux", "ps e", "ps -eo args", "du --files0-from=x", "", "|",
+])
+def test_every_other_linux_command_waits_for_the_user(command):
+    assert not is_read_only_bash(command)
+
+
+def test_linux_programs_get_the_same_care():
+    assert classify(Action("write_text", element=1, text="x"), process="konsole", system="linux").category == "admin_shell"
+    assert classify(Action("press_keys", target="enter"), process="firefox", system="linux").category == "external_message"
+    assert classify(Action("press_keys", target="ctrl+alt+t"), process="gedit", system="linux").category == "system_config"
+    assert classify(Action("click", element=1), element_name="run.sh", element_type="ListItem", process="nautilus", system="linux").category == "admin_shell"
+    assert classify(Action("click", element=1), element_name="Move to Trash", element_type="Button", process="nautilus", system="linux").category == "file_delete"

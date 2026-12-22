@@ -44,7 +44,7 @@ async def test_risky_steps_wait_for_approval_in_every_mode(make_engine, desktop,
 
 
 async def test_denied_step_never_runs(make_engine, desktop, until):
-    engine = make_engine(agent_ollama=[step("run_powershell", "Remove-Item C:\\x")])
+    engine = make_engine(agent_ollama=[step("run_command", "Remove-Item C:\\x")])
     task = engine.start_task("agent-ollama", "Clean up", "co_work")
     await until(lambda: engine.approvals)
     engine.decide(next(iter(engine.approvals)), False)
@@ -88,7 +88,7 @@ async def test_permissions_are_enforced(make_engine, desktop, until):
 async def test_an_agent_waits_for_a_window_that_cannot_be_shared(make_engine, desktop, until):
     desktop.add("Shared", "notepad.exe", [("Button", "Start", "")])
     engine = make_engine(
-        agent_ollama=[step("focus_window", "w1"), step("run_powershell", "Stop-Service x")],
+        agent_ollama=[step("focus_window", "w1"), step("run_command", "Stop-Service x")],
         agent_gemini=[step("focus_window", "w1")],
     )
     first = engine.start_task("agent-ollama", "a")
@@ -166,7 +166,7 @@ async def test_group_chat_asks_each_agent_separately(make_engine, desktop, until
 async def test_team_and_review(make_engine, desktop, until):
     engine = make_engine(
         agent_ollama=[{"tasks": [{"agent": "ollama", "task": "A"}, {"agent": "gemini", "task": "B"}, {"agent": "ghost", "task": "C"}]},
-                      step("run_powershell", "Stop-Service x")],
+                      step("run_command", "Stop-Service x")],
         agent_claude=[{"verdict": "be_careful", "opinion": "This stops a service."}],
     )
     engine.store.data["routing"]["safetyReviewAgentId"] = "agent-claude"
@@ -175,7 +175,7 @@ async def test_team_and_review(make_engine, desktop, until):
     await until(lambda: any(a["review"] for a in engine.approvals.values()))
     approval = next(iter(engine.approvals.values()))
     assert approval["review"]["verdict"] == "be_careful"
-    assert not any(c[0] == "run_powershell" for c in desktop.calls)  # a review never approves
+    assert not any(c[0] == "run_command" for c in desktop.calls)  # a review never approves
     engine.stop_all()
     await until(lambda: not engine.running())
 
@@ -196,19 +196,19 @@ async def test_models_are_steered_away_from_dead_ends(make_engine, desktop, unti
     engine.ask = watch
     task = engine.start_task("agent-ollama", "Write Hi")
     await until(done(task), 6)
-    assert "write_text" not in offered[0] and "press_keys" not in offered[0] and "run_powershell" in offered[0]
+    assert "write_text" not in offered[0] and "press_keys" not in offered[0] and "run_command" in offered[0]
     assert "write_text" in offered[1] and "focus_window" not in offered[1]  # there is no other window
     assert desktop.calls.count(("write_text", "Hi")) == 1  # the same text is not written twice
     assert "write_text" not in offered[3] and "write_text" in offered[4]  # not offered for one turn after that
 
 
 async def test_a_risky_command_that_worked_is_not_asked_again(make_engine, desktop, until):
-    engine = make_engine(agent_ollama=[step("run_powershell", "Remove-Item x"), step("run_powershell", "Remove-Item x")])
+    engine = make_engine(agent_ollama=[step("run_command", "Remove-Item x"), step("run_command", "Remove-Item x")])
     task = engine.start_task("agent-ollama", "Remove x")
     await until(lambda: engine.approvals)
     engine.decide(next(iter(engine.approvals)), True)
     await until(done(task))
-    assert desktop.calls == [("run_powershell", "Remove-Item x")]
+    assert desktop.calls == [("run_command", "Remove-Item x")]
     assert task.approvals == 1 and "already ran" in task.steps[1]["result"]
 
 
@@ -243,7 +243,7 @@ async def test_the_window_the_user_is_in_stays_theirs(make_engine, desktop, unti
 
 
 async def test_one_agent_can_work_on_several_tasks_up_to_the_limit(make_engine, desktop, until):
-    engine = make_engine(agent_ollama=[step("run_powershell", "Stop-Service x")] * 3)
+    engine = make_engine(agent_ollama=[step("run_command", "Stop-Service x")] * 3)
     engine.store.data["settings"]["maxAgentsAtOnce"] = 2
     first, second = (engine.start_task("agent-ollama", x) for x in "ab")
     assert (first.name, second.name, second.tag) == ("Local Ollama", "Local Ollama (2)", "Ollama 2")
@@ -290,7 +290,7 @@ async def test_agents_message_each_other_and_take_turns_when_they_clash(make_eng
     desktop.single_window = "settings"
     desktop.add("Settings", "settings.exe", [("Button", "Sound", "")])
     engine = make_engine(
-        agent_ollama=[step("open_app", "settings"), step("run_powershell", "Stop-Service x"), step("message_agent", "gemini", text="Almost done.")],
+        agent_ollama=[step("open_app", "settings"), step("run_command", "Stop-Service x"), step("message_agent", "gemini", text="Almost done.")],
         agent_gemini=[step("open_app", "settings")],
     )
     first = engine.start_task("agent-ollama", "a")
@@ -309,7 +309,7 @@ async def test_agents_message_each_other_and_take_turns_when_they_clash(make_eng
 
 
 async def test_an_agents_own_new_window_is_not_offered_to_others(make_engine, desktop, until):
-    engine = make_engine(agent_ollama=[step("open_app", "paint"), step("run_powershell", "Stop-Service x")])
+    engine = make_engine(agent_ollama=[step("open_app", "paint"), step("run_command", "Stop-Service x")])
     first = engine.start_task("agent-ollama", "a")
     await until(lambda: engine.approvals)
     second = engine.start_task("agent-gemini", "b")
@@ -385,7 +385,7 @@ async def test_short_text_of_someone_else_is_not_replaced_without_asking(make_en
 
 async def test_windows_of_an_agent_that_just_finished_stay_its_own(make_engine, desktop, until):
     engine = make_engine(
-        agent_ollama=[step("run_powershell", "Stop-Service x")], agent_gemini=[step("open_app", "paint")],
+        agent_ollama=[step("run_command", "Stop-Service x")], agent_gemini=[step("open_app", "paint")],
     )
     slow = engine.start_task("agent-ollama", "a")
     await until(lambda: engine.approvals)
@@ -445,10 +445,10 @@ async def test_a_local_model_is_not_offered_the_app_it_has_open(make_engine, des
 
 
 async def test_a_given_command_ends_the_task_once_it_ran(make_engine, desktop, until):
-    engine = make_engine(agent_ollama=[step("run_powershell", "Get-Date"), step("run_powershell", "Remove-Item C:\\other.txt")])
+    engine = make_engine(agent_ollama=[step("run_command", "Get-Date"), step("run_command", "Remove-Item C:\\other.txt")])
     task = engine.start_task("agent-ollama", "Run this PowerShell command: Get-Date")
     await until(done(task))
-    assert task.status == "completed" and [c[1] for c in desktop.calls if c[0] == "run_powershell"] == ["Get-Date"]
+    assert task.status == "completed" and [c[1] for c in desktop.calls if c[0] == "run_command"] == ["Get-Date"]
 
 
 def offered_to(engine, text, **state):
@@ -481,7 +481,7 @@ def test_only_an_exact_command_is_taken_literally():
     assert given_command(f"Run this PowerShell command: {path}") == path
     for text in ("Run this command: delete my old notes", f"Run this command: {path} and then open Notepad", "Open Notepad"):
         assert given_command(text) == ""
-    schema = exact_schema(["run_powershell"], [], [], [], [], [], path)
+    schema = exact_schema(["run_command"], [], [], [], [], [], path)
     assert schema["anyOf"][0]["properties"]["target"]["enum"] == [path]
 
 
@@ -553,7 +553,7 @@ async def shared_document(make_engine, desktop, until, text="", **script):
     """Two agents need the same document. The first one is in it when the second one comes."""
     desktop.add("shared-notes.txt - Notepad", "notepad.exe", [("Document", "Text", text)])
     engine = make_engine(**{
-        "agent_ollama": [step("focus_window", "w1"), step("run_powershell", "Stop-Service x"), step("write_text", element=1, text="I was here first")],
+        "agent_ollama": [step("focus_window", "w1"), step("run_command", "Stop-Service x"), step("write_text", element=1, text="I was here first")],
         "agent_gemini": [step("focus_window", "w1"), step("write_text", element=1, text="Me too")],
     } | script)
     first = engine.start_task("agent-ollama", SHARED + "I was here first")
@@ -609,6 +609,30 @@ async def test_agents_that_may_not_talk_wait_instead(make_engine, desktop, until
     await until(done(first))
 
 
+async def test_text_of_a_teammate_that_finished_stays_too(make_engine, desktop, until):
+    engine = make_engine(
+        agent_ollama=[step("focus_window", "w1"), step("write_text", element=1, text="from a"), step("finish", text="ok")],
+        agent_gemini=[step("run_command", "Get-Date"), step("focus_window", "w1"), step("write_text", element=1, text="from b"), step("finish", text="ok")],
+    )
+    handle = desktop.add("notes.txt - Notepad", "notepad.exe", [("Edit", "Text Editor", "")])
+    second = engine.start_task("agent-gemini", "b", "co_work")
+    gate, ask = asyncio.Event(), engine.ask
+
+    async def later(agent, *rest):
+        if agent["id"] == "agent-gemini":
+            await gate.wait()
+        return await ask(agent, *rest)
+
+    engine.ask = later
+    first = engine.start_task("agent-ollama", "a", "co_work")
+    await until(lambda: first not in engine.running())
+    gate.set()
+    await until(lambda: second not in engine.running())
+    assert first.status == second.status == "completed", second.steps
+    assert desktop.open[handle]["elements"][0][2] == "from a\nfrom b"
+    await engine.close()
+
+
 def test_a_shared_text_never_loses_a_part():
     def joined(value, mine, text, kind="Document", rect=(0, 0, 300, 200)):
         return _joined(Element(1, kind, "Text", value, rect=rect), mine, text)
@@ -623,3 +647,132 @@ def test_a_shared_text_never_loses_a_part():
         joined("theirs", "", "mine", "Edit", (0, 0, 300, 24))
     with pytest.raises(DesktopError, match="too long"):
         joined("x" * 20_000, "", "mine")
+
+
+async def test_pointers_can_be_switched_off_for_one_agent_or_all(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("click", element=2)] + [step("wait")] * 3)
+    desktop.background_clicks = False
+    task = engine.start_task("agent-ollama", "Click a button")
+    await until(lambda: engine.approvals)
+    shown = engine.overlay.pointers
+    assert shown.keys() == {task.id}
+    engine.show_pointer("agent-ollama", False)
+    assert not shown and task.status == "awaiting_approval"  # at once, and it works on
+    engine.show_pointer("agent-ollama", True)
+    assert shown.keys() == {task.id}
+    engine.store.data["settings"]["showPointers"] = False
+    engine.settings_changed()
+    assert not shown
+    engine.stop_all()
+    await until(done(task))
+
+
+async def test_guide_mode_points_even_with_pointers_off(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("focus_window", "w1"), step("click", element=1)])
+    desktop.add("Paint", "mspaint.exe", [("Button", "Brush", "")])
+    engine.store.data["settings"]["showPointers"] = False
+    task = engine.start_task("agent-ollama", "Show me the brush", "guide")
+    await until(lambda: engine.approvals)
+    if next(iter(engine.approvals.values()))["title"].startswith("Switch"):
+        engine.decide(next(iter(engine.approvals)), True)
+        await until(lambda: any("Brush" in a["title"] for a in engine.approvals.values()))
+    assert engine.overlay.pointers[task.id][3] is True
+    engine.stop_all()
+    await until(done(task))
+
+
+async def test_card_shows_the_oldest_question_and_takes_the_answer(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("run_command", "Remove-Item C:\\a")], agent_gemini=[step("run_command", "Remove-Item C:\\b")])
+    first = engine.start_task("agent-ollama", "Clean up a")
+    await until(lambda: engine.approvals)
+    second = engine.start_task("agent-gemini", "Clean up b")
+    await until(lambda: len(engine.approvals) == 2)
+    overlay = engine.overlay
+    assert overlay.card["taskId"] == first.id and overlay.card["canRemember"] is False  # deleting asks every time
+    old = overlay.card["id"]
+    overlay.answer(old, "always")
+    await until(lambda: overlay.card and overlay.card["taskId"] == second.id)
+    assert not first.allowed and not first.always_borrow
+    overlay.answer(old, "yes")  # a late click on the old card approves nothing else
+    await asyncio.sleep(0.05)
+    assert second.status == "awaiting_approval"
+    engine.store.data["settings"]["askOnScreen"] = False
+    engine.settings_changed()
+    assert overlay.card is None and engine.approvals
+    engine.store.data["settings"]["askOnScreen"] = True
+    engine.settings_changed()
+    overlay.answer(overlay.card["id"], "no")
+    await until(lambda: second.status == "denied")
+    assert overlay.card is None
+    assert [c for c in desktop.calls if c[0] == "run_command"] == [("run_command", "Remove-Item C:\\a")]
+    engine.stop_all()
+    await until(done(first))
+
+
+async def test_allowed_for_the_task_asks_only_once(make_engine, desktop, until):
+    desktop.background_clicks = False
+    engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("click", element=2), step("press_keys", "ctrl+s"), step("finish", text="ok")])
+    task = engine.start_task("agent-ollama", "Close it")
+    await until(lambda: engine.approvals)
+    engine.decide(next(iter(engine.approvals)), True, remember=True)
+    await until(done(task))
+    assert [c[0] for c in desktop.calls] == ["open_app", "click", "press_keys"]
+
+
+async def test_allowed_setting_changes_do_not_cover_other_risks(make_engine, desktop, until):
+    desktop.add("Settings", "systemsettings.exe", [("CheckBox", "Night light", ""), ("CheckBox", "Dark", ""), ("Button", "Uninstall", "")])
+    engine = make_engine(agent_ollama=[step("focus_window", "w1")] + [step("click", element=n) for n in (1, 2, 3)])
+    task = engine.start_task("agent-ollama", "Change the display")
+    await until(lambda: engine.approvals)
+    engine.decide(next(iter(engine.approvals)), True, remember=True)
+    await until(lambda: any("Uninstall" in a["title"] for a in engine.approvals.values()))
+    assert [c[1] for c in desktop.calls if c[0] == "click"] == ["Night light", "Dark"]
+    assert next(iter(engine.approvals.values()))["canRemember"] is False
+    engine.stop_all()
+    await until(done(task))
+
+
+async def test_waiting_for_a_pause_in_the_users_typing_does_not_hold_up_others(make_engine, desktop, until):
+    desktop.background_clicks = False
+    engine = make_engine(
+        agent_ollama=[step("open_app", "notepad"), step("click", element=2), step("finish", text="ok")],
+        agent_gemini=[step("open_app", "calculator"), step("write_text", element=1, text="Hi"), step("finish", text="ok")],
+    )
+    one = engine.start_task("agent-ollama", "Close it")
+    await until(lambda: engine.approvals)
+    desktop.idle = 0  # the user is typing
+    engine.decide(next(iter(engine.approvals)), True)
+    other = engine.start_task("agent-gemini", "Write Hi")
+    await until(done(other))
+    assert other.status == "completed" and not one.runner.done() and not any(c[0] == "click" for c in desktop.calls)
+    desktop.idle = 5000
+    await until(done(one))
+    assert any(c[0] == "click" for c in desktop.calls)
+
+
+async def test_agents_do_not_minimize_a_window_that_is_not_theirs(make_engine, desktop, until):
+    desktop.add("notes.txt - Notepad", "notepad.exe", [("Document", "Text editor", ""), ("Button", "Minimize", "")])
+    engine = make_engine(agent_ollama=[step("focus_window", "w1"), step("click", element=2), step("finish", text="ok")])
+    task = engine.start_task("agent-ollama", "Write in notes")
+    await until(done(task))
+    assert not any(c[0] == "click" for c in desktop.calls)
+    engine.ask.answers["agent-ollama"] = [step("focus_window", "w1"), step("click", element=2), step("finish", text="ok")]
+    task = engine.start_task("agent-ollama", "Minimize notes")
+    await until(done(task))
+    assert any(c[0] == "click" for c in desktop.calls)
+
+
+async def test_agents_know_who_else_is_here_but_not_what_the_user_does(make_engine, desktop, until):
+    desktop.users = desktop.add("My diary - Word", "winword.exe", [("Document", "Page", "secret thoughts")])
+    engine = make_engine(agent_gemini=[step("open_app", "calculator")] + [step("wait")] * 9, agent_claude=[step("finish", text="ok")], agent_ollama=[step("finish", text="ok")])
+    other = engine.start_task("agent-gemini", "Add up the invoices")
+    await until(lambda: other.window)
+    for agent in ("agent-claude", "agent-ollama"):
+        await until(done(engine.start_task(agent, "Write a poem")))
+    cloud, local = (next(p for a, p in engine.ask.prompts if a == name) for name in ("agent-claude", "agent-ollama"))
+    for prompt in (cloud, local):
+        assert "- Gemini: working, its own window (calculator.exe)" in prompt and "The user: working in winword.exe" in prompt
+        assert "diary" not in prompt and "secret" not in prompt
+    assert "Add up the invoices" in cloud and "Add up the invoices" not in local
+    engine.stop_all()
+    await until(done(other))

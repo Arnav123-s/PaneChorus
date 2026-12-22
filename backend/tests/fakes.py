@@ -12,6 +12,8 @@ from panechorus.providers import Reply
 
 class FakeDesktop:
     available = True
+    system = "windows"
+    note = ""
 
     def __init__(self) -> None:
         self.open: dict[int, dict] = {}
@@ -20,6 +22,7 @@ class FakeDesktop:
         self.override_once = False
         self.background_clicks = True
         self.users = 0
+        self.idle = 5000
         self.memory_is_low = False
         self.single_window = ""
 
@@ -78,9 +81,12 @@ class FakeDesktop:
         self.calls.append(("press_keys", keys))
         return f"Pressed {keys}."
 
-    def run_powershell(self, command, owner):
-        self.calls.append(("run_powershell", command))
+    def run_command(self, command, owner):
+        self.calls.append(("run_command", command))
         return "ok"
+
+    def idle_ms(self):
+        return self.idle
 
     def kill_commands(self, owner=None):
         self.calls.append(("kill", owner))
@@ -91,6 +97,23 @@ class FakeDesktop:
         out = io.BytesIO()
         image.save(out, "JPEG")
         return out.getvalue()
+
+
+class FakeOverlay:
+    def __init__(self) -> None:
+        self.pointers: dict[str, tuple] = {}
+        self.card, self.answer = None, None
+
+    def show(self, agent_id, *rest):
+        self.pointers[agent_id] = rest
+
+    def hide(self, agent_id):
+        self.pointers.pop(agent_id, None)
+
+    def ask(self, request, answer):
+        self.card, self.answer = request, answer
+
+    def close(self): ...
 
 
 def step(action: str, target: str = "", element: int = 0, text: str = "", thought: str = "Next step.") -> dict:

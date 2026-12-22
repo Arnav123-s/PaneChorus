@@ -1,4 +1,4 @@
-import { Check, Copy, Pause, Pencil, Play, Plus, Trash2, X } from 'lucide-react';
+import { Check, Copy, MousePointer2, MousePointerBan, Pause, Pencil, Play, Plus, Trash2, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { send, type Run } from '../api';
 import { AGENT_STATUS, CURSOR_PALETTE, DEFAULT_PERMISSIONS, filterAgents, PROVIDER_LABELS } from '../labels';
@@ -46,7 +46,7 @@ const PERMISSIONS: [keyof AgentPermissions, string][] = [
 
 const ROUTES: [keyof RoutingConfig, string, string][] = [
   ['visionAgentId', 'Everyday tasks', 'Used when you choose Auto.'],
-  ['terminalAgentId', 'Commands and system questions', 'Used by Auto when a task is about files, services or PowerShell.'],
+  ['terminalAgentId', 'Commands and system questions', 'Used by Auto when a task is about files, services or commands.'],
   ['safetyReviewAgentId', 'Second opinion', 'Comments on risky steps before you decide. It cannot approve them.'],
 ];
 
@@ -104,6 +104,12 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
                   onClick={() => run(send('POST', `/agents/${agent.id}/pause`, { paused: !agent.paused }))}
                 >
                   {agent.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                </IconButton>
+                <IconButton
+                  label={agent.showPointer === false ? `Show ${agent.name}'s pointer` : `Hide ${agent.name}'s pointer`}
+                  onClick={() => run(send('POST', `/agents/${agent.id}/pointer`, { shown: agent.showPointer === false }))}
+                >
+                  {agent.showPointer === false ? <MousePointerBan className="h-3.5 w-3.5" /> : <MousePointer2 className="h-3.5 w-3.5" />}
                 </IconButton>
                 {!agent.isDefault && (
                   <IconButton label={`Make ${agent.name} the default`} onClick={() => run(send('POST', `/agents/${agent.id}/default`))}>
@@ -236,7 +242,7 @@ function AgentForm({ initial, onClose }: { initial: Draft; onClose: () => void }
             </p>
           ) : (
             <>
-              <Field label="API key" hint="Saved in Windows Credential Manager. Leave empty to keep the current one.">
+              <Field label="API key" hint="Saved in your system's password store. Leave empty to keep the current one.">
                 <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} className={INPUT} />
               </Field>
               <Field label="Or environment variable" hint="Used instead of the saved key when it is set.">

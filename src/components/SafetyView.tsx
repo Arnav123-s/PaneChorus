@@ -5,9 +5,9 @@ import { Card, Field, INPUT, Toggle } from './ui';
 
 const CONFIRM: [keyof SafetyPolicy, string, string][] = [
   ['confirmFileDelete', 'Deleting or replacing', 'Delete, discard, overwrite, or replace text the agent did not write.'],
-  ['confirmAdminShell', 'Running commands', 'PowerShell outside a short read-only list, and typing into a terminal.'],
+  ['confirmAdminShell', 'Running commands', 'Any command outside a short read-only list, and typing into a terminal.'],
   ['confirmExternalMessage', 'Sending something out', 'Send, submit, share, pay, sign in, or open a site you did not name.'],
-  ['confirmSystemConfig', 'Changing Windows', 'Install, uninstall, or change a Windows setting.'],
+  ['confirmSystemConfig', 'Changing the system', 'Install, uninstall, or change a system setting.'],
 ];
 
 export function SafetyView({ state, run, dark, onDark }: { state: StudioState; run: Run; dark: boolean; onDark: (on: boolean) => void }) {
@@ -49,13 +49,19 @@ export function SafetyView({ state, run, dark, onDark }: { state: StudioState; r
               <option value="low">Pause only at a large movement</option>
             </select>
           </Field>
-          <Field label="Most agents working at once" hint="Protects this PC. New agents also wait when memory is nearly full.">
+          <Field label="Most agents working at once" hint="Protects this computer. New agents also wait when memory is nearly full.">
             <select value={settings.maxAgentsAtOnce} onChange={(e) => save({ settings: { maxAgentsAtOnce: Number(e.target.value) } })} className={INPUT}>
               {[1, 2, 3, 4, 6, 8].map((n) => <option key={n}>{n}</option>)}
             </select>
           </Field>
         </div>
         <div className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
+          <Row title="Show the agents' pointers" hint="Each with its name, on top of your screen. Agents work on either way, and Guide mode always points.">
+            <Toggle label="Show the agents' pointers" checked={settings.showPointers} onChange={(on) => save({ settings: { showPointers: on } })} />
+          </Row>
+          <Row title="Ask for permission in a corner of the screen" hint="A small card that does not take your keyboard. Off: requests wait in this window.">
+            <Toggle label="Ask for permission in a corner of the screen" checked={settings.askOnScreen} onChange={(on) => save({ settings: { askOnScreen: on } })} />
+          </Row>
           <Row title="Start tasks straight after dictation" hint="Off: you can read the text first.">
             <Toggle label="Start tasks straight after dictation" checked={policy.voiceAutoSend} onChange={(on) => save({ policy: { voiceAutoSend: on } })} />
           </Row>

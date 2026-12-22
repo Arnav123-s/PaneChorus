@@ -44,7 +44,7 @@ export const RISK_LABELS: Record<RiskCategory, string> = {
   file_delete: 'Deletes or replaces content',
   admin_shell: 'Runs a command',
   external_message: 'Sends something out',
-  system_config: 'Changes Windows',
+  system_config: 'Changes the system',
 };
 
 export const SOURCE_LABELS: Record<TaskSource, string> = {

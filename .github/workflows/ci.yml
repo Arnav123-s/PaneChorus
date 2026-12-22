@@ -41,3 +41,14 @@ jobs:
       - run: pip install -r requirements-dev.txt pytest-github-actions-annotate-failures
       # On Windows this includes tests against a real Notepad and a real desktop.
       - run: python -m pytest -v
+        if: runner.os == 'Windows'
+      - name: Install a small Linux desktop
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb openbox mousepad gnome-calculator at-spi2-core dbus-x11 xdotool > /dev/null
+      - name: pytest, with tests against real Linux apps
+        if: runner.os == 'Linux'
+        env: { PANECHORUS_MUST_HAVE_DESKTOP: "1", GDK_BACKEND: x11 }
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24" dbus-run-session -- bash -c 'openbox & sleep 1; python -m pytest -v'

@@ -221,6 +221,8 @@ def _cursor() -> tuple[int, int]:
 
 class WindowsDesktop:
     available = True
+    system = "windows"
+    note = ""
 
     def __init__(self) -> None:
         self._thread = threading.local()
@@ -258,7 +260,7 @@ class WindowsDesktop:
 
     def user_window(self) -> int:
         """The window the user is working in right now, or 0 if they have not touched the PC for a while."""
-        return _front() if self._idle_ms() < 30_000 else 0
+        return _front() if self.idle_ms() < 30_000 else 0
 
     def low_memory(self) -> bool:
         """True when starting more work could make the whole PC stall."""
@@ -348,7 +350,7 @@ class WindowsDesktop:
             return window
         if key == "settings" or (key == "calculator" and not Path(os.environ["SystemRoot"], "System32", "win32calc.exe").exists()):
             try:
-                self._wait_until_user_idle()
+                self._wait_until_user_idle(limit=20.0)
             except DesktopError as exc:
                 raise DesktopError("The user is typing, and this app takes the focus for a moment while it opens. Try again later.") from exc
         if folder and key == "explorer":
@@ -537,15 +539,15 @@ class WindowsDesktop:
         return f"Pressed {keys} in that window."
 
     @staticmethod
-    def _idle_ms() -> int:
+    def idle_ms() -> int:
         info = _LastInput(cbSize=ctypes.sizeof(_LastInput))
         user32.GetLastInputInfo(ctypes.byref(info))
         return (kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF
 
-    def _wait_until_user_idle(self, idle_ms: int = 800, limit: float = 20.0) -> None:
+    def _wait_until_user_idle(self, idle_ms: int = 800, limit: float = 3.0) -> None:
         deadline = time.monotonic() + limit
         while time.monotonic() < deadline:
-            if self._idle_ms() >= idle_ms:
+            if self.idle_ms() >= idle_ms:
                 return
             time.sleep(0.1)
         raise DesktopError("You are using the mouse or keyboard, so the agent did not take it.")
@@ -564,7 +566,7 @@ class WindowsDesktop:
         raise DesktopError("Windows did not allow that window to come to the front.")
 
     # -- PowerShell -------------------------------------------------------
-    def run_powershell(self, command: str, owner: str) -> str:
+    def run_command(self, command: str, owner: str) -> str:
         script = "$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + command
         encoded = base64.b64encode(script.encode("utf-16-le")).decode()
         env = {k: v for k, v in os.environ.items() if not k.startswith("PANECHORUS_")}

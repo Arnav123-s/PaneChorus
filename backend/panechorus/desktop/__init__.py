@@ -46,29 +46,36 @@ class Snapshot:
 
 class Desktop(Protocol):
     available: bool
+    system: str  # "windows" or "linux"
+    note: str  # what does not work on this computer, in words for the user
 
     def windows(self) -> list[Window]: ...
     def user_window(self) -> int: ...
     def low_memory(self) -> bool: ...
+    def idle_ms(self) -> int: ...  # since the user last touched the mouse or keyboard
     def snapshot(self, handle: int, owner: str) -> Snapshot: ...
     def open_app(self, name: str, folder: str = "", agents: frozenset[int] = frozenset()) -> Window: ...
     def open_url(self, url: str, agents: frozenset[int] = frozenset()) -> Window: ...
     def click(self, owner: str, index: int, real_mouse: bool, override_px: int, borrow: bool = False) -> str: ...
     def write_text(self, owner: str, index: int, text: str, borrow: bool = False) -> str: ...
     def press_keys(self, handle: int, keys: str, borrow: bool = False) -> str: ...
-    def run_powershell(self, command: str, owner: str) -> str: ...
+    def run_command(self, command: str, owner: str) -> str: ...
     def screenshot(self, handle: int | None = None, max_width: int = 1280) -> bytes: ...
     def kill_commands(self, owner: str | None = None) -> None: ...
 
 
 class UnavailableDesktop:
-    """Used off Windows: chat and settings work, desktop control says plainly that it cannot."""
+    """Used where agents cannot act: chat and settings work, desktop control says plainly that it cannot."""
 
     available = False
+    system = {"win32": "windows", "darwin": "mac"}.get(sys.platform, "linux")
+
+    def __init__(self, note: str) -> None:
+        self.note = note
 
     def __getattr__(self, name: str):
         def unavailable(*_args, **_kwargs):
-            raise DesktopError("Desktop control needs Windows 10 or 11.")
+            raise DesktopError(self.note)
 
         return unavailable
 
@@ -90,4 +97,11 @@ def get_desktop() -> Desktop:
         from .windows import WindowsDesktop
 
         return WindowsDesktop()
-    return UnavailableDesktop()  # type: ignore[return-value]
+    if sys.platform.startswith("linux"):
+        try:
+            from .linux import LinuxDesktop
+
+            return LinuxDesktop()
+        except Exception as exc:  # no desktop, or one without the accessibility service
+            return UnavailableDesktop(f"Desktop control needs a Linux desktop with the accessibility service at-spi2-core ({exc or type(exc).__name__}).")  # type: ignore[return-value]
+    return UnavailableDesktop("Desktop control needs Windows 10 or 11, or Linux.")  # type: ignore[return-value]

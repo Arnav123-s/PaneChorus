@@ -24,7 +24,7 @@ async def client(make_engine, monkeypatch):
     saved = {}
     monkeypatch.setattr(providers, "check", check)
     monkeypatch.setattr(secrets_store, "set_key", saved.__setitem__)
-    engine = make_engine(agent_ollama=[step("run_powershell", "Stop-Service x")])
+    engine = make_engine(agent_ollama=[step("run_command", "Stop-Service x")])
     app = create_app(engine, "secret", set(), None, "bridge")
     async with TestClient(TestServer(app)) as test_client:
         app[PORTS].add(test_client.port)
@@ -61,6 +61,10 @@ async def test_settings_and_agents_are_validated(client):
     assert (await put("/api/settings", {"policy": {"unknown": True}})).status == 400
     assert (await put("/api/settings", {"policy": {"confirmFileDelete": False}})).status == 200
     assert client.engine.store.data["policy"]["confirmFileDelete"] is False
+
+    assert (await client.post("/api/agents/agent-ollama/pointer", json={"shown": False}, headers=AUTH)).status == 200
+    assert client.engine.store.agent("agent-ollama")["showPointer"] is False
+    assert (await client.post("/api/agents/nobody/pointer", json={"shown": False}, headers=AUTH)).status == 400
 
     agent = {"name": "Mine", "provider": "openai_compatible", "model": "m", "endpoint": "http://localhost:1/v1", "cursorColor": "#123456"}
     assert (await put("/api/agents", {**agent, "model": "--dangerous"})).status == 400

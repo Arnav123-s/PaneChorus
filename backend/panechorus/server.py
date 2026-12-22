@@ -130,7 +130,7 @@ async def stop_all(request):
 @routes.post("/api/approvals/{id}")
 async def decide(request):
     data = await body(request)
-    request.app[ENGINE].decide(request.match_info["id"], data.get("approve") is True)
+    request.app[ENGINE].decide(request.match_info["id"], data.get("approve") is True, data.get("remember") is True)
     return ok()
 
 
@@ -186,6 +186,13 @@ async def delete_chat(request):
 async def pause_agent(request):
     data = await body(request)
     request.app[ENGINE].pause_agent(request.match_info["id"], data.get("paused") is True)
+    return ok()
+
+
+@routes.post("/api/agents/{id}/pointer")
+async def show_pointer(request):
+    data = await body(request)
+    request.app[ENGINE].show_pointer(request.match_info["id"], data.get("shown") is True)
     return ok()
 
 
@@ -287,6 +294,7 @@ async def settings(request):
     for group, key, value in changes:
         engine.store.data[group][key] = value
     engine.store.save()
+    engine.settings_changed()
     engine.on_change()
     return ok()
 
@@ -400,7 +408,7 @@ async def save_key(request):
     try:
         secrets_store.set_key(request.match_info["id"], str(data.get("key", "")).strip())
     except Exception as exc:
-        raise EngineError("Windows Credential Manager is not available. Use an environment variable instead.") from exc
+        raise EngineError("This computer has no place to save keys (Windows Credential Manager or a Linux keyring). Use an environment variable instead.") from exc
     await engine.check_agent(request.match_info["id"])
     return ok()
 

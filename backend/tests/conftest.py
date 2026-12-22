@@ -2,9 +2,8 @@ import asyncio
 
 import pytest
 
-from fakes import FakeDesktop, Script
+from fakes import FakeDesktop, FakeOverlay, Script
 from panechorus.engine import Engine
-from panechorus.overlay import NullOverlay
 from panechorus.store import Store
 
 
@@ -16,7 +15,7 @@ def desktop():
 @pytest.fixture
 def make_engine(tmp_path, desktop):
     def make(**answers):
-        engine = Engine(Store(tmp_path), desktop, NullOverlay(), Script(**answers))
+        engine = Engine(Store(tmp_path), desktop, FakeOverlay(), Script(**answers))
         for agent in engine.store.agents:
             agent["lastStatus"] = "ready"
         return engine

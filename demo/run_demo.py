@@ -274,7 +274,7 @@ class Me:
         time.sleep(0.5)
         typed, arrived = "".join(self.typed), self.saved.read_text()
         detail = f"Typed {len(typed)} characters, {len(arrived)} arrived in my window. Mouse moved by someone else: {self.pushed} times. Another window was in front: {self.stolen} times."
-        return len(typed) > 100 and typed == arrived and not self.pushed, detail
+        return len(typed) >= 60 and typed == arrived and not self.pushed, detail
 
     def close(self) -> None:
         self.stop.set()

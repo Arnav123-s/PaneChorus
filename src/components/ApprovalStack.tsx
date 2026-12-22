@@ -4,14 +4,14 @@ import { RISK_LABELS } from '../labels';
 import type { AgentTask, Approval } from '../types';
 import { Button } from './ui';
 
-/** Everything that waits for the user. Shown on every page, because agents stand still until it is answered. */
+/** Everything that waits for the user. Shown on every page, because that agent stands still until it is answered. The others work on. */
 export function ApprovalStack({ approvals, tasks, run }: { approvals: Approval[]; tasks: AgentTask[]; run: Run }) {
   const paused = tasks.filter((t) => t.status === 'paused' && t.pausedBy === 'mouse');
   if (!approvals.length && !paused.length) return null;
-  const decide = (id: string, approve: boolean) => run(send('POST', `/approvals/${id}`, { approve }));
+  const decide = (id: string, approve: boolean, remember = false) => run(send('POST', `/approvals/${id}`, { approve, remember }));
 
   return (
-    <section aria-label="Waiting for you" aria-live="assertive" className="space-y-3">
+    <section aria-label="Waiting for you" aria-live="polite" className="space-y-3">
       {approvals.map((a) => {
         const guide = a.kind === 'guide';
         const borrow = a.kind === 'borrow';
@@ -45,10 +45,11 @@ export function ApprovalStack({ approvals, tasks, run }: { approvals: Approval[]
                   </p>
                 )}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button onClick={() => decide(a.id, false)}>
                   <X className="h-3.5 w-3.5" /> {guide ? 'End' : borrow ? 'Not now' : 'Deny'}
                 </Button>
+                {a.canRemember && <Button onClick={() => decide(a.id, true, true)}>Allow for this task</Button>}
                 <Button variant="primary" onClick={() => decide(a.id, true)}>
                   <Check className="h-3.5 w-3.5" /> {guide ? 'Done, next' : borrow ? 'Allow once' : 'Approve'}
                 </Button>

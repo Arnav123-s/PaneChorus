@@ -18,7 +18,7 @@ ACTIONS = (
     "click",
     "write_text",
     "press_keys",
-    "run_powershell",
+    "run_command",
     "message_agent",
     "wait",
     "finish",
@@ -34,7 +34,7 @@ ACTION_SCHEMA: dict[str, Any] = {
         "action": {"type": "string", "enum": list(ACTIONS)},
         "target": {
             "type": "string",
-            "description": "App name, window id, URL, keys, PowerShell command or agent. Empty if unused.",
+            "description": "App name, window id, URL, keys, command or agent. Empty if unused.",
         },
         "element": {"type": "integer", "description": "Element number from the screen, or 0 if unused."},
         "text": {"type": "string", "description": "Text to write, folder to open, or the final summary. Empty if unused."},
@@ -67,7 +67,7 @@ def exact_schema(actions: list[str], apps: list[str], windows: list[int], agents
         "message_agent": {"target": {"type": "string", "enum": agents}, "text": some},
         "click": {"element": {"type": "string", "enum": elements}},
         "write_text": {"element": {"type": "string", "enum": fields}, "text": some},
-        "open_url": {"target": some}, "press_keys": {"target": some}, "run_powershell": {"target": {"type": "string", "enum": [command]} if command else some},
+        "open_url": {"target": some}, "press_keys": {"target": some}, "run_command": {"target": {"type": "string", "enum": [command]} if command else some},
         "finish": {"text": some}, "fail": {"text": some},
     }
     variants = []
@@ -152,9 +152,9 @@ def parse_action(data: dict[str, Any]) -> Action:
         text=str(data.get("text") or ""),
         last=data.get("last") is True and name in CAN_BE_LAST,
     )
-    if name == "run_powershell" and not action.target and action.text.strip():
+    if name == "run_command" and not action.target and action.text.strip():
         action.target, action.text = action.text.strip(), ""  # common small-model slip
-    if name in ("open_app", "open_url", "focus_window", "press_keys", "run_powershell", "message_agent") and not action.target:
+    if name in ("open_app", "open_url", "focus_window", "press_keys", "run_command", "message_agent") and not action.target:
         raise InvalidAction(f"'{name}' needs a 'target'.")
     if name in ("click", "write_text") and action.element <= 0:
         raise InvalidAction(f"'{name}' needs an 'element' number from the screen list.")

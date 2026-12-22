@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import shutil
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -18,9 +19,10 @@ from .safety import SAFE, Risk, classify, needs_approval
 from .store import Store
 
 APPS = ["notepad", "calculator", "paint", "wordpad", "explorer", "settings", "browser"]
+ALSO_CALLED = {"notepad": "text editor|editor|gedit|kate|mousepad", "calculator": "calc", "explorer": "file manager|nautilus|dolphin", "browser": "firefox|chrome|chromium|edge"}
 OVERRIDE_PX = {"high": 14, "medium": 28, "low": 56}
-DESKTOP_ACTIONS = {"open_app", "open_url", "click", "write_text", "press_keys", "run_powershell"}
-TERMINAL_WORDS = re.compile(r"\b(powershell|terminal|command line|script|disk (?:space|usage)|process(?:es)?|services?)\b", re.I)
+DESKTOP_ACTIONS = {"open_app", "open_url", "click", "write_text", "press_keys", "run_command"}
+TERMINAL_WORDS = re.compile(r"\b(powershell|bash|shell|terminal|command line|script|disk (?:space|usage)|process(?:es)?|services?)\b", re.I)
 
 SYSTEM = """You are {name}, an agent that operates a real Windows PC for the user, one small step at a time.
 Answer with exactly one action as JSON.
@@ -32,7 +34,7 @@ Actions:
 - click: element = number from the element list.
 - write_text: element = number of an Edit or Document. text = the COMPLETE new contents of that field; it replaces what is there.
 - press_keys: target = keys such as ctrl+s or enter. This interrupts the user, so only if the task needs it and clicking or writing cannot do it.
-- run_powershell: target = one PowerShell command. Its output is shown to you on the next step.
+- run_command: target = one PowerShell command. Its output is shown to you on the next step.
 - message_agent: target = an agent name, text = your message. Only when you need something from an agent that works at the same time.
 - wait: let the window load.
 - finish: text = a short, honest summary of the result for the user. Use it as soon as the task is done.
@@ -50,7 +52,7 @@ Examples of single answers:
 Task "Write Hi in Notepad", no window yet: {{"thought":"I need Notepad first.","action":"open_app","target":"notepad","element":0,"text":"","last":false}}
 Then, with [1] Edit 'Text Editor' (empty): {{"thought":"The text field is ready.","action":"write_text","target":"","element":1,"text":"Hi","last":true}}
 Then, with [1] Edit 'Text Editor' contains 'Hi': {{"thought":"The text is there, so the task is done.","action":"finish","target":"","element":0,"text":"Notepad now says Hi.","last":false}}
-Task "Run this PowerShell command: Get-Date": {{"thought":"The user gave the command.","action":"run_powershell","target":"Get-Date","element":0,"text":"","last":false}}"""
+Task "Run this PowerShell command: Get-Date": {{"thought":"The user gave the command.","action":"run_command","target":"Get-Date","element":0,"text":"","last":false}}"""
 # Small local models choose elements by their name, see exact_schema.
 LOCAL_SYSTEM = (
     SYSTEM.replace("element = number from the element list", "element = one from the element list, exactly as written there")
@@ -58,6 +60,24 @@ LOCAL_SYSTEM = (
     .replace("Only use element numbers and window ids", "Only use elements and window ids")
     .replace("[1] Edit", "Edit").replace('"element":1', '"element":"Edit \'Text Editor\'"')
 )
+
+
+def for_system(prompt: str, system: str) -> str:
+    """The prompts are written for Windows."""
+    if system == "windows":
+        return prompt
+    for here, there in (
+        ("a real Windows PC", "a real Linux computer"), ("one PowerShell command", "one bash command"), ("this PowerShell command: Get-Date", "this command: date"),
+        ('"target":"Get-Date"', '"target":"date"'), ("For explorer, text", "notepad is the text editor and explorer the file manager. For explorer, text"),
+    ):
+        prompt = prompt.replace(here, there)
+    return prompt
+
+
+def named_apps(text: str) -> list[str]:
+    """The apps that a text mentions."""
+    return [a for a in APPS if re.search(rf"\b(?:{a}|{ALSO_CALLED.get(a, a)})\b", text, re.I)]
+
 
 SOLUTIONS = {
     "together": "both of you work in this window now. The app adds each text below the other and never removes yours",
@@ -150,7 +170,7 @@ Done so far:
 - Opened settings.
 Answer: {"parts": [{"part": "Open Paint", "done": true}, {"part": "Open Settings", "done": true}]}"""
 ENDING = re.compile(r"[\s,.;]*(?:(?:and |then |and then )(?:finish|stop)|nothing else)[\s.]*$", re.I)  # not a part of the work
-ONE_COMMAND = re.compile(r"\s*(?:please )?run (?:this|the)(?: powershell)? command:\s*([a-z]+-[a-z]+\b[^\n]*?)\s*", re.I)
+ONE_COMMAND = re.compile(r"\s*(?:please )?run (?:this|the)(?: powershell| bash| shell)? command:\s*([a-z][^\n]*?)\s*", re.I)
 ONE_WINDOW_ONLY = re.compile(
     r"\s*(?:please )?(?:switch|go|change) to the window (?:(?:with|called|named) )?['\"]?([^'\",]+?)['\"]?(?: in (?:its|the) title)?", re.I)
 EXACT_TEXT = re.compile(r"\bwrite(?: the (?:sentence|text|words?))?:\s*(.+?)\s*$", re.I | re.S)
@@ -159,6 +179,7 @@ MORE_THAN_OPENING = re.compile(r"\b(?:click|press|save|close|send|copy|run|searc
 OTHER_WORK = re.compile(r"\b(?:then|after|click|press|save|close|send|copy|run|search|delete|switch|twice|again|both|each)\b", re.I)
 MORE_WORK = re.compile(r"\b(?:then|and (?:open|write|tell|show|save|click))\b", re.I)
 ABOUT_WEB = re.compile(r"https?:|www\.|\.(?:com|org|net|io)\b|\b(?:web|website|site|page|online|internet|url|link|browser?|google|search)\b", re.I)
+PATIENCE = 60  # seconds that an agent waits for a pause in the user's typing
 MAX_MESSAGES = 5  # per task, so that agents cannot chat forever at the user's cost
 WAIT_FOR_WINDOW = 180
 
@@ -209,9 +230,13 @@ class Task:
     messages: int = 0
     waiting_for: Task | None = None
     shared: set[int] = field(default_factory=set)  # windows it works in together with other agents
+    seen_from_others: set[tuple[int, str]] = field(default_factory=set)  # window and text that agents working at the same time wrote
     parts: dict[tuple[int, str], str] = field(default_factory=dict)  # its own text in shared fields
     opened: set[int] = field(default_factory=set)  # windows it opened itself, which other agents leave alone
     others: set[int] = field(default_factory=set)  # windows of agents that worked at the same time and have finished
+    allowed: set[tuple[str, str]] = field(default_factory=set)  # app and kind of step that the user allowed for this task
+    always_borrow: bool = False  # the user lent their mouse and keyboard for the whole task
+    pointer: tuple | None = None  # where its pointer is, also while it is switched off
     may_borrow: bool = True  # False once the user kept their mouse and keyboard to themselves
     resume: asyncio.Event = field(default_factory=asyncio.Event)
     runner: asyncio.Task | None = None
@@ -249,6 +274,7 @@ class Engine:
         # One thread for all UI Automation: COM needs it, and it is the input lock.
         self._ui = ThreadPoolExecutor(max_workers=1, thread_name_prefix="uia")
         self._io = ThreadPoolExecutor(max_workers=8, thread_name_prefix="io")
+        self._events: asyncio.AbstractEventLoop | None = None
         self._background: set[asyncio.Task] = set()
         self._writing: dict[int, asyncio.Lock] = {}  # per window, so that no text gets lost between looking and writing
 
@@ -262,6 +288,8 @@ class Engine:
             "approvals": list(self.approvals.values()),
             "suggestions": self.suggestions, "chatBusy": self.chat_busy,
             "desktopAvailable": self.desktop.available,
+            "desktopNote": self.desktop.note,
+            "system": self.desktop.system,
         }
 
     def _spawn(self, coroutine) -> asyncio.Task:
@@ -321,7 +349,7 @@ class Engine:
         if len(text) > 4000:
             raise EngineError("Keep the task under 4,000 characters.")
         if not self.desktop.available:
-            raise EngineError("Desktop control needs Windows 10 or 11.")
+            raise EngineError(self.desktop.note)
         mode = mode or self.store.data["policy"]["defaultMode"]
         if mode not in ("co_work", "guide", "control"):
             raise EngineError("Unknown mode.")
@@ -331,7 +359,7 @@ class Engine:
             raise EngineError(f"{agent['name']} is paused. Resume it first, or pick another agent.")
         self._check_room(busy)
         if self.desktop.low_memory():
-            raise EngineError("This PC is low on memory, so no new agent was started. Close something first.")
+            raise EngineError("This computer is low on memory, so no new agent was started. Close something first.")
         if busy and (mode == "control" or any(t.mode == "control" for t in busy)):
             raise EngineError("Control mode uses your real mouse, so it only runs one agent at a time.")
         task = Task(new_id("task"), agent, text, mode, source)
@@ -411,6 +439,7 @@ class Engine:
             for approval in [a for a in self.approvals.values() if a["taskId"] == task.id]:
                 self.approvals.pop(approval["id"], None)
                 self._decisions.pop(approval["id"], None)
+            self._show_request()
             self.overlay.hide(task.id)
             for other in self.running():
                 if other is not task:
@@ -431,7 +460,7 @@ class Engine:
             self.on_change()
             prompt, image = await self._observe(task)
             try:
-                reply = await self.ask(task.agent, (LOCAL_SYSTEM if providers.is_local(task.agent) else SYSTEM).format(name=task.name), prompt, self._schema(task), image)
+                reply = await self.ask(task.agent, for_system(LOCAL_SYSTEM if providers.is_local(task.agent) else SYSTEM, self.desktop.system).format(name=task.name), prompt, self._schema(task), image)
                 task.tokens += reply.tokens
                 if isinstance(label := reply.data.get("element"), str) and label in task.labels:
                     reply.data["element"] = task.labels[label]
@@ -491,7 +520,7 @@ class Engine:
         match = EXACT_TEXT.search(task.text)
         if not match or not task.window or not task.written or MORE_THAN_OPENING.search(before := task.text[: match.start()]):
             return False
-        named = {a for a in APPS if re.search(rf"\b{a}\b", before.lower())}
+        named = set(named_apps(before))
         window = NAMED_WINDOW.search(before)
         if not named <= set(task.apps.values()) or (window and window[1].lower() not in task.window.title.lower()):
             return False
@@ -510,7 +539,7 @@ class Engine:
             return True
         if "write_text" in task.blocked and not OTHER_WORK.search(task.text):
             # It wants to write the same text again, which is there already. If all named apps are open too, nothing is left.
-            named = {a for a in APPS if re.search(rf"\b{a}\b", task.text.lower())}
+            named = set(named_apps(task.text))
             if named and named <= set(task.apps.values()):
                 return True
         shown: list[str] = []
@@ -547,9 +576,11 @@ class Engine:
         task.snapshot, task.labels = None, {}
         if task.agent["permissions"].get("readScreen"):
             mine = task.window.handle if task.window else 0
-            windows = [w for w in await self.in_background(self.desktop.windows)
+            everything = await self.in_background(self.desktop.windows)
+            windows = [w for w in everything
                        if w.handle != mine and not self._private(w.handle, task) and not self._users(w.handle, task)]
             lines.append("<screen>")
+            lines += self._who_is_here(task, everything)
             owners = [self._owner(w.handle, task) for w in windows]
             names = [f"w{i}={w.title[:70]!r} ({w.process}{f', in use by {o.name}: focus it to work it out together' if o else ''})"
                      for i, (w, o) in enumerate(zip(windows, owners), 1)]
@@ -558,6 +589,8 @@ class Engine:
                 try:
                     task.snapshot = await self._on_ui(self.desktop.snapshot, task.window.handle, task.id)
                     task.window = task.snapshot.window
+                    if any(_takes_much_text(e) and (task.window.handle, _plain(e.value)) in task.seen_from_others for e in task.snapshot.elements):
+                        task.shared.add(task.window.handle)  # the teammate may have finished, but its text stays
                     if task.window.handle in task.shared:
                         lines.append("Other agents write in this window too. Write only your own part: the app puts it below theirs and keeps theirs.")
                     lines.append(f"You are working in {task.window.title!r}. Elements:")
@@ -575,7 +608,7 @@ class Engine:
                     task.window = None
                     lines.append(f"Your window is not available: {exc}")
             else:
-                lines.append("You have no window yet. Only open or focus one if the task needs it; run_powershell does not.")
+                lines.append("You have no window yet. Only open or focus one if the task needs it; run_command does not.")
             lines.append("</screen>")
             task.windows = windows  # type: ignore[attr-defined]
         else:
@@ -583,6 +616,27 @@ class Engine:
             task.windows = []  # type: ignore[attr-defined]
         lines += ["", "What is the single next action? If the steps above already did everything the task asks, answer finish."]
         return "\n".join(lines), image
+
+    def _who_is_here(self, task: Task, windows: list[Window]) -> list[str]:
+        """What a person at a shared desk would notice: who works on what, and in which app the user is. Never what the user has open there."""
+        lines = []
+        for other in self.running():
+            if other is task:
+                continue
+            place = "no window yet"
+            if other.window:
+                own = other.window.handle in other.opened and other.window.handle not in task.shared
+                place = f"{'its own window' if own else repr(other.window.title[:70])} ({other.window.process})"
+            doing = {"paused": "paused", "waiting": "waiting for a window", "awaiting_approval": "waiting for the user"}.get(other.status, "working")
+            line = f"- {other.name}: {doing}, {place}"
+            # Small models would start to do the task of the other one.
+            if not providers.is_local(task.agent) and all(t.agent["permissions"].get("messageAgents", True) for t in (task, other)):
+                line += f". Its task, not yours: {other.text[:120]!r}"
+            lines.append(line)
+        users = self.desktop.user_window() if task.mode == "co_work" else 0
+        if process := next((w.process for w in windows if w.handle == users), ""):
+            lines.append(f"- The user: working in {process}. That window is theirs.")
+        return ["Who else is at this computer now:", *lines] if lines else []
 
     def _schema(self, task: Task) -> dict:
         actions = self._possible(task)
@@ -601,8 +655,8 @@ class Engine:
     def _sensible_apps(task: Task) -> list[str]:
         """For small local models, which wander off: the apps that the task names, or else all, but none twice."""
         text = task.text.lower()
-        named = [a for a in APPS if re.search(rf"\b{a}\b", text)]
-        if not named and ((re.search(r"\bpowershell\b", text) and not task.commands) or re.search(r"\b(?:switch|window)\b", text)):
+        named = named_apps(text)
+        if not named and ((re.search(r"\b(?:powershell|bash|shell command|this command)\b", text) and not task.commands) or re.search(r"\b(?:switch|window)\b", text)):
             return []
         open_now = {task.apps[w.handle] for w in getattr(task, "windows", []) if w.handle in task.apps}
         if task.window:
@@ -670,7 +724,9 @@ class Engine:
             _plain(element.value) == _plain(action.text) != "" or (shared and _plain(action.text) and task.last_text == _plain(action.text) in _plain(element.value))
         ):
             no_effect = "It already contains exactly this text. Do not write it again."
-        elif action.action == "run_powershell" and risk is not SAFE and action.target in task.commands:
+        elif action.action == "click" and element and self._disturbs_others(task, element.name):
+            no_effect = "Others use this window too, so it stays as it is. Go on without this."
+        elif action.action == "run_command" and risk is not SAFE and action.target in task.commands:
             no_effect = "This command already ran, see above. Do not run it again."
         if no_effect:
             self._add_step(task, action, SAFE, "completed", no_effect, element)
@@ -681,7 +737,8 @@ class Engine:
         self._point(task, element, guide=task.mode == "guide")
 
         guided = task.mode == "guide" and action.action in DESKTOP_ACTIONS
-        if guided or needs_approval(risk, self.store.data["policy"], task.agent["permissions"]):
+        allowed = risk.repeats and self._kind_of_step(task, risk) in task.allowed
+        if guided or (not allowed and needs_approval(risk, self.store.data["policy"], task.agent["permissions"])):
             step["status"] = task.status = "awaiting_approval"
             approved = await self._ask_user(task, action, step, risk, "guide" if guided else "risk")
             if not approved:
@@ -712,12 +769,14 @@ class Engine:
         borrow = task.mode == "control"
         while True:
             try:
+                if borrow and action.action in ("click", "write_text", "press_keys"):
+                    await self._users_pause()
                 step["result"] = await self._execute(task, action, borrow)
                 step["status"] = "completed"
             except NeedsInput as exc:
                 if task.may_borrow:
                     step["status"] = task.status = "awaiting_approval"
-                    borrow = await self._ask_user(task, action, step, Risk("none", str(exc)), "borrow")
+                    borrow = task.always_borrow or await self._ask_user(task, action, step, Risk("none", str(exc), repeats=True), "borrow")
                     task.may_borrow = borrow
                     if borrow:
                         step["status"], task.status = "active", "acting"
@@ -739,6 +798,26 @@ class Engine:
         self.on_change()
         return True
 
+    async def _users_pause(self) -> None:
+        """Wait for a pause in the user's typing. Not on the thread that all agents share, so the others work on meanwhile."""
+        deadline = time.monotonic() + PATIENCE
+        while await self._on_ui(self.desktop.idle_ms) < 800:
+            if time.monotonic() > deadline:
+                raise DesktopError("You are using the mouse or keyboard, so the agent did not take it.")
+            await asyncio.sleep(0.1)
+
+    @staticmethod
+    def _kind_of_step(task: Task, risk: Risk) -> tuple[str, str]:
+        return (task.window.process if task.window else "", risk.reason)
+
+    def _disturbs_others(self, task: Task, button: str) -> bool:
+        """Small models like to minimize or close windows. Only fine in their own window, or when the task asks for it."""
+        handle = task.window.handle if task.window else 0
+        button = button.lower()
+        return (
+            (button in ("minimize", "maximize", "restore") and handle not in task.opened - task.shared) or (button == "close" and handle in task.shared)
+        ) and button[:5] not in task.text.lower()
+
     def _element(self, task: Task, action: Action) -> Element | None:
         if action.action not in ("click", "write_text") or not task.snapshot:
             return None
@@ -752,6 +831,7 @@ class Engine:
             element_type=element.type if element else "",
             task_text=task.text,
             window_text=" ".join(e.name for e in task.snapshot.elements if e.type == "Text")[:4000] if task.snapshot else "",
+            system=self.desktop.system,
         )
         if risk is SAFE and action.action == "write_text" and element:
             existing = element.value.strip()
@@ -797,8 +877,8 @@ class Engine:
         if kind == "wait":
             await asyncio.sleep(1.5)
             return "Waited."
-        if kind == "run_powershell":
-            output = await self.in_background(self.desktop.run_powershell, action.target, task.id)
+        if kind == "run_command":
+            output = await self.in_background(self.desktop.run_command, action.target, task.id)
             task.commands.add(action.target)
             return output
         if task.window is None:
@@ -821,11 +901,37 @@ class Engine:
     def _point(self, task: Task, element: Element | None, guide: bool = False) -> None:
         rect = element.rect if element else (task.window.rect if task.window else None)
         if rect and rect[2] > rect[0]:
+            pointing = guide and element is not None
             behind = task.window.handle if task.window and not guide else 0
             if behind in task.shared:  # next to the cursors of the others, not on top of them
                 place = [t.id for t in self.running() if t.window and t.window.handle == behind].index(task.id)
                 rect = (rect[0] + 110 * place, rect[1], rect[2] + 110 * place, rect[3])
-            self.overlay.show(task.id, task.tag, task.agent["cursorColor"], rect, guide and element is not None, behind)
+            task.pointer = (rect, pointing, behind)
+            self._draw_pointer(task)
+
+    def _draw_pointer(self, task: Task) -> None:
+        rect, pointing, behind = task.pointer
+        shown = self.store.data["settings"]["showPointers"] and task.agent.get("showPointer", True)
+        if shown or pointing:  # in Guide mode the pointer is the answer itself
+            self.overlay.show(task.id, task.tag, task.agent["cursorColor"], rect, pointing, behind)
+        else:
+            self.overlay.hide(task.id)
+
+    def show_pointer(self, agent_id: str, shown: bool) -> None:
+        """Like "Show my pointer" in Google Slides, for one agent. It works on either way."""
+        agent = self.store.agent(agent_id)
+        if not agent:
+            raise EngineError("That agent does not exist.")
+        agent["showPointer"] = shown
+        self.store.save()
+        self.settings_changed()
+        self.on_change()
+
+    def settings_changed(self) -> None:
+        for task in self.running():
+            if task.pointer:
+                self._draw_pointer(task)
+        self._show_request()
 
     def _add_step(self, task: Task, action: Action, risk: Risk, status: str, result: str, element: Element | None = None) -> dict:
         step = {
@@ -854,27 +960,47 @@ class Engine:
             "id": new_id("ok"), "taskId": task.id, "agentId": task.agent["id"], "agentName": task.name,
             "color": task.agent["cursorColor"], "kind": kind, "title": step["title"], "detail": action.thought,
             "exact": exact, "window": task.window.title if task.window else "",
-            "riskCategory": risk.category, "reason": risk.reason, "review": None, "createdAt": now_iso(),
+            "riskCategory": risk.category, "reason": risk.reason, "canRemember": risk.repeats and kind != "guide", "review": None, "createdAt": now_iso(),
         }
         future = asyncio.get_running_loop().create_future()
         self.approvals[approval["id"]] = approval
         self._decisions[approval["id"]] = future
+        self._events = asyncio.get_running_loop()
+        self._show_request()
         self.on_change()
         reviewer = self.store.agent(self.store.data["routing"]["safetyReviewAgentId"])
         if kind == "risk" and reviewer and reviewer["id"] != task.agent["id"]:
             self._spawn(self._review(reviewer, task, approval))
         try:
-            return await future
+            approved, remember = await future
+            if approved and remember and approval["canRemember"]:
+                if kind == "borrow":
+                    task.always_borrow = True
+                else:
+                    task.allowed.add(self._kind_of_step(task, risk))
+            return approved
         finally:
             self.approvals.pop(approval["id"], None)
             self._decisions.pop(approval["id"], None)
+            self._show_request()
             self.on_change()
 
-    def decide(self, approval_id: str, approve: bool) -> None:
+    def _show_request(self) -> None:
+        """The oldest question as a small card on the screen, so the user can answer without going to the app."""
+        first = next(iter(self.approvals.values()), None) if self.store.data["settings"]["askOnScreen"] else None
+        self.overlay.ask(dict(first) if first else None, lambda *answer: self._events.call_soon_threadsafe(self._card_answered, *answer))
+
+    def _card_answered(self, approval_id: str, answer: str) -> None:
+        try:
+            self.decide(approval_id, answer != "no", answer == "always")
+        except EngineError:
+            pass  # answered in the app a moment earlier
+
+    def decide(self, approval_id: str, approve: bool, remember: bool = False) -> None:
         future = self._decisions.get(approval_id)
         if not future or future.done():
             raise EngineError("That request is no longer waiting.")
-        future.set_result(approve)
+        future.set_result((approve, remember))
 
     async def _review(self, reviewer: dict, task: Task, approval: dict) -> None:
         """A second model's opinion for the user. It can never approve anything itself."""
@@ -891,6 +1017,7 @@ class Engine:
             verdict, opinion = "unavailable", f"No review: {exc}"
         if approval["id"] in self.approvals:
             approval["review"] = {"agentName": reviewer["name"], "verdict": verdict, "opinion": opinion[:400]}
+            self._show_request()
             self.on_change()
 
     # -- working together -------------------------------------------------
@@ -1084,6 +1211,9 @@ class Engine:
             task.parts[key] = mine
         task.last_text = _plain(action.text)
         task.written |= {task.last_text, _plain(text)}
+        for other in self.running():
+            if other is not task:
+                other.seen_from_others.add((handle, _plain(text)))
         return result + (" The text of the other agents is still there." if text != action.text else "")
 
     # -- chats ------------------------------------------------------------
@@ -1168,7 +1298,7 @@ class Engine:
             reply = await self.ask(
                 agent,
                 f"You are {agent['name']} (@{handle_of(agent)}) in a group chat with the user and other AI agents "
-                "on one Windows PC. Speak only for yourself, in at most three short sentences. You have not done "
+                "on one PC. Speak only for yourself, in at most three short sentences. You have not done "
                 "anything on the PC in this chat, so never say that you did. If the user wants something done on the "
                 "PC and it suits you, put it in proposedTask; the user must approve it before it runs. "
                 "Do not offer work another agent already offered.",
@@ -1266,9 +1396,12 @@ def _value(element: Element) -> str:
 
 
 def given_command(text: str) -> str:
-    """The exact PowerShell command, if running it is the whole task."""
+    """The exact command, if running it is the whole task."""
     match = ONE_COMMAND.fullmatch(text)
-    return match[1] if match and not MORE_WORK.search(match[1]) else ""
+    if not match or MORE_WORK.search(match[1]):
+        return ""
+    first = match[1].split()[0]  # a cmdlet such as Get-Date or an installed program, and not "delete my old notes"
+    return match[1] if re.fullmatch(r"[a-z]+-[a-z]+", first, re.I) or shutil.which(first) else ""
 
 
 def finished_question(task: str, did: list[str], window: str, shown: list[str]) -> str:
@@ -1293,7 +1426,7 @@ def in_plain_words(action: Action, element: Element | None, task: Task) -> str:
         "click": f"Clicked {name}.",
         "write_text": f"Wrote this text into {name}: {action.text[:600]!r}",
         "press_keys": f"Pressed {action.target}.",
-        "run_powershell": f"Ran this PowerShell command, and it finished: {action.target}",
+        "run_command": f"Ran this command, and it finished: {action.target}",
     }.get(action.action, action.action)
 
 
@@ -1307,7 +1440,7 @@ def step_title(action: Action, element: Element | None) -> str:
         "click": f"Click{kind}{where}",
         "write_text": f"Write {len(action.text)} characters into{kind or ' field'}{where}",
         "press_keys": f"Press {action.target}",
-        "run_powershell": f"Run PowerShell: {action.target[:90]}",
+        "run_command": f"Run a command: {action.target[:90]}",
         "message_agent": f"Message {action.target}",
         "wait": "Wait",
     }.get(action.action, action.action)

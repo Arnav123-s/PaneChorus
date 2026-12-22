@@ -19,13 +19,26 @@ RISK_POLICY_KEYS = {
     "system_config": "confirmSystemConfig",
 }
 
-BROWSERS = {"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe"}
-TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "conhost.exe", "openconsole.exe"}
-SETTINGS = {"systemsettings.exe", "control.exe", "mmc.exe", "regedit.exe"}
-MAIL_AND_CHAT = {"outlook.exe", "olk.exe", "teams.exe", "ms-teams.exe", "slack.exe", "discord.exe", "whatsapp.exe"}
+# Windows programs end in .exe, the others are Linux programs.
+BROWSERS = {
+    "msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe",
+    "firefox", "firefox-bin", "firefox-esr", "chrome", "chromium", "chromium-browser", "brave", "msedge", "opera", "vivaldi-bin", "epiphany",
+}
+TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "conhost.exe", "openconsole.exe"} | {
+    "gnome-terminal-server", "gnome-terminal", "gnome-console", "kgx", "ptyxis", "konsole", "yakuake", "xterm", "uxterm", "urxvt", "rxvt", "xfce4-terminal",
+    "mate-terminal", "lxterminal", "qterminal", "tilix", "terminator", "kitty", "alacritty", "foot", "wezterm-gui", "ghostty", "st",
+}
+SETTINGS = {"systemsettings.exe", "control.exe", "mmc.exe", "regedit.exe"} | {
+    "gnome-control-center", "gnome-tweaks", "systemsettings", "cinnamon-settings", "cinnamon-settings.py", "xfce4-settings-manager", "mate-control-center",
+    "dconf-editor", "gnome-software", "plasma-discover", "synaptic", "update-manager",
+}
+FILE_MANAGERS = {"explorer.exe", "nautilus", "dolphin", "nemo", "thunar", "caja", "pcmanfm", "pcmanfm-qt"}
+MAIL_AND_CHAT = {"outlook.exe", "olk.exe", "teams.exe", "ms-teams.exe", "slack.exe", "discord.exe", "whatsapp.exe"} | {
+    "thunderbird", "thunderbird-bin", "evolution", "geary", "kmail", "slack", "discord", "telegram-desktop", "signal-desktop", "teams-for-linux", "element-desktop",
+}
 
 _DELETE = re.compile(
-    r"\b(delete|remove|erase|discard|empty recycle bin|don.?t save|overwrite|replace|clear all)\b", re.I
+    r"\b(delete|remove|erase|discard|empty (?:recycle bin|trash)|move to trash|trash|don.?t save|overwrite|replace|clear all)\b", re.I
 )
 _SEND = re.compile(
     r"\b(send|submit|post|publish|reply|share|upload|pay|buy|purchase|order|checkout|check out|sign in|log ?in|call)\b", re.I
@@ -44,6 +57,14 @@ _READ_ONLY = {
     "get-hotfix", "get-location", "get-computerinfo", "test-path", "measure-object",
     "sort-object", "select-object", "format-table", "format-list", "out-string",
 }
+# The same for Linux: each command with the only kinds of arguments that cannot change, run or print anything else.
+_FLAGS, _PATH = r"-[A-Za-z0-9]+", r"[\w.~/][\w./~ -]*"
+_READ_ONLY_BASH = {
+    "date": r"-u|-R|-I|\+[%\w:./-]+", "ls": rf"{_FLAGS}|{_PATH}", "df": rf"{_FLAGS}|{_PATH}", "du": rf"-[abcdhkmsx0-9]+|--max-depth=\d+|{_PATH}",
+    "free": _FLAGS, "uptime": _FLAGS, "uname": _FLAGS, "lscpu": "", "lsblk": "", "nproc": "", "pwd": "", "whoami": "", "id": "", "hostname": "",
+    "ps": r"-e|-A|-eo|(?:pid|ppid|user|comm|%cpu|%mem|rss|etime|stat|,)+|--sort=-?(?:%cpu|%mem|rss|pid)",  # not "e" or "args", which can print secrets
+}
+_FILTERS_BASH = {"head": r"-n|-?\d+|-n\d+", "tail": r"-n|-?\d+|-n\d+", "wc": r"-[lwcm]+", "sort": r"-[bdfghinMrRuV]*k?\d*(?:,\d+)?|\d+"}  # never a file
 _READ_ONLY_ENV = re.compile(r"\$env:(?:temp|userprofile)\b", re.I)
 
 
@@ -51,6 +72,7 @@ _READ_ONLY_ENV = re.compile(r"\$env:(?:temp|userprofile)\b", re.I)
 class Risk:
     category: str
     reason: str
+    repeats: bool = False  # the user may allow it for the rest of the task
 
 
 SAFE = Risk("none", "")
@@ -69,6 +91,18 @@ def is_read_only_powershell(command: str) -> bool:
         return False
     segments = [part.strip() for part in reduced.split("|")]
     return all(part and part.split()[0].lower() in _READ_ONLY for part in segments)
+
+
+def is_read_only_bash(command: str) -> bool:
+    """The same for Linux, just as strict."""
+    if not re.fullmatch(r"[\w .,:%+=|~/-]+", command):
+        return False
+    for place, part in enumerate(command.split("|")):
+        name, *arguments = part.split() or [""]
+        allowed = (_FILTERS_BASH if place else _READ_ONLY_BASH).get(name)
+        if allowed is None or not all(re.fullmatch(allowed, a) for a in arguments):
+            return False
+    return True
 
 
 def _by_words(text: str, verb: str) -> Risk:
@@ -90,6 +124,7 @@ def classify(
     element_type: str = "",
     task_text: str = "",
     window_text: str = "",
+    system: str = "windows",
 ) -> Risk:
     """Classify an action using what is actually on screen, not what the model says.
 
@@ -98,12 +133,12 @@ def classify(
     process = process.lower()
     name = element_name.strip()
 
-    if action.action == "run_powershell":
-        if is_read_only_powershell(action.target):
+    if action.action == "run_command":
+        if (is_read_only_powershell if system == "windows" else is_read_only_bash)(action.target):
             return SAFE
-        if re.search(r"\b(remove-item|rm|del|rmdir|rd|erase|clear-recyclebin|clear-content|format-volume)\b", action.target, re.I):
+        if re.search(r"\b(remove-item|rm|del|rmdir|rd|erase|clear-recyclebin|clear-content|format-volume|unlink|shred|truncate|mkfs\S*|dd)\b|\s-delete\b", action.target, re.I):
             return Risk("file_delete", "This command can delete files.")
-        return Risk("admin_shell", "This PowerShell command is not on the read-only list.")
+        return Risk("admin_shell", "This command is not on the read-only list.")
 
     if action.action == "open_url":
         host = (urlsplit(action.target).hostname or "").lower()
@@ -119,13 +154,13 @@ def classify(
             return Risk("admin_shell", "Types into a terminal window.")
         if "delete" in parts or "del" in parts:
             return Risk("file_delete", "Presses Delete.")
-        if "win" in parts or "f4" in parts:
-            return Risk("system_config", "Uses a Windows or close-window shortcut.")
+        if parts & {"win", "super", "f4"} or {"alt", "f2"} <= parts or ("alt" in parts and parts & {"ctrl", "control"}):
+            return Risk("system_config", "Uses a system or close-window shortcut.")
         if "enter" in parts or "return" in parts:
             if process in BROWSERS | MAIL_AND_CHAT:
                 return Risk("external_message", "Enter can submit a form or send a message here.")
-            if process == "explorer.exe":
-                return Risk("admin_shell", "Enter can open or run a file in Explorer.")
+            if process in FILE_MANAGERS:
+                return Risk("admin_shell", "Enter can open or run a file here.")
             return _by_words(window_text, "Confirms")
         if parts == {"alt", "y"}:
             return _by_words(window_text, "Confirms")
@@ -135,15 +170,15 @@ def classify(
         if process in TERMINALS:
             return Risk("admin_shell", "Types into a terminal window.")
         if process in SETTINGS:
-            return Risk("system_config", "Edits a Windows setting.")
+            return Risk("system_config", "Edits a system setting.", repeats=True)
         return SAFE
 
     if action.action == "click":
-        if process == "explorer.exe":
+        if process in FILE_MANAGERS:
             if element_type == "ListItem":
-                return Risk("admin_shell", f'Clicking "{name}" in Explorer can open or run it.')
+                return Risk("admin_shell", f'Clicking "{name}" here can open or run it.')
             if _CONFIRM.search(name) or re.match(r"format\b", name, re.I):
-                return Risk("admin_shell", f'Clicks "{name}" in a Windows dialog.')
+                return Risk("admin_shell", f'Clicks "{name}" in a system dialog.')
         if _RUN.search(name):
             return Risk("admin_shell", f'Clicks "{name}".')
         by_name = _by_words(name, "Clicks")
@@ -154,7 +189,7 @@ def classify(
             if by_dialog is not SAFE:
                 return by_dialog
         if process in SETTINGS and element_type not in ("ListItem", "TabItem", "TreeItem", "Text"):
-            return Risk("system_config", "Clicks a control in Windows settings.")
+            return Risk("system_config", "Clicks a control in the system settings.", repeats=True)
         return SAFE
 
     return SAFE

@@ -23,6 +23,7 @@ from panechorus.desktop import DesktopError, NeedsInput, PointerOverride
 from panechorus.desktop import windows as windows_module
 from panechorus.desktop.windows import WindowsDesktop
 from panechorus.engine import Engine
+from panechorus import card
 from panechorus.overlay import Overlay
 from panechorus.store import Store
 
@@ -106,13 +107,13 @@ def test_keys_reach_the_right_window(desktop, notepad):
 
 
 def test_powershell_output_errors_and_stop(desktop):
-    assert desktop.run_powershell("Write-Output 'héllo'", "t") == "héllo"
+    assert desktop.run_command("Write-Output 'héllo'", "t") == "héllo"
     with pytest.raises(DesktopError, match="exit code"):
-        desktop.run_powershell("exit 3", "t")
+        desktop.run_command("exit 3", "t")
     threading.Timer(1.5, desktop.kill_commands, ["t"]).start()
     started = time.monotonic()
     with pytest.raises(DesktopError):
-        desktop.run_powershell("Start-Sleep 30", "t")
+        desktop.run_command("Start-Sleep 30", "t")
     assert time.monotonic() - started < 15
 
 
@@ -160,6 +161,43 @@ def test_cursor_is_drawn_but_lets_clicks_through(desktop):
         pid = wintypes.DWORD()
         ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(under), ctypes.byref(pid))
         assert pid.value != os.getpid(), "the cursor blocks clicks"
+    finally:
+        overlay.close()
+
+
+REQUEST = {
+    "id": "ok-1", "agentName": "Tester", "color": "#BE123C", "kind": "borrow", "title": 'Click button "Save"', "exact": "",
+    "window": "Notes", "reason": "", "canRemember": True, "review": None,
+}
+
+
+def test_card_is_answered_without_taking_the_focus():
+    user32 = ctypes.windll.user32
+    overlay, answers = Overlay(), []
+    try:
+        front = user32.GetForegroundWindow()
+        overlay.ask(REQUEST, lambda *answer: answers.append(answer))
+        width, height = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+        scale = card.scale_for(height)
+        image, places = card.draw(REQUEST, scale)
+        left, top = width - image.width - 16, height - image.height - round(64 * scale)
+
+        def press(answer):
+            box = places[answer]
+            user32.SetCursorPos(left + (box[0] + box[2]) // 2, top + (box[1] + box[3]) // 2)
+            time.sleep(0.05)
+            user32.mouse_event(0x0002, 0, 0, 0, 0)
+            user32.mouse_event(0x0004, 0, 0, 0, 0)
+            time.sleep(0.3)
+
+        time.sleep(0.4)
+        press("yes")
+        assert answers == []  # it appeared under the mouse just now
+        time.sleep(1.2)
+        for answer in ("yes", "always", "no"):
+            press(answer)
+        assert answers == [("ok-1", "yes"), ("ok-1", "always"), ("ok-1", "no")]
+        assert user32.GetForegroundWindow() == front
     finally:
         overlay.close()
 
@@ -380,7 +418,7 @@ def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path
     host = os.path.basename(sys.executable).lower()
     monkeypatch.setitem(windows_module.APPS, "settings", ([sys.executable, "-c", ONE_WINDOW_APP], {host}))
     engine = Engine(Store(tmp_path / "home"), desktop, Overlay(), Script(
-        agent_a=[step("open_app", "settings"), *[step("run_powershell", f"Get-Date -Day {n}") for n in range(1, 8)]],
+        agent_a=[step("open_app", "settings"), *[step("run_command", f"Get-Date -Day {n}") for n in range(1, 8)]],
         agent_b=[step("open_app", "settings")],
     ))
     base = engine.store.agents[0]
@@ -419,7 +457,7 @@ def test_two_agents_write_in_the_same_document_together(desktop, notepad, tmp_pa
     desktop.windows = lambda: [desktop._window(notepad.handle)]  # so that its number is known
     desktop.user_window = lambda: 0
     engine.ask = Script(
-        agent_a=[step("focus_window", "w1"), step("write_text", element=1, text="from a"), *[step("run_powershell", f"Get-Date -Day {n}") for n in range(1, 6)]],
+        agent_a=[step("focus_window", "w1"), step("write_text", element=1, text="from a"), *[step("run_command", f"Get-Date -Day {n}") for n in range(1, 6)]],
         agent_b=[step("focus_window", "w1"), step("write_text", element=1, text="from b")],
     )
     base = engine.store.agents[0]

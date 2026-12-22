@@ -43,7 +43,7 @@ export default function App() {
           </h1>
           {connection === 'closed' && (
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-              Start PaneChorus on this PC and use the window it opens. An older window or a bookmark will not work, because the
+              Start PaneChorus on this computer and use the window it opens. An older window or a bookmark will not work, because the
               address changes on every start.
             </p>
           )}

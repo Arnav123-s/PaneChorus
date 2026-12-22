@@ -140,6 +140,8 @@ DEFAULT_STATE: dict[str, Any] = {
         "maxTokensPerTask": 200_000,
         "allowOtherApps": False,
         "maxAgentsAtOnce": 4,
+        "showPointers": True,
+        "askOnScreen": True,
     },
     "routing": {"visionAgentId": "", "terminalAgentId": "", "safetyReviewAgentId": ""},
     "chats": [{"id": "all", "name": "Everyone", "members": []}],  # no members means every agent

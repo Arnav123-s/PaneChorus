@@ -7,9 +7,14 @@ is acting; the user's own pointer is separate and stays theirs.
 from __future__ import annotations
 
 import functools
+import os
 import queue
 import sys
 import threading
+import time
+from typing import Callable
+
+from . import card
 
 
 @functools.cache
@@ -26,11 +31,22 @@ def _user32():
 class NullOverlay:
     def show(self, *_args, **_kwargs) -> None: ...
     def hide(self, *_args, **_kwargs) -> None: ...
+    def ask(self, *_args, **_kwargs) -> None: ...
     def close(self) -> None: ...
 
 
+def has_x11() -> bool:
+    return sys.platform.startswith("linux") and bool(os.environ.get("DISPLAY")) and os.environ.get("XDG_SESSION_TYPE") != "wayland"
+
+
 def create_overlay():
-    return Overlay() if sys.platform == "win32" else NullOverlay()
+    if sys.platform == "win32":
+        return Overlay()
+    if has_x11():
+        from .overlay_x11 import X11Overlay
+
+        return X11Overlay()
+    return NullOverlay()
 
 
 KEY = "#010203"  # drawn as transparent
@@ -49,6 +65,10 @@ class Overlay:
     def hide(self, agent_id: str) -> None:
         self._queue.put(("hide", agent_id))
 
+    def ask(self, request: dict | None, answer: Callable[[str, str], None]) -> None:
+        """Show this request as a small card, or none. ``answer`` gets its id and "no", "yes" or "always", on the overlay thread."""
+        self._queue.put(("ask", request, answer))
+
     def close(self) -> None:
         self._queue.put(("close",))
         self._thread.join(timeout=2)
@@ -63,19 +83,20 @@ class Overlay:
         self._root.title("PaneChorus overlay")
         self._cursors: dict[str, dict] = {}
         self._outlines: dict[str, object] = {}
+        self._card, self._asked = None, None
         self._ticks = 0
         self._root.after(15, self._tick)
         self._root.mainloop()
 
-    def _click_through(self, window) -> None:
+    def _never_active(self, window, click_through: bool = True) -> None:
         import ctypes
 
         window.update_idletasks()
         user32 = ctypes.windll.user32
         user32.GetParent.restype = ctypes.c_void_p
         handle = ctypes.c_void_p(user32.GetParent(ctypes.c_void_p(window.winfo_id())))
-        # LAYERED | TRANSPARENT | TOOLWINDOW | NOACTIVATE
-        style = user32.GetWindowLongW(handle, -20) | 0x80000 | 0x20 | 0x80 | 0x08000000
+        # TOOLWINDOW | NOACTIVATE, and LAYERED | TRANSPARENT to let clicks through
+        style = user32.GetWindowLongW(handle, -20) | 0x80 | 0x08000000 | (0x80000 | 0x20 if click_through else 0)
         user32.SetWindowLongW(handle, -20, style)
 
     def _window(self):
@@ -85,6 +106,42 @@ class Overlay:
         window.attributes("-transparentcolor", KEY)
         window.configure(bg=KEY)
         return window
+
+    def _show_card(self, request: dict | None, answer: Callable[[str, str], None]) -> None:
+        if request == self._asked:
+            return
+        if self._card:
+            self._card.destroy()
+        self._card, self._asked = None, request
+        if not request:
+            return
+        import base64
+        import io
+
+        screen = self._root.winfo_screenwidth(), self._root.winfo_screenheight()
+        scale = card.scale_for(screen[1])
+        image, places = card.draw(request, scale)
+        png = io.BytesIO()
+        image.save(png, "PNG")
+        window = self._card = self._tk.Toplevel(self._root)
+        window.withdraw()
+        window.overrideredirect(True)
+        window.attributes("-topmost", True)
+        picture = self._tk.PhotoImage(master=window, data=base64.b64encode(png.getvalue()))
+        label = self._tk.Label(window, image=picture, bd=0, highlightthickness=0, takefocus=0)
+        label.picture = picture  # Tk does not keep it alive itself
+        label.pack()
+        window.geometry(f"{image.width}x{image.height}+{screen[0] - image.width - 16}+{screen[1] - image.height - round(64 * scale)}")
+        self._never_active(window, click_through=False)
+        window.deiconify()
+        shown = time.monotonic()
+
+        def clicked(event) -> None:
+            chosen = card.answer_at(places, event.x, event.y)
+            if chosen and time.monotonic() - shown >= card.READY_AFTER:
+                answer(request["id"], chosen)
+
+        label.bind("<Button-1>", clicked)
 
     def _make_cursor(self, label: str, color: str) -> dict:
         window = self._window()
@@ -96,7 +153,7 @@ class Overlay:
         canvas.create_polygon(2, 2, 2, 28, 9, 22, 14, 32, 19, 30, 14, 20, 23, 20, fill=color, outline="white", width=2)
         canvas.configure(width=right + 12, height=bottom + 8)
         canvas.pack()
-        self._click_through(window)
+        self._never_active(window)
         return {"window": window, "label": label, "color": color, "x": None, "y": None, "to": (0, 0), "behind": 0, "seen": True}
 
     def _drop(self, agent_id: str) -> None:
@@ -116,6 +173,8 @@ class Overlay:
                     return
                 if command[0] == "hide":
                     self._drop(command[1])
+                elif command[0] == "ask":
+                    self._show_card(*command[1:])
                 else:
                     self._place(*command[1:])
         except queue.Empty:
@@ -170,5 +229,5 @@ class Overlay:
             canvas.create_rectangle(2, 2, width - 3, height - 3, outline=color, width=4)
             canvas.pack()
             frame.geometry(f"{width}x{height}+{left - 4}+{top - 4}")
-            self._click_through(frame)
+            self._never_active(frame)
             self._outlines[agent_id] = frame

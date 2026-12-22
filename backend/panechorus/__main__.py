@@ -1,4 +1,4 @@
-"""Start PaneChorus: ``python -m panechorus`` or ``PaneChorus.exe``."""
+"""Start PaneChorus: ``python -m panechorus`` or the packaged app."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -18,7 +19,7 @@ from aiohttp import web
 from . import mcp_bridge
 from .desktop import get_desktop
 from .engine import Engine
-from .overlay import create_overlay
+from .overlay import create_overlay, has_x11
 from .server import create_app
 from .store import Store
 
@@ -53,8 +54,29 @@ def listen_for_stop_key(stop) -> None:
             stop()
 
 
+def listen_for_stop_key_x11(stop) -> None:
+    from Xlib import XK, X, display
+
+    screen = display.Display()
+    failed = []
+    screen.set_error_handler(lambda error, _request: failed.append(error))
+    escape = screen.keysym_to_keycode(XK.string_to_keysym("Escape"))
+    for locks in (0, X.LockMask, X.Mod2Mask, X.LockMask | X.Mod2Mask):  # also with Caps Lock or Num Lock on
+        screen.screen().root.grab_key(escape, X.ControlMask | X.Mod1Mask | locks, False, X.GrabModeAsync, X.GrabModeAsync)
+    screen.sync()
+    if failed:
+        print("Note: Ctrl+Alt+Esc is taken by another app. Use the Stop all button.", flush=True)
+    while True:
+        if screen.next_event().type == X.KeyPress:
+            stop()
+
+
 def open_window(url: str) -> None:
-    """Show the UI as an app window in Edge, which every Windows 10/11 PC has."""
+    """Show the UI as an app window. Every Windows 10/11 PC has Edge; on Linux any browser of the Chrome family can do it."""
+    for name in ("google-chrome", "chromium", "chromium-browser", "brave-browser", "microsoft-edge") if sys.platform != "win32" else ():
+        if path := shutil.which(name):
+            subprocess.Popen([path, f"--app={url}", "--window-size=1320,900"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return
     for base in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
         edge = Path(os.environ.get(base, "")) / "Microsoft/Edge/Application/msedge.exe"
         if os.environ.get(base) and edge.exists():
@@ -82,6 +104,8 @@ def main() -> None:
         kernel32 = ctypes.WinDLL("kernel32")
         kernel32.GetCurrentProcess.restype = ctypes.c_void_p
         kernel32.SetPriorityClass(ctypes.c_void_p(kernel32.GetCurrentProcess()), 0x4000)
+    else:
+        os.nice(5)
     # A fresh secret on every start. PANECHORUS_TOKEN exists for development and tests.
     token = os.environ.pop("PANECHORUS_TOKEN", "") or secrets.token_urlsafe(32)
     url = f"http://127.0.0.1:{options.port}/#token={token}"
@@ -107,9 +131,9 @@ def main() -> None:
             json.dump({"port": options.port, "token": bridge_token}, file)
 
         loop = asyncio.get_running_loop()
-        if sys.platform == "win32":
-            stop = lambda: loop.call_soon_threadsafe(engine.stop_all)  # noqa: E731
-            threading.Thread(target=listen_for_stop_key, args=(stop,), daemon=True).start()
+        listen = listen_for_stop_key if sys.platform == "win32" else listen_for_stop_key_x11 if has_x11() else None
+        if listen:
+            threading.Thread(target=listen, args=(lambda: loop.call_soon_threadsafe(engine.stop_all),), daemon=True).start()
         if options.no_window:
             print(f"PaneChorus is running at http://127.0.0.1:{options.port}", flush=True)
             if options.dev:

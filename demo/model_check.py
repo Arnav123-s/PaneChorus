@@ -54,7 +54,7 @@ def said(*words: str):
 
 
 def ran(part: str):
-    return lambda desk, task: [c for c in desk.calls if c[0] == "run_powershell" and part in c[1]].__len__() == 1
+    return lambda desk, task: [c for c in desk.calls if c[0] == "run_command" and part in c[1]].__len__() == 1
 
 
 CASES = [

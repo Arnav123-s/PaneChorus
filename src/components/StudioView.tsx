@@ -1,8 +1,8 @@
-import { Check, ChevronDown, Lightbulb, Loader2, Mic, MicOff, Pause, Play, Square, Users, X } from 'lucide-react';
+import { Check, ChevronDown, Lightbulb, Loader2, Mic, MicOff, MousePointer2, MousePointerBan, Pause, Play, Square, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { fetchScreen, send, type Run } from '../api';
 import { isActive, MODE_LABELS, TASK_STATUS } from '../labels';
-import type { AgentTask, DesktopMode, StudioState } from '../types';
+import type { AgentProfile, AgentTask, DesktopMode, StudioState } from '../types';
 import { Avatar, Button, Card, IconButton, INPUT, Segmented } from './ui';
 
 const MODE_HINTS: Record<DesktopMode, string> = {
@@ -42,8 +42,8 @@ export function StudioView({ state, run, onOpenAgents }: { state: StudioState; r
 
   return (
     <div className="space-y-5">
-      {!state.desktopAvailable && (
-        <Notice>This computer is not running Windows, so agents cannot act on the desktop here. Group chat still works.</Notice>
+      {state.desktopNote && (
+        <Notice>{state.desktopNote}{!state.desktopAvailable && ' Group chat still works.'}</Notice>
       )}
       {ready.length === 0 && (
         <Notice>
@@ -81,7 +81,7 @@ export function StudioView({ state, run, onOpenAgents }: { state: StudioState; r
               aria-label="Task"
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="What should be done on this PC?"
+              placeholder="What should be done on this computer?"
               className={`${INPUT} !h-10 !text-sm sm:flex-1`}
             />
             <div className="flex gap-2">
@@ -168,7 +168,7 @@ export function StudioView({ state, run, onOpenAgents }: { state: StudioState; r
             </Card>
           ) : (
             tasks.map((task) => (
-              <TaskCard key={task.id} task={task} paused={state.agents.find((a) => a.id === task.agentId)?.paused === true} run={run} />
+              <TaskCard key={task.id} task={task} agent={state.agents.find((a) => a.id === task.agentId)} run={run} />
             ))
           )}
         </div>
@@ -185,7 +185,9 @@ function Notice({ children }: { children: React.ReactNode }) {
   );
 }
 
-function TaskCard({ task, paused, run }: { task: AgentTask; paused: boolean; run: Run }) {
+function TaskCard({ task, agent, run }: { task: AgentTask; agent?: AgentProfile; run: Run }) {
+  const paused = agent?.paused === true;
+  const pointer = agent?.showPointer !== false;
   const active = isActive(task);
   const [open, setOpen] = useState(true);
   const status = TASK_STATUS[task.status];
@@ -206,6 +208,12 @@ function TaskCard({ task, paused, run }: { task: AgentTask; paused: boolean; run
         </div>
         {active ? (
           <div className="flex">
+            <IconButton
+              label={pointer ? `Hide ${task.agentName}'s pointer` : `Show ${task.agentName}'s pointer`}
+              onClick={() => run(send('POST', `/agents/${task.agentId}/pointer`, { shown: !pointer }))}
+            >
+              {pointer ? <MousePointer2 className="h-3.5 w-3.5" /> : <MousePointerBan className="h-3.5 w-3.5" />}
+            </IconButton>
             <IconButton
               label={paused ? `Resume ${task.agentName}` : `Pause ${task.agentName}`}
               onClick={() => run(send('POST', `/agents/${task.agentId}/pause`, { paused: !paused }))}
@@ -303,14 +311,14 @@ function LiveScreen({ available }: { available: boolean }) {
   return (
     <Card
       title="Your screen, live"
-      hint="Stays on this PC. Agents get pictures only if you choose that under Safety & Usage."
+      hint="Stays on this computer. Agents get pictures only if you choose that under Safety & Usage."
       action={available && <Button onClick={() => setOn((v) => !v)}>{on ? 'Hide' : 'Show'}</Button>}
     >
       <div className="aspect-video rounded-lg bg-slate-100 dark:bg-slate-800 overflow-hidden grid place-items-center text-xs text-slate-500 dark:text-slate-400">
         {image && on ? (
-          <img src={image} alt="Live view of this PC's screen" className="h-full w-full object-contain" />
+          <img src={image} alt="Live view of this computer's screen" className="h-full w-full object-contain" />
         ) : (
-          note || (!available ? 'Available on Windows' : on ? 'Loading…' : 'Hidden')
+          note || (!available ? 'Not available here' : on ? 'Loading…' : 'Hidden')
         )}
       </div>
     </Card>

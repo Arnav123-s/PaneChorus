@@ -2,5 +2,7 @@ aiohttp>=3.10,<4
 anthropic>=2,<3
 keyring>=25,<26
 Pillow>=11
-mss>=10,<11 ; sys_platform == "win32"
+mss>=10,<11 ; sys_platform != "darwin"
 uiautomation>=2.0.29,<3 ; sys_platform == "win32"
+jeepney>=0.8,<1 ; sys_platform == "linux"
+python-xlib>=0.33,<1 ; sys_platform == "linux"

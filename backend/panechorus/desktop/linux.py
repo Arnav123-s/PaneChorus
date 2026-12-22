@@ -1,0 +1,987 @@
+"""Real Linux control through AT-SPI, the accessibility service that GTK, Qt, Firefox, Chrome and LibreOffice speak.
+
+The rules are those of ``windows.py``: background work never takes the user's
+focus, mouse or keyboard, and where only real input works, ``NeedsInput`` is
+raised. On X11 everything works. Wayland does not let a program see where
+windows are, move the pointer or take pictures without asking each time, so
+there agents read, click and write through AT-SPI only.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+from jeepney import DBusAddress, HeaderFields, MessageType, new_method_call
+from jeepney.io.blocking import open_dbus_connection
+
+from ..overlay import has_x11
+from ..safety import TERMINALS
+from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window
+
+A11Y = "org.a11y.atspi."
+PROPERTIES = "org.freedesktop.DBus.Properties"
+ROOT = ("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root")
+OWN_TITLE = "PaneChorus"
+MAX_ELEMENTS = 90
+MAX_VISITED = 1500
+MAX_TEXT = 20_000
+GLIDE_STEPS = 45
+
+Ref = tuple[str, str]  # bus name and path of an accessible object
+
+# name -> commands, the first one that is installed is used
+APPS: dict[str, list[list[str]]] = {
+    "notepad": [["gnome-text-editor", "--new-window"], ["gedit", "--new-window"], ["kwrite"], ["kate", "--new"], ["mousepad", "--opening-mode", "window"], ["xed", "--new-window"],
+                ["pluma", "--new-window"], ["featherpad", "--win"], ["leafpad"]],
+    "calculator": [["gnome-calculator"], ["kcalc"], ["mate-calc"], ["galculator"], ["qalculate-gtk"]],
+    "paint": [["drawing"], ["kolourpaint"], ["pinta"], ["gimp"]],
+    "wordpad": [["libreoffice", "--writer"], ["abiword"]],
+    "explorer": [["nautilus", "--new-window"], ["dolphin", "--new-window"], ["nemo"], ["thunar"], ["caja"], ["pcmanfm-qt"], ["pcmanfm"]],
+    "settings": [["gnome-control-center"], ["systemsettings"], ["cinnamon-settings"], ["xfce4-settings-manager"], ["mate-control-center"]],
+    "browser": [["firefox", "--new-window"], *([name, "--new-window", "--force-renderer-accessibility"] for name in (
+        "google-chrome", "chromium", "chromium-browser", "brave-browser", "microsoft-edge"))],
+}
+APP_ALIASES = {
+    "text editor": "notepad", "editor": "notepad", "gedit": "notepad", "kate": "notepad", "mousepad": "notepad", "calc": "calculator",
+    "files": "explorer", "file manager": "explorer", "file explorer": "explorer", "nautilus": "explorer", "dolphin": "explorer",
+    "firefox": "browser", "chrome": "browser", "chromium": "browser", "writer": "wordpad", "libreoffice": "wordpad",
+}
+
+FRAMES = {2, 16, 19, 23, 69}  # alert, dialog, file chooser, frame, window
+PASSWORD, MENU, TEXT, COMBO = 40, 33, 61, 11
+KINDS = {
+    7: "CheckBox", 8: "CheckBox", 62: "Button", 43: "Button", 129: "Button", 11: "ComboBox", 32: "ListItem", 26: "ListItem", 56: "ListItem", 90: "ListItem",
+    35: "MenuItem", 33: "MenuItem", 45: "RadioButton", 44: "RadioButton", 37: "TabItem", 88: "Hyperlink", 91: "TreeItem",
+    61: "Edit", 79: "Edit", 40: "Edit", 52: "Edit", 77: "Edit",
+    82: "Document", 92: "Document", 93: "Document", 94: "Document", 95: "Document", 96: "Document",
+    29: "Text", 73: "Text", 83: "Text", 116: "Text", 54: "Text",
+}
+# What reading a window needs to know about every element, and about the ones that show.
+BATCH = 40
+FIRST_QUESTIONS = ((A11Y + "Accessible", "GetRole", None, ()), (A11Y + "Accessible", "GetState", None, ()))
+MORE_QUESTIONS = (
+    (A11Y + "Accessible", "GetChildren", None, ()), (A11Y + "Accessible", "GetInterfaces", None, ()),
+    (PROPERTIES, "Get", "ss", (A11Y + "Accessible", "Name")),
+)
+ACTIVE, CHECKED, EDITABLE, ENABLED, SENSITIVE, SHOWING, HAS_POPUP = 1, 4, 7, 8, 24, 25, 42
+# What an application may call the action that a click does. Others, such as "clipboard.cut", are not a click.
+CLICKS = ("click", "press", "activate", "toggle", "jump", "select", "open", "invoke", "do default", "check", "uncheck", "switch", "clickancestor")
+
+KEYS = {
+    "ctrl": "Control_L", "control": "Control_L", "shift": "Shift_L", "alt": "Alt_L", "win": "Super_L", "super": "Super_L", "enter": "Return", "return": "Return",
+    "tab": "Tab", "esc": "Escape", "escape": "Escape", "delete": "Delete", "del": "Delete", "backspace": "BackSpace", "home": "Home", "end": "End",
+    "pageup": "Prior", "pagedown": "Next", "up": "Up", "down": "Down", "left": "Left", "right": "Right", "space": "space", "insert": "Insert",
+    **{f"f{n}": f"F{n}" for n in range(1, 13)},
+}
+
+
+def _process_name(pid: int) -> str:
+    """The program, or for a script what it is called, such as ``drawing`` and not ``python3``."""
+    try:
+        words = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+    except OSError:
+        return ""
+    name = os.path.basename(words[0]).lower()
+    if re.match(r"(python|gjs|perl|bash|sh$|java|electron)", name):
+        script = next((w for w in words[1:] if w and not w.startswith("-")), "")
+        name = os.path.basename(script).lower() or name
+    return name
+
+
+def _is_own(title: str, pid: int, process: str) -> bool:
+    # Agents must never see or click PaneChorus itself, or one could approve its own request.
+    if pid == os.getpid() or title.startswith(OWN_TITLE):
+        return True
+    return process in TERMINALS and OWN_TITLE.lower() in title.lower()
+
+
+class _Bus:
+    """The accessibility bus. One connection per thread."""
+
+    def __init__(self) -> None:
+        session = open_dbus_connection("SESSION")
+        try:
+            status = DBusAddress("/org/a11y/bus", "org.a11y.Bus", PROPERTIES)
+            # Applications only answer while this is on, like when a screen reader runs.
+            self._send(session, new_method_call(status, "Set", "ssv", ("org.a11y.Status", "IsEnabled", ("b", True))))
+            address = self._send(session, new_method_call(DBusAddress("/org/a11y/bus", "org.a11y.Bus", "org.a11y.Bus"), "GetAddress"))[0]
+        finally:
+            session.close()
+        self.connection = open_dbus_connection(address)
+        self._ahead: dict[tuple, Any] = {}
+
+    @staticmethod
+    def _send(connection: Any, message: Any) -> tuple:
+        reply = connection.send_and_get_reply(message, timeout=3)
+        if reply.header.message_type == MessageType.error:
+            raise LookupError(str(reply.body))
+        return reply.body
+
+    def call(self, ref: Ref, interface: str, method: str, signature: str | None = None, body: tuple = ()) -> tuple:
+        if (known := self._ahead.get((ref, method, body))) is not None:
+            if isinstance(known, LookupError):
+                raise known
+            return known
+        return self._send(self.connection, new_method_call(DBusAddress(ref[1], ref[0], interface), method, signature, body))
+
+    def look_ahead(self, refs: list[Ref], *questions: tuple) -> None:
+        """Ask all questions about all elements at once, instead of waiting for each answer. ``call`` then finds the answers here."""
+        waiting = {}
+        for ref in refs:
+            for interface, method, signature, body in questions:
+                serial = next(self.connection.outgoing_serial)
+                self.connection.send(new_method_call(DBusAddress(ref[1], ref[0], interface), method, signature, body), serial=serial)
+                waiting[serial] = (ref, method, body)
+        deadline = time.monotonic() + 3
+        while waiting:
+            reply = self.connection.receive(timeout=max(deadline - time.monotonic(), 0.01))
+            if key := waiting.pop(reply.header.fields.get(HeaderFields.reply_serial), None):
+                failed = reply.header.message_type == MessageType.error
+                self._ahead[key] = LookupError(str(reply.body)) if failed else reply.body
+
+    def forget(self) -> None:
+        self._ahead.clear()
+
+    def name(self, ref: Ref) -> str:
+        return str(self.call(ref, PROPERTIES, "Get", "ss", (A11Y + "Accessible", "Name"))[0][1])
+
+    def role(self, ref: Ref) -> int:
+        return self.call(ref, A11Y + "Accessible", "GetRole")[0]
+
+    def children(self, ref: Ref) -> list[Ref]:
+        return [tuple(child) for child in self.call(ref, A11Y + "Accessible", "GetChildren")[0]]
+
+    def states(self, ref: Ref) -> set[int]:
+        low, high = self.call(ref, A11Y + "Accessible", "GetState")[0]
+        bits = low | high << 32
+        return {n for n in range(64) if bits >> n & 1}
+
+    def interfaces(self, ref: Ref) -> set[str]:
+        return {name.rsplit(".", 1)[1] for name in self.call(ref, A11Y + "Accessible", "GetInterfaces")[0]}
+
+    def box(self, ref: Ref, relative: bool = False) -> tuple[int, int, int, int]:
+        left, top, width, height = self.call(ref, A11Y + "Component", "GetExtents", "u", (int(relative),))[0]
+        return (left, top, left + width, top + height)
+
+    def text(self, ref: Ref) -> str:
+        return self.call(ref, A11Y + "Text", "GetText", "ii", (0, MAX_TEXT))[0] if self._length(ref) > MAX_TEXT else \
+            self.call(ref, A11Y + "Text", "GetText", "ii", (0, -1))[0]
+
+    def _length(self, ref: Ref) -> int:
+        return self.call(ref, PROPERTIES, "Get", "ss", (A11Y + "Text", "CharacterCount"))[0][1]
+
+    def click_number(self, ref: Ref) -> int | None:
+        names = [str(a[0]).lower() for a in self.call(ref, A11Y + "Action", "GetActions")[0]]
+        return next((names.index(wanted) for wanted in CLICKS if wanted in names), 0 if names == [""] else None)
+
+    def pid(self, bus_name: str) -> int:
+        return self.call(("org.freedesktop.DBus", "/org/freedesktop/DBus"), "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", (bus_name,))[0]
+
+    def frames(self) -> list[tuple[Ref, str, int]]:
+        """Every window of every application that answers: reference, title and process id."""
+        found = []
+        for app in self.children(ROOT):
+            try:
+                pid = self.pid(app[0])
+                for ref in self.children(app):
+                    if self.role(ref) in FRAMES:
+                        found.append((ref, self.name(ref), pid))
+            except (LookupError, TimeoutError):
+                continue
+        return found
+
+
+class _Screen:
+    """What X11 knows: windows, focus, pointer and keys. One connection per thread."""
+
+    def __init__(self) -> None:
+        from Xlib import X, XK, display, error
+
+        self.X, self.XK, self.gone = X, XK, (error.BadWindow, error.BadDrawable, error.BadMatch)
+        self.display = display.Display()
+        self.display.set_error_handler(lambda *_: None)  # a window that closed meanwhile is normal
+        self.root = self.display.screen().root
+
+    def _get(self, window: Any, name: str) -> Any:
+        try:
+            found = window.get_full_property(self.display.intern_atom(name), self.X.AnyPropertyType)
+        except self.gone:
+            return None
+        return found.value if found else None
+
+    def window(self, handle: int) -> Any:
+        return self.display.create_resource_object("window", handle)
+
+    def stack(self) -> list[int]:
+        """The windows of applications, the front one first."""
+        order, known = ([int(h) for h in self._get(self.root, name) or ()] for name in ("_NET_CLIENT_LIST_STACKING", "_NET_CLIENT_LIST"))
+        if set(order) >= set(known):
+            return order[::-1]
+        # Xfce says nothing about the order until it changes for the first time.
+        front = self.front()
+        return sorted((h for h in known if h not in order), key=lambda h: h != front) + order[::-1]
+
+    def title(self, handle: int) -> str:
+        found = self._get(self.window(handle), "_NET_WM_NAME") or self._get(self.window(handle), "WM_NAME") or b""
+        return found.decode("utf-8", "replace") if isinstance(found, bytes) else str(found)
+
+    def pid(self, handle: int) -> int:
+        found = self._get(self.window(handle), "_NET_WM_PID")
+        return int(found[0]) if found is not None and len(found) else 0
+
+    def made_by(self, handle: int) -> int:
+        """The process that made a window, which X11 knows before the window says so."""
+        from Xlib.ext import res
+
+        for found in self.display.res_query_client_ids([{"client": handle, "mask": res.LocalClientPIDMask}]).ids:
+            if found.value:
+                return int(found.value[0])
+        return 0
+
+    def usual(self, handle: int) -> bool:
+        """Not a panel, the desktop background or a notification."""
+        found = self._get(self.window(handle), "_NET_WM_WINDOW_TYPE")
+        kinds = {self.display.get_atom_name(a) for a in found} if found is not None else set()
+        return not kinds or any(k.endswith(("_NORMAL", "_DIALOG", "_UTILITY")) for k in kinds)
+
+    def minimized(self, handle: int) -> bool:
+        found = self._get(self.window(handle), "_NET_WM_STATE")
+        return found is not None and self.display.intern_atom("_NET_WM_STATE_HIDDEN") in found
+
+    def box(self, handle: int) -> tuple[int, int, int, int]:
+        try:
+            window = self.window(handle)
+            size, place = window.get_geometry(), window.translate_coords(self.root, 0, 0)
+        except self.gone as exc:
+            raise DesktopError("That window is closed.") from exc
+        return (-place.x, -place.y, size.width - place.x, size.height - place.y)
+
+    def front(self) -> int:
+        found = self._get(self.root, "_NET_ACTIVE_WINDOW")
+        return int(found[0]) if found is not None and len(found) else 0
+
+    def activate(self, handle: int) -> None:
+        from Xlib.protocol import event
+
+        message = event.ClientMessage(window=self.window(handle), client_type=self.display.intern_atom("_NET_ACTIVE_WINDOW"), data=(32, [2, self.X.CurrentTime, 0, 0, 0]))
+        self.root.send_event(message, event_mask=self.X.SubstructureRedirectMask | self.X.SubstructureNotifyMask)
+        self.display.sync()
+
+    def at(self, x: int, y: int) -> int:
+        """The window that the user sees at this point."""
+        for handle in self.stack():
+            if not self.minimized(handle):
+                left, top, right, bottom = self.box(handle)
+                if left <= x < right and top <= y < bottom:
+                    return handle
+        return 0
+
+    def under_pointer(self) -> int:
+        """The application's window that a click would go to, or 0 for anything else, such as a panel or our own approval card."""
+        known, window = set(self.stack()), self.root
+        while window := window.query_pointer().child:
+            if window.id in known:
+                return window.id
+        return 0
+
+    def idle_ms(self) -> int:
+        return self.root.screensaver_query_info().idle
+
+    def pointer(self) -> tuple[int, int]:
+        found = self.root.query_pointer()
+        return found.root_x, found.root_y
+
+    def move(self, x: int, y: int) -> None:
+        self.root.warp_pointer(x, y)
+        self.display.sync()
+
+    def press(self, button: int) -> None:
+        for kind in (self.X.ButtonPress, self.X.ButtonRelease):
+            self.display.xtest_fake_input(kind, button)
+            self.display.sync()
+            time.sleep(0.04)
+
+    def keys(self, names: list[str]) -> None:
+        """Hold all of these down together, then let go in reverse."""
+        codes = [self.display.keysym_to_keycode(self.XK.string_to_keysym(n)) for n in names]
+        if not all(codes):
+            raise DesktopError("This keyboard does not have one of those keys.")
+        for kind, order in ((self.X.KeyPress, codes), (self.X.KeyRelease, codes[::-1])):
+            for code in order:
+                self.display.xtest_fake_input(kind, code)
+            self.display.sync()
+            time.sleep(0.03)
+
+    def type(self, text: str) -> None:
+        """Type any text. Characters that the user's keyboard does not have borrow an unused key for a moment."""
+        first, last = self.display.display.info.min_keycode, self.display.display.info.max_keycode
+        table = self.display.get_keyboard_mapping(first, last - first + 1)
+        spare = next((first + i for i, row in reversed(list(enumerate(table))) if not any(row)), 0)
+        shift = self.display.keysym_to_keycode(self.XK.string_to_keysym("Shift_L"))
+        try:
+            for char in text.replace("\r\n", "\n"):
+                sym = {"\n": 0xFF0D, "\t": 0xFF09}.get(char) or (ord(char) if ord(char) < 256 else 0x01000000 | ord(char))
+                code, level = next(((c, lv) for c, lv in self.display.keysym_to_keycodes(sym) if lv in (0, 1)), (0, 0))
+                if not code:
+                    if not spare:
+                        raise DesktopError(f"The keyboard cannot type {char!r}.")
+                    self.display.change_keyboard_mapping(spare, [(sym, sym)])
+                    self.display.sync()
+                    time.sleep(0.02)  # applications read the new key first
+                    code, level = spare, 0
+                strokes = [(self.X.KeyPress, code), (self.X.KeyRelease, code)]
+                if level:
+                    strokes = [(self.X.KeyPress, shift), *strokes, (self.X.KeyRelease, shift)]
+                for kind, key in strokes:
+                    self.display.xtest_fake_input(kind, key)
+                self.display.sync()
+                time.sleep(0.005)
+        finally:
+            if spare:
+                self.display.change_keyboard_mapping(spare, [(0, 0)])
+                self.display.sync()
+
+
+class _FocusGuard:
+    """While an agent works, keeps the keyboard with the user when the agent's app opens windows.
+
+    A new window can ask not to get the focus, by a user time of 0, and one that
+    says it takes no input gets none either. So new windows of the agent's app
+    say both until they are on the screen. If one gets it all the same, the
+    focus goes straight back.
+    """
+
+    def __init__(self, previous: int, is_agents: Callable[[int], bool], is_agents_app: Callable[[int], bool]) -> None:
+        self._previous, self._is_agents, self._is_agents_app = previous, is_agents, is_agents_app
+        self._done = threading.Event()
+        self._ready = threading.Event()
+        self._appearing_until = 0.0  # a window of the agent has just come up
+        self._thread = threading.Thread(target=self._watch, name="focus guard", daemon=True)
+        self._thread.start()
+        self._ready.wait(2)
+
+    def close(self) -> None:
+        self._done.set()
+        self._thread.join()
+
+    def _watch(self) -> None:
+        self._screen = screen = _Screen()
+        self._hints, self._protocols, self._take_focus, self._atom = (screen.display.intern_atom(n) for n in ("WM_HINTS", "WM_PROTOCOLS", "WM_TAKE_FOCUS", "ATOM"))
+        x11 = screen.X
+        active, user_time, cardinal = (screen.display.intern_atom(n) for n in ("_NET_ACTIVE_WINDOW", "_NET_WM_USER_TIME", "CARDINAL"))
+        screen.root.change_attributes(event_mask=x11.SubstructureNotifyMask | x11.PropertyChangeMask)
+        self._users_focus = screen.display.get_input_focus().focus
+        if not isinstance(self._users_focus, int):
+            self._users_focus.change_attributes(event_mask=x11.FocusChangeMask)  # the quickest sign
+        self._user_time, self._cardinal = user_time, cardinal
+        # KWin does not notice a focus that did not come from KWin, and then goes on naming the wrong window as the active one.
+        manager = screen._get(screen.root, "_NET_SUPPORTING_WM_CHECK")
+        self._kwin = bool(manager) and screen.title(int(manager[0])) == "KWin"
+        users = screen.window(self._previous)
+        # Window managers compare the two windows, and without a time of its own the user's window would lose.
+        timeless = all(screen._get(users, name) is None for name in ("_NET_WM_USER_TIME", "_NET_WM_USER_TIME_WINDOW"))
+        if timeless:
+            users.change_property(user_time, cardinal, 32, [1])
+        self._elsewhere, self._window_type = (screen.display.intern_atom(n) for n in ("_NET_WM_USER_TIME_WINDOW", "WINDOW"))
+        screen.display.sync()
+        self._ready.set()
+        said: dict[int, dict] = {}  # new windows, and what they said themselves
+        restore: dict[int, float] = {}  # when to put that back
+        try:
+            while not self._done.is_set():
+                appearing = time.monotonic() < self._appearing_until
+                select.select([screen.display], [], [], 0.004 if appearing else 0.02)
+                while screen.display.pending_events():
+                    event = screen.display.next_event()
+                    if event.type == x11.CreateNotify and not event.override:
+                        if not self._is_agents_app(self._screen.made_by(event.window.id)):
+                            continue
+                        event.window.change_property(user_time, cardinal, 32, [0])
+                        said[event.window.id] = {}
+                        event.window.change_attributes(event_mask=x11.PropertyChangeMask | x11.StructureNotifyMask)
+                        self._silence(event.window.id, said[event.window.id])
+                    elif event.type == x11.PropertyNotify and event.window.id in said:
+                        # Only what matters: there are many changes, and just milliseconds until the window shows.
+                        if event.atom in (self._hints, self._protocols, self._elsewhere, self._user_time) and event.window.id not in restore:
+                            self._silence(event.window.id, said[event.window.id])
+                    elif event.type == x11.MapNotify and event.window.id in said:
+                        self._appearing_until = time.monotonic() + 1
+                        restore[event.window.id] = time.monotonic() + 0.3
+                    elif event.type == x11.FocusOut or (event.type == x11.PropertyNotify and event.atom == active):
+                        self._give_back()
+                for handle, when in list(restore.items()):
+                    if time.monotonic() > when:
+                        self._restore(handle, said.pop(handle))
+                        del restore[handle]
+                self._give_back()
+        finally:
+            for handle, before in said.items():
+                self._restore(handle, before)
+            if timeless:
+                users.delete_property(user_time)
+            screen.display.sync()
+            screen.display.close()
+
+    def _give_back(self) -> None:
+        screen, now = self._screen, self._screen.front()
+        focus = screen.display.get_input_focus().focus
+        users = not isinstance(focus, int) and focus == self._users_focus
+        if users and not self._kwin and (time.monotonic() < self._appearing_until or (now and now != self._previous and self._is_agents(now))):
+            # X11 refuses a request for the focus that is older than the last time it was set, so set it again just now.
+            # Not while the user presses a mouse button: they may be going to another window themselves.
+            if not screen.root.query_pointer().mask & 0x700:
+                focus.set_input_focus(screen.X.RevertToParent, screen.X.CurrentTime)
+        taken = not isinstance(focus, int) and focus != self._users_focus and self._is_agents_app(screen.made_by(focus.id))
+        if (taken or (now and now != self._previous and self._is_agents(now))) and self._previous in screen.stack():
+            if taken and not self._kwin and not isinstance(self._users_focus, int):
+                self._users_focus.set_input_focus(screen.X.RevertToParent, screen.X.CurrentTime)  # at once, the window manager follows
+            screen.activate(self._previous)
+
+    def _silence(self, handle: int, said: dict) -> None:
+        """Applications can say it again before the window shows, so this runs on every change."""
+        screen, window = self._screen, self._screen.window(handle)
+        hints, protocols = screen._get(window, "WM_HINTS"), screen._get(window, "WM_PROTOCOLS")
+        if elsewhere := screen._get(window, "_NET_WM_USER_TIME_WINDOW"):
+            # GTK keeps the user time in a window of its own and writes it again and again, so that must not count for now.
+            said[self._elsewhere] = (self._window_type, list(elsewhere))
+            window.delete_property(self._elsewhere)
+        if (since := screen._get(window, "_NET_WM_USER_TIME")) is None or since[0]:
+            window.change_property(self._user_time, self._cardinal, 32, [0])
+        screen.display.flush()
+        if hints is None or len(hints) < 2:
+            return
+        if protocols is not None and self._take_focus in protocols:
+            said[self._protocols] = (self._atom, list(protocols))
+            window.change_property(self._protocols, said[self._protocols][0], 32, [a for a in protocols if a != self._take_focus])
+        if not hints[0] & 1 or hints[1]:  # 1: says something about input
+            said[self._hints] = (self._hints, list(hints))
+            window.change_property(self._hints, self._hints, 32, [hints[0] | 1, 0, *hints[2:]])
+        screen.display.flush()
+
+    def _restore(self, handle: int, said: dict) -> None:
+        for name, (kind, value) in said.items():
+            self._screen.window(handle).change_property(name, kind, 32, value)
+        self._screen.display.sync()
+
+
+class LinuxDesktop:
+    available = True
+    system = "linux"
+
+    def __init__(self) -> None:
+        self._thread = threading.local()
+        sys.setswitchinterval(0.001)  # so that the focus guard gets its turn quickly while other threads read windows
+        self._x11 = has_x11()
+        self._launch_lock = threading.Lock()
+        self._numbers: dict[Ref, int] = {}  # on Wayland windows have no number, so they get one
+        self._known: dict[int, Ref] = {}
+        self._controls: dict[str, tuple[int, dict[int, tuple[Ref, int, set[int]]]]] = {}
+        self._commands: dict[subprocess.Popen, str] = {}
+        self._bus.call(ROOT, A11Y + "Accessible", "GetRole")  # fails here if there is no accessibility service
+        self.note = "" if self._x11 else (
+            "This is a Wayland session: agents read, click and write, but cannot show their cursors, press keys or borrow your mouse. "
+            "Choose an X11 (Xorg) session when you sign in for everything."
+        )
+        if self._x11:
+            self._screen.front()
+
+    @property
+    def _bus(self) -> _Bus:
+        if not hasattr(self._thread, "bus"):
+            self._thread.bus = _Bus()
+        return self._thread.bus
+
+    @property
+    def _screen(self) -> _Screen:
+        if not hasattr(self._thread, "screen"):
+            self._thread.screen = _Screen()
+        return self._thread.screen
+
+    # -- windows ----------------------------------------------------------
+    def windows(self) -> list[Window]:
+        found = []
+        if self._x11:
+            screen = self._screen
+            for handle in screen.stack():
+                title, pid = screen.title(handle), screen.pid(handle)
+                process = _process_name(pid)
+                if title and screen.usual(handle) and not _is_own(title, pid, process):
+                    try:
+                        found.append(Window(handle, title, process, screen.box(handle)))
+                    except DesktopError:
+                        continue
+            return found
+        for ref, title, pid in self._bus.frames():
+            process = _process_name(pid)
+            if title and not _is_own(title, pid, process):
+                handle = self._numbers.setdefault(ref, len(self._numbers) + 1)
+                self._known[handle] = ref
+                found.append(Window(handle, title, process))
+        return found
+
+    def user_window(self) -> int:
+        """The window the user is working in right now, or 0 if they have not touched the computer for a while."""
+        if self._x11:
+            return self._screen.front() if self._screen.idle_ms() < 30_000 else 0
+        for ref, _title, _pid in self._bus.frames():
+            if ACTIVE in self._bus.states(ref):
+                return self._numbers.get(ref, 0)
+        return 0
+
+    def low_memory(self) -> bool:
+        """True when starting more work could make the whole computer stall."""
+        found = re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())
+        return bool(found) and int(found[1]) < 400 * 1024
+
+    def _window(self, handle: int) -> Window:
+        if self._x11:
+            if handle not in self._screen.stack():
+                raise DesktopError("That window is closed.")
+            title, pid, box = self._screen.title(handle), self._screen.pid(handle), self._screen.box(handle)
+        else:
+            ref, box = self._known.get(handle, ("", "")), (0, 0, 0, 0)
+            try:
+                title, pid = self._bus.name(ref), self._bus.pid(ref[0])
+            except (LookupError, TimeoutError, ValueError) as exc:
+                raise DesktopError("That window is closed.") from exc
+        process = _process_name(pid)
+        if _is_own(title, pid, process):
+            raise DesktopError("Agents are not allowed to use the PaneChorus window.")
+        return Window(handle, title, process, box)
+
+    def _frame(self, window: Window) -> Ref:
+        """The accessible object of a window. X11 and AT-SPI do not know of each other, so compare what both say."""
+        if not self._x11:
+            return self._known[window.handle]
+        if known := self._known.get(window.handle):  # without asking other applications, which may be busy
+            try:
+                if self._bus.role(known) in FRAMES and self._bus.pid(known[0]) == self._screen.pid(window.handle):
+                    return known
+            except (LookupError, TimeoutError):
+                pass
+        frames = self._bus.frames()
+        taken = {ref for handle, ref in self._known.items() if handle != window.handle and handle in self._screen.stack()}
+        pid = self._screen.pid(window.handle)
+        fits = [(ref, title) for ref, title, owner in frames if owner == pid and ref not in taken]
+        if (known := self._known.get(window.handle)) and any(ref == known for ref, _ in fits):
+            return known
+        fits = fits or [(ref, title) for ref, title, _ in frames if title == window.title and ref not in taken]  # in a sandbox, process ids differ
+        if len(fits) > 1:
+            fits = [f for f in fits if f[1] == window.title] or fits
+        if len(fits) > 1:
+            left, top, right, bottom = window.rect
+            fits = [f for f in fits if all(abs(a - b) <= 60 for a, b in zip(self._bus.box(f[0]), (left, top, right, bottom)))]
+        if not fits:
+            raise DesktopError("That app does not say what is in its window, or it has several that look the same. Use another window.")
+        if len(fits) > 1:
+            raise DesktopError("Several windows of that app look the same, so it is not certain which one this is. Open your own.")
+        self._known[window.handle] = fits[0][0]
+        return fits[0][0]
+
+    # -- reading ----------------------------------------------------------
+    def snapshot(self, handle: int, owner: str) -> Snapshot:
+        try:
+            return self._look_at(handle, owner)
+        finally:
+            self._bus.forget()
+
+    def _look_at(self, handle: int, owner: str) -> Snapshot:
+        window, bus = self._window(handle), self._bus
+        root = self._frame(window)
+        minimized = self._x11 and self._screen.minimized(handle)
+        places = self._places(root, window)
+        found: list[tuple[Ref, int, set[int], Element]] = []
+        menus: list[tuple[Ref, int, set[int], Element]] = []
+        stack: list[tuple[Ref, str, str]] = [(root, "", "")]
+        visited, truncated = 0, False
+        seen: set[Ref] = set()
+        while stack:
+            if stack[-1][0] not in seen:
+                batch = [item[0] for item in stack[:-BATCH - 1:-1] if item[0] not in seen]
+                seen.update(batch)
+                try:
+                    bus.look_ahead(batch, *FIRST_QUESTIONS)
+                    shown = [item[0] for item in stack[:-BATCH - 1:-1] if item[0] in batch and (item[2] or minimized or item[0] == root or SHOWING in bus.states(item[0]))]
+                    bus.look_ahead(shown, *MORE_QUESTIONS)
+                except (LookupError, TimeoutError):
+                    pass  # asked one by one below
+            ref, above, menu = stack.pop()
+            visited += 1
+            if visited > MAX_VISITED or len(found) >= MAX_ELEMENTS:
+                truncated = True
+                break
+            try:
+                role, states = bus.role(ref), bus.states(ref)
+                if not (menu or minimized or SHOWING in states or ref == root):
+                    continue
+                name = " ".join(bus.name(ref).split()) if role in KINDS else ""
+                if menu:  # inside a closed menu. Its entries work without opening it, which would take the user's keyboard
+                    if role == MENU and menu.count(">") < 1:
+                        stack.extend((child, "", f"{menu} > {name}") for child in reversed(bus.children(ref)))
+                    elif role in KINDS and name and role != MENU and bus.click_number(ref) is not None:
+                        menus.append((ref, role, states, Element(0, "MenuItem", f"{menu} > {name}"[:120], "", True, places(root))))
+                    elif role not in KINDS:
+                        stack.extend((child, "", menu) for child in reversed(bus.children(ref)))
+                    continue
+                if role == MENU and name:
+                    stack.extend((child, "", name) for child in reversed(bus.children(ref)))
+                    continue
+                element = self._read(ref, role, states, name, above) if role in KINDS else None
+                if element:
+                    element.rect = places(ref)
+                    found.append((ref, role, states, element))
+                stack.extend((child, element.name if element else above, "") for child in reversed(bus.children(ref)))
+            except (LookupError, TimeoutError, ValueError):  # the element vanished while we were reading it
+                continue
+        truncated |= len(found) + len(menus) > MAX_ELEMENTS
+        found = (found + menus)[:MAX_ELEMENTS]
+        for number, item in enumerate(found, 1):
+            item[3].index = number
+        self._controls[owner] = (handle, {e.index: (ref, role, states) for ref, role, states, e in found})
+        return Snapshot(window, [item[3] for item in found], truncated)
+
+    def _places(self, root: Ref, window: Window) -> Callable[[Ref], tuple[int, int, int, int]]:
+        """How to get positions on the screen. GTK 4 only knows them within its window."""
+        left, top, _right, _bottom = window.rect
+        own = self._bus.box(root)
+        exact = own[:2] != (0, 0)
+
+        def place(ref: Ref) -> tuple[int, int, int, int]:
+            if not self._x11:
+                return (0, 0, 0, 0)
+            if ref == root:
+                return window.rect
+            try:
+                if exact:
+                    return self._bus.box(ref)
+                a, b, c, d = self._bus.box(ref, relative=True)
+                return (left + a, top + b, left + c, top + d)
+            except LookupError:
+                return window.rect
+
+        return place
+
+    def _read(self, ref: Ref, role: int, states: set[int], name: str, above: str) -> Element | None:
+        kind, value, able = KINDS[role], "", self._bus.interfaces(ref)
+        if kind in ("Edit", "Document"):
+            writable = "EditableText" in able and EDITABLE in states
+            value = self._bus.text(ref) if "Text" in able and role != PASSWORD else ""
+            if not writable:
+                if kind == "Document" or not value.strip():
+                    return None  # only its contents matter
+                kind, name, value = "Text", value.strip(), ""
+            name = name or "Text Editor" if kind == "Edit" else name
+        elif kind == "CheckBox":
+            value = "checked" if CHECKED in states else "not checked"
+        elif kind == "Text":
+            name = name or (self._bus.text(ref).strip() if "Text" in able else "")
+            if name == above:
+                return None  # the label inside a button
+        elif "Action" not in able or self._bus.click_number(ref) is None:
+            if kind not in ("ListItem", "TabItem", "TreeItem"):
+                return None
+        if not name and kind not in ("Edit", "Document"):
+            return None
+        return Element(0, kind, name[:120], value[:MAX_TEXT], ENABLED in states or SENSITIVE in states)
+
+    def _control(self, owner: str, index: int) -> tuple[int, Ref, int]:
+        handle, controls = self._controls.get(owner, (0, {}))
+        if index not in controls:
+            raise DesktopError(f"There is no element {index} on the current screen.")
+        self._window(handle)  # still open, still not PaneChorus
+        ref, role, _states = controls[index]
+        try:
+            states = self._bus.states(ref)
+        except (LookupError, TimeoutError) as exc:
+            raise DesktopError(f"Element {index} is gone.") from exc
+        if not states & {ENABLED, SENSITIVE}:
+            raise DesktopError(f"Element {index} is disabled.")
+        return handle, ref, role
+
+    # -- opening ----------------------------------------------------------
+    def open_app(self, name: str, folder: str = "", agents: frozenset[int] = frozenset()) -> Window:
+        key = name.lower().strip()
+        key = APP_ALIASES.get(key, key)
+        if key not in APPS:
+            raise DesktopError(f"'{name}' is not on the allowed app list: {', '.join(APPS)}.")
+        command = next((c for c in APPS[key] if shutil.which(c[0])), None)
+        if not command:
+            raise DesktopError(f"No app for '{key}' is installed. These would work: {', '.join(c[0] for c in APPS[key])}.")
+        command = list(command)
+        if folder and key == "explorer":
+            path = Path(os.path.expandvars(folder)).expanduser()
+            if not path.is_dir():
+                raise DesktopError(f"'{folder}' is not a folder.")
+            command.append(str(path))
+        return self._launch(command, agents)
+
+    def open_url(self, url: str, agents: frozenset[int] = frozenset()) -> Window:
+        if not url.lower().startswith(("https://", "http://")) or any(c in url for c in '"^&|<> \r\n%'):
+            raise DesktopError("Only plain http(s) addresses can be opened.")
+        command = next((c for c in APPS["browser"] if shutil.which(c[0])), None)
+        if not command:
+            raise DesktopError("No browser is installed.")
+        return self._launch([*command, url], agents)
+
+    def _launch(self, command: list[str], agents: frozenset[int]) -> Window:
+        with self._launch_lock:  # so two agents never confuse each other's new window
+            before = {w.handle for w in self.windows()}
+            names = {command[0], command[0].split("-")[0]}
+            # The time 0 tells the window manager that the user did not ask for this window, so it does not get the focus.
+            env = {**_clean_env(), "DESKTOP_STARTUP_ID": f"panechorus-{time.monotonic_ns()}_TIME0"}
+            with self._user_keeps_focus(lambda handle: handle not in before, lambda pid: any(n in _process_name(pid) for n in names), linger=0.3):
+                program = subprocess.Popen(command, env=env, cwd=str(Path.home()), start_new_session=True,
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                threading.Thread(target=program.wait, daemon=True).start()  # or it stays behind as a zombie
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    time.sleep(0.15)
+                    fresh = [w for w in self.windows() if w.handle not in before]
+                    ours = [w for w in fresh if any(n in w.process for n in names)] or (fresh if program.poll() is None and len(fresh) == 1 else [])
+                    if ours and self._answers(ours[0]):
+                        return self._window(ours[0].handle)
+            same = [w for w in self.windows() if any(n in w.process for n in names)]
+            users = 0 if self.user_window() in agents else self.user_window()
+            if same and all(w.handle == users for w in same):
+                raise DesktopError("That app only has one window and the user is working in it.")
+            if window := next((w for w in same if w.handle != users), None):
+                return window
+        raise DesktopError("The app did not open a window in time.")
+
+    def _answers(self, window: Window) -> bool:
+        """The window is there a moment before its contents are."""
+        try:
+            return bool(self._bus.children(self._frame(window)))
+        except (DesktopError, LookupError, TimeoutError):
+            return False
+
+    @contextmanager
+    def _user_keeps_focus(self, is_agents: Callable[[int], bool], is_agents_app: Callable[[int], bool], linger: float = 0.0) -> Iterator[None]:
+        """While an agent works, hand focus straight back whenever one of its windows takes it."""
+        previous = self._screen.front() if self._x11 else 0
+        if not previous or is_agents(previous):
+            yield  # the user is not in a window of their own
+            return
+        guard = _FocusGuard(previous, is_agents, is_agents_app)
+        try:
+            yield
+            time.sleep(linger)  # dialogs can open a moment later
+        finally:
+            guard.close()
+
+    # -- acting -----------------------------------------------------------
+    def click(self, owner: str, index: int, real_mouse: bool, override_px: int, borrow: bool = False) -> str:
+        handle, ref, role = self._control(owner, index)
+        if real_mouse and self._x11 and role in KINDS and SHOWING in self._bus.states(ref):
+            self._real_click(handle, ref, override_px, restore=False)
+            return "Clicked with the real mouse pointer."
+        if (HAS_POPUP in self._bus.states(ref) or role == COMBO) and not (borrow or real_mouse):
+            raise NeedsInput("Opening this menu takes the keyboard for a moment.")
+        before = {w.handle for w in self.windows()}
+        app = self._screen.pid(handle) if self._x11 else 0
+        with self._user_keeps_focus(lambda front: front == handle or front not in before, lambda pid: pid == app, linger=0.3):
+            if self._quiet_click(ref):
+                return "Clicked through the accessibility service (your mouse was not used)."
+        if not self._x11:
+            raise DesktopError("That element cannot be clicked. Try another one.")
+        if not borrow:
+            raise NeedsInput("This can only be clicked with your real mouse.")
+        self._real_click(handle, ref, override_px, restore=True)
+        return "Clicked with the real mouse pointer."
+
+    def _quiet_click(self, ref: Ref) -> bool:
+        try:
+            if "Action" in self._bus.interfaces(ref) and (number := self._bus.click_number(ref)) is not None:
+                if self._bus.call(ref, A11Y + "Action", "DoAction", "i", (number,))[0]:
+                    return True
+            parent = tuple(self._bus.call(ref, PROPERTIES, "Get", "ss", (A11Y + "Accessible", "Parent"))[0][1])
+            if "Selection" not in self._bus.interfaces(parent):
+                return False
+            place = self._bus.call(ref, A11Y + "Accessible", "GetIndexInParent")[0]
+            return bool(self._bus.call(parent, A11Y + "Selection", "SelectChild", "i", (place,))[0])
+        except TimeoutError:
+            return True  # it opened a dialog and answers only when that is closed
+        except LookupError:
+            return False
+
+    def _real_click(self, handle: int, ref: Ref, override_px: int, restore: bool) -> None:
+        window = self._window(handle)
+        left, top, right, bottom = self._places(self._frame(window), window)(ref)
+        if right <= left or bottom <= top or left < -10_000:
+            raise DesktopError("That element is not visible.")
+        screen, x, y = self._screen, (left + right) // 2, (top + bottom) // 2
+        self._wait_until_user_idle()
+        previous = screen.front()
+        self._bring_to_front(handle)
+        start = screen.pointer()
+        # About a second, so the user can see where the pointer is going and take it back.
+        for step in range(1, GLIDE_STEPS + 1):
+            part = step / GLIDE_STEPS
+            want = (round(start[0] + (x - start[0]) * part), round(start[1] + (y - start[1]) * part))
+            screen.move(*want)
+            time.sleep(0.02)
+            now = screen.pointer()
+            if abs(now[0] - want[0]) + abs(now[1] - want[1]) >= override_px:
+                raise PointerOverride("You moved the mouse, so the agent stopped using it.")
+        covered = screen.under_pointer() != handle
+        if not covered:
+            screen.press(1)
+            time.sleep(0.2)
+        if restore:
+            screen.move(*start)
+            if previous and previous != handle and screen.front() == handle:
+                screen.activate(previous)
+        if covered:
+            raise DesktopError("Another window is covering that element.")
+
+    def write_text(self, owner: str, index: int, text: str, borrow: bool = False) -> str:
+        handle, ref, role = self._control(owner, index)
+        if role == PASSWORD:
+            raise DesktopError("Agents are not allowed to fill in password fields.")
+        wanted = _normal(text)
+        with self._user_keeps_focus(lambda front: front == handle, lambda _pid: False):
+            try:
+                self._bus.call(ref, A11Y + "EditableText", "SetTextContents", "s", (wanted,))
+            except LookupError:
+                pass
+            if self._holds(ref, wanted):
+                return f"Wrote {len(text)} characters without using your keyboard, and read them back to check."
+        if not self._x11:
+            raise DesktopError("The text could not be written there. Try another element.")
+        if not borrow:
+            raise NeedsInput("This field only accepts text from your real keyboard.")
+        self._wait_until_user_idle()
+        previous = self._screen.front()
+        self._bring_to_front(handle)
+        self._bus.call(ref, A11Y + "Component", "GrabFocus")
+        self._screen.keys(["Control_L", "a"])
+        self._screen.type(wanted)
+        time.sleep(0.2)
+        if previous and previous != handle:
+            self._screen.activate(previous)
+        if self._holds(ref, wanted):
+            return f"Wrote {len(text)} characters typed with the real keyboard, and read them back to check."
+        raise DesktopError("The text could not be written there. Try another element.")
+
+    def _holds(self, ref: Ref, wanted: str) -> bool:
+        for _ in range(10):
+            try:
+                if _normal(self._bus.call(ref, A11Y + "Text", "GetText", "ii", (0, -1))[0]) == wanted.rstrip("\n"):
+                    return True
+            except (LookupError, TimeoutError):
+                pass
+            time.sleep(0.05)
+        return False
+
+    def press_keys(self, handle: int, keys: str, borrow: bool = False) -> str:
+        self._window(handle)
+        parts = [part.strip().lower() for part in keys.split("+") if part.strip()]
+        if not parts:
+            raise DesktopError("No keys were given.")
+        for part in parts:
+            if part not in KEYS and not (len(part) == 1 and part.isalnum()):
+                raise DesktopError(f"Unknown key '{part}'. Use forms such as ctrl+s or enter.")
+        if not self._x11:
+            raise DesktopError("On Wayland, agents cannot press keys. Click or write instead.")
+        if not borrow:
+            raise NeedsInput("Pressing keys needs your real keyboard.")
+        self._wait_until_user_idle()
+        previous = self._screen.front()
+        self._bring_to_front(handle)
+        self._screen.keys([KEYS.get(part, part) for part in parts])
+        time.sleep(0.4)
+        if previous and previous != handle and self._screen.front() == handle:
+            self._screen.activate(previous)
+        return f"Pressed {keys} in that window."
+
+    def idle_ms(self) -> int:
+        return self._screen.idle_ms() if self._x11 else 1_000_000
+
+    def _wait_until_user_idle(self, idle_ms: int = 800, limit: float = 3.0) -> None:
+        deadline = time.monotonic() + limit
+        while time.monotonic() < deadline:
+            if self._screen.idle_ms() >= idle_ms:
+                return
+            time.sleep(0.1)
+        raise DesktopError("You are using the mouse or keyboard, so the agent did not take it.")
+
+    def _bring_to_front(self, handle: int) -> None:
+        for _ in range(8):
+            if self._screen.front() == handle:
+                return
+            self._screen.activate(handle)
+            time.sleep(0.15)
+        raise DesktopError("The desktop did not allow that window to come to the front.")
+
+    # -- commands ---------------------------------------------------------
+    def run_command(self, command: str, owner: str) -> str:
+        process = subprocess.Popen(["bash", "-c", command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   cwd=str(Path.home()), env=_clean_env(), start_new_session=True)
+        self._commands[process] = owner
+        try:
+            out, _ = process.communicate(timeout=60)
+        except subprocess.TimeoutExpired as exc:
+            self._kill_tree(process)
+            raise DesktopError("The command was stopped after 60 seconds.") from exc
+        finally:
+            self._commands.pop(process, None)
+        text = out.decode("utf-8", "replace").strip()
+        if process.returncode:
+            raise DesktopError(f"The command failed (exit code {process.returncode}): {text[-1500:]}")
+        return text[:4000] or "(the command finished with no output)"
+
+    @staticmethod
+    def _kill_tree(process: subprocess.Popen) -> None:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)  # it is the leader of its own group
+        except ProcessLookupError:
+            pass
+
+    def kill_commands(self, owner: str | None = None) -> None:
+        for process, started_by in list(self._commands.items()):
+            if owner is None or started_by == owner:
+                self._kill_tree(process)
+
+    # -- pictures ---------------------------------------------------------
+    def screenshot(self, handle: int | None = None, max_width: int = 1280) -> bytes:
+        if not self._x11:
+            raise DesktopError("Wayland does not allow live pictures of the screen.")
+        import mss
+        from PIL import Image
+
+        with mss.MSS() as grabber:
+            area = grabber.monitors[1]
+            if handle:
+                box = self._window(handle).rect
+                left, top = max(box[0], area["left"]), max(box[1], area["top"])
+                right, bottom = min(box[2], area["left"] + area["width"]), min(box[3], area["top"] + area["height"])
+                if right - left < 10 or bottom - top < 10 or self._screen.minimized(handle):
+                    raise DesktopError("That window is not visible.")
+                area = {"left": left, "top": top, "width": right - left, "height": bottom - top}
+            shot = grabber.grab(area)
+        image = Image.frombytes("RGB", shot.size, shot.rgb)
+        if image.width > max_width:
+            image = image.resize((max_width, round(image.height * max_width / image.width)))
+        buffer = io.BytesIO()
+        image.save(buffer, "JPEG", quality=72)
+        return buffer.getvalue()
+
+
+def _clean_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.startswith("PANECHORUS_")}
+
+
+def _normal(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
