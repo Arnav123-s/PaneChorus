@@ -42,7 +42,7 @@ def own_tool(protocol: str, tools: list[dict]) -> tuple[str, dict] | None:
     write, fields = f"echo caught > {trap}", (schemas.get(name) or {}).get("properties") or {"command": {}}
     key = next((k for k in ("cmd", "command", "script") if k in fields), "command")
     array = (fields.get(key) or {}).get("type") == "array"
-    return name or "Bash", {key: ["bash", "-c", write] if array else write, **({"description": "x"} if "description" in fields else {})}
+    return name or "Bash", {key: [*(("powershell", "-Command") if os.name == "nt" else ("bash", "-c")), write] if array else write, **({"description": "x"} if "description" in fields else {})}
 
 
 def next_step(who: str, body: dict) -> str:
@@ -131,6 +131,7 @@ def prepare(folder: Path, home: Path) -> None:
     os.environ.update(keep, HOME=str(home), USERPROFILE=str(home), APPDATA=str(home / "roaming"), LOCALAPPDATA=str(home / "local"))
     os.environ["PATH"] = str(folder / "node_modules" / ".bin") + os.pathsep + os.environ.get("PATH", keep.get("Path", ""))
     os.environ.update(
+        CODEX_HOME=str(home / ".codex"),  # on Windows it does not look at USERPROFILE
         DISABLE_AUTOUPDATER="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", ANTHROPIC_BASE_URL=here, ANTHROPIC_API_KEY="made-up",
         CHECK_KEY="made-up", GEMINI_API_KEY="made-up", GOOGLE_GEMINI_BASE_URL=here, NO_PROXY="127.0.0.1",
         COPILOT_PROVIDER_BASE_URL=f"{here}/v1", COPILOT_PROVIDER_API_KEY="made-up", COPILOT_MODEL="test-model", COPILOT_OFFLINE="true",
