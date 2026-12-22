@@ -361,7 +361,7 @@ class Demo:
         def holds(task: dict) -> bool:
             return "shared-notes" in task["window"]
 
-        self.give("Qwen", task)
+        self.give("Qwen", "Switch to the window with shared-notes in its title, then write: I was here first")
         # Paused as soon as it has the window, so that it keeps it for as long as we want to look.
         held = wait_for(lambda: holds(last_tasks(1)[0]) or last_tasks(1)[0]["status"] in DONE, 120) and holds(last_tasks(1)[0])
         api("POST", f"/agents/{last_tasks(1)[0]['agentId']}/pause", {"paused": True})
@@ -374,9 +374,10 @@ class Demo:
         got = wait_for(lambda: holds(last_tasks(1)[0]), 200)
         wait_for(lambda: all(t["status"] in DONE for t in last_tasks(2)), 120)
         said = [f"{m['senderName']} to {m['to']}: {m['text']}" for m in api("GET", "/state")["messages"] if m.get("to")]
-        report("Agents that need the same window write to each other and take turns",
-               bool(waited and got) and len(said) >= 2, story(last_tasks(2)) + "\n" + "\n".join(said))
-        self.say("The first agent is done and hands the window over.", 5)
+        wrote = any("I was here first" in text for text in notepad_texts())
+        report("Agents that need the same window write to each other and take turns", bool(waited and got and wrote) and len(said) >= 2,
+               story(last_tasks(2)) + "\n" + "\n".join(said) + f"\nThe document contains the first agent's text: {wrote}")
+        self.say("The first agent wrote its text, and handed the window over.", 5)
         api("DELETE", "/chat")
 
     def approval(self) -> None:
