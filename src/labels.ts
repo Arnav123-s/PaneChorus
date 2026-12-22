@@ -1,17 +1,19 @@
 import type {
+  TaskStep,
   AgentPermissions,
   AgentProfile,
   AgentProvider,
   AgentStatus,
   AgentTask,
   DesktopMode,
+  Rank,
   RiskCategory,
   SessionRecord,
   TaskSource,
   TaskStatus,
 } from './types';
 
-export const CURSOR_PALETTE = ['#0067C0', '#0F766E', '#B45309', '#4F46E5', '#BE123C', '#334155'];
+export const CURSOR_PALETTE = ['#0067C0', '#0F766E', '#B45309', '#4F46E5', '#BE123C', '#A21CAF', '#334155'];
 
 export const DEFAULT_PERMISSIONS: AgentPermissions = {
   readScreen: true,
@@ -24,7 +26,7 @@ export const DEFAULT_PERMISSIONS: AgentPermissions = {
 };
 
 export const PROVIDER_LABELS: Record<AgentProvider, string> = {
-  openai_compatible: 'Local or OpenAI-compatible',
+  openai_compatible: 'Local or other service',
   gemini: 'Google Gemini',
   anthropic: 'Anthropic Claude',
   codex_cli: 'Codex CLI',
@@ -34,10 +36,12 @@ export const PROVIDER_LABELS: Record<AgentProvider, string> = {
 };
 
 export const MODE_LABELS: Record<DesktopMode, string> = {
-  co_work: 'Co-Work',
-  guide: 'Guide',
-  control: 'Control',
+  co_work: 'Side by side',
+  guide: 'Show me how',
+  control: 'Use my mouse',
 };
+
+export const RANK_LABELS: Record<Rank, string> = { head: 'Head agent', manager: 'Manager', submanager: 'Sub-manager', helper: 'Helper' };
 
 export const RISK_LABELS: Record<RiskCategory, string> = {
   none: 'Low risk',
@@ -59,17 +63,17 @@ const GREEN = 'text-emerald-700 dark:text-emerald-400';
 const AMBER = 'text-amber-700 dark:text-amber-400';
 const RED = 'text-rose-700 dark:text-rose-400';
 const GRAY = 'text-slate-600 dark:text-slate-300';
-const BLUE = 'text-[#0067C0] dark:text-sky-300';
+const BLUE = 'text-brand dark:text-brand-soft';
 
 export const TASK_STATUS: Record<TaskStatus, { label: string; tone: string }> = {
   thinking: { label: 'Thinking', tone: BLUE },
   acting: { label: 'Working', tone: BLUE },
-  awaiting_approval: { label: 'Waiting for you', tone: AMBER },
+  awaiting_approval: { label: 'Needs your OK', tone: AMBER },
   paused: { label: 'Paused', tone: AMBER },
-  waiting: { label: 'Waiting for another agent', tone: AMBER },
-  completed: { label: 'Completed', tone: GREEN },
-  failed: { label: 'Failed', tone: RED },
-  denied: { label: 'Denied', tone: AMBER },
+  waiting: { label: 'Talking with a teammate', tone: AMBER },
+  completed: { label: 'Done', tone: GREEN },
+  failed: { label: 'Did not work', tone: RED },
+  denied: { label: 'You said no', tone: AMBER },
   stopped: { label: 'Stopped', tone: GRAY },
 };
 
@@ -78,7 +82,7 @@ export const AGENT_STATUS: Record<AgentStatus, { label: string; tone: string }> 
   unconfigured: { label: 'Needs setup', tone: AMBER },
   offline: { label: 'Not running', tone: RED },
   error: { label: 'Problem', tone: RED },
-  unknown: { label: 'Not tested', tone: GRAY },
+  unknown: { label: 'Not checked yet', tone: GRAY },
 };
 
 export const isActive = (task: AgentTask) =>
@@ -87,8 +91,6 @@ export const isActive = (task: AgentTask) =>
 /** The name used for @mentions. Must match handle_of() in the service. */
 export const handleOf = (agent: Pick<AgentProfile, 'shortTag'>) =>
   agent.shortTag.toLowerCase().replace(/[^a-z0-9]+/g, '');
-
-export const initials = (tag: string) => (tag.replace(/[^A-Za-z0-9]/g, '').slice(0, 2) || '?').toUpperCase();
 
 /** Handles that match the @mention being typed at the end of the text. */
 export function mentionMatches(text: string, agents: AgentProfile[]): AgentProfile[] {
@@ -117,3 +119,61 @@ export function filterSessions(sessions: SessionRecord[], status: 'all' | TaskSt
 
 export const formatTime = (iso: string) =>
   new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+export type Mood = 'idle' | 'thinking' | 'working' | 'asking' | 'talking' | 'sleeping' | 'happy' | 'sad' | 'away';
+
+export const moodSays: Record<Mood, string> = {
+  idle: 'resting', thinking: 'thinking', working: 'working', asking: 'asking you something', talking: 'talking with a teammate',
+  sleeping: 'paused', happy: 'done', sad: 'it did not work', away: 'not connected',
+};
+
+/** How the pet of an agent looks, from what the agent really does. */
+export function moodOf(task: Pick<AgentTask, 'status'> | undefined, agent?: Pick<AgentProfile, 'paused' | 'lastStatus'>): Mood {
+  if (task) {
+    const moods: Record<TaskStatus, Mood> = {
+      thinking: 'thinking', acting: 'working', awaiting_approval: 'asking', paused: 'sleeping', waiting: 'talking',
+      completed: 'happy', failed: 'sad', denied: 'idle', stopped: 'idle',
+    };
+    return moods[task.status];
+  }
+  if (agent?.paused) return 'sleeping';
+  return agent && agent.lastStatus !== 'ready' ? 'away' : 'idle';
+}
+
+/** A step in everyday words. The exact title stays under "Details". */
+export function plainStep(step: Pick<TaskStep, 'title'>): string {
+  return step.title
+    .replace(/^Write \d+ characters? into .*$/, 'Write the text')
+    .replace(/^Switch to window w?\d*$/, 'Go to the right window')
+    .replace(/^Click (?:[a-z]+ )?"(.+)"$/i, 'Click “$1”')
+    .replace(/^Open ([a-z])/, (_all, first: string) => `Open ${first.toUpperCase()}`)
+    .replace(/^Run (?:a command|PowerShell): .*$/, 'Run a command');
+}
+
+/** What to tell the user at the end. The service repeats the last step when the agent did not write an answer of its own. */
+export function plainSummary(task: Pick<AgentTask, 'status' | 'summary' | 'steps'>): string {
+  const last = task.steps[task.steps.length - 1];
+  if (task.status !== 'completed' || !last || task.summary !== `${last.title}: ${last.result}`) return task.summary;
+  return last.action === 'run_command' && last.result.trim() ? last.result : 'All done!';
+}
+
+export function doingNow(task: Pick<AgentTask, 'status' | 'steps' | 'pausedBy' | 'window' | 'asking'>): string {
+  const last = task.steps[task.steps.length - 1];
+  switch (task.status) {
+    case 'thinking': return last ? 'Thinking about the next step…' : 'Reading your task…';
+    case 'acting': return last ? `${plainStep(last)}…` : 'Working…';
+    case 'awaiting_approval': return 'Has a question for you';
+    case 'waiting': return task.asking ? 'Asking a higher-ranked teammate for the OK…' : 'Finding a solution with a teammate…';
+    case 'paused': return task.pausedBy === 'mouse' ? 'Paused, because you moved the mouse' : 'Taking a nap until you wake it';
+    default: return TASK_STATUS[task.status].label;
+  }
+}
+
+/** Shared goals that are still being worked on, each with all its parts. */
+export function teamsOf(tasks: AgentTask[]): { id: string; goal: string; parts: AgentTask[] }[] {
+  const ids = [...new Set(tasks.filter((t) => t.team && isActive(t)).map((t) => t.team))];
+  return ids.map((id) => {
+    const parts = tasks.filter((t) => t.team === id);
+    return { id, goal: parts[0].goal, parts };
+  });
+}

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import os
+import queue
 import re
 import select
 import shutil
@@ -354,6 +355,22 @@ class _Screen:
                 self.display.sync()
 
 
+_starts: queue.SimpleQueue[threading.Thread] | None = None
+
+
+def guards_go_first() -> None:
+    """Call this before the program lowers its own priority. On Linux a thread has the priority of the one that
+    started it, so focus guards are started by a thread that kept the normal one: they have only milliseconds."""
+    global _starts
+    waiting = _starts = queue.SimpleQueue()
+
+    def starter() -> None:
+        while True:
+            waiting.get().start()
+
+    threading.Thread(target=starter, name="focus guard starter", daemon=True).start()
+
+
 class _FocusGuard:
     """While an agent works, keeps the keyboard with the user when the agent's app opens windows.
 
@@ -369,7 +386,10 @@ class _FocusGuard:
         self._ready = threading.Event()
         self._appearing_until = 0.0  # a window of the agent has just come up
         self._thread = threading.Thread(target=self._watch, name="focus guard", daemon=True)
-        self._thread.start()
+        if _starts:
+            _starts.put(self._thread)
+        else:
+            self._thread.start()
         self._ready.wait(2)
 
     def close(self) -> None:

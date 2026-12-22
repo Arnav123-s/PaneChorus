@@ -6,10 +6,14 @@ import asyncio
 import base64
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -22,6 +26,7 @@ GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai"
 REQUEST_TIMEOUT = 300
 LOCAL_MAX_TOKENS = 2000
 CLI_PROGRAMS = {"codex_cli": "codex", "claude_cli": "claude", "gemini_cli": "gemini", "copilot_cli": "copilot"}
+_NO_CONSOLE: dict[str, Any] = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW
 
 # Models that accept Anthropic's server-side refusal fallback.
 _ANTHROPIC_FALLBACK_MODELS = {
@@ -201,12 +206,68 @@ def _with_schema(system: str, schema: dict) -> str:
     return f"{system}\n\nAnswer with one JSON object only, matching this JSON schema:\n{json.dumps(schema)}"
 
 
-def cli_command(agent: dict) -> list[str]:
+def _installed(program: str) -> list[str]:
+    """Every copy of the official program here. Some desktop apps bring one along, which they keep up to date themselves."""
+    home = Path.home()
+    places = [home / ".local" / "bin" / program]
+    if sys.platform == "win32":
+        roaming, local = Path(os.environ.get("APPDATA") or home), Path(os.environ.get("LOCALAPPDATA") or home)
+        places += [home / ".local" / "bin" / f"{program}.exe", roaming / "npm" / f"{program}.cmd", local / "Microsoft" / "WinGet" / "Links" / f"{program}.exe"]
+        if program == "claude":
+            places += roaming.glob("Claude/claude-code/*/claude.exe")
+        if program == "codex":
+            places.append(local / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe")
+    elif program == "claude":
+        places += home.glob(".config/Claude/claude-code/*/claude")
+    found = [shutil.which(program), *(str(p) for p in places if p.is_file() and os.access(p, os.X_OK))]
+    return list({os.path.realpath(path): path for path in reversed(found) if path}.values())[::-1]
+
+
+_versions: dict[tuple[str, float], tuple[int, ...]] = {}
+
+
+async def _run(path: str, *question: str, limit: float = 20) -> str:
+    """What the program says to a short question. Empty if it takes too long."""
+    process = await asyncio.create_subprocess_exec(
+        path, *question, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        cwd=tempfile.gettempdir(), env=_cli_environment(), **_NO_CONSOLE,
+    )
+    try:
+        out, err = await asyncio.wait_for(process.communicate(), limit)
+    except asyncio.TimeoutError:
+        return ""
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    return out.decode("utf-8", "replace") + err.decode("utf-8", "replace")
+
+
+async def find_cli(program: str) -> str:
+    """The newest copy, so an update of the desktop app counts here as well. All copies share one sign-in."""
+    found = await asyncio.to_thread(_installed, program)
+    if not found:
+        raise ProviderError(f"The '{program}' command is not installed, and no desktop app that brings it along was found.")
+    if len(found) == 1:
+        return found[0]
+
+    async def version(path: str) -> tuple[int, ...]:
+        key = path, os.path.getmtime(path)
+        if key not in _versions:
+            try:
+                number = re.search(r"\d+(?:\.\d+)+", await _run(path, "--version"))
+            except OSError:  # there, but this user may not start it
+                number = None
+            _versions[key] = tuple(int(part) for part in number[0].split(".")) if number else ()
+        return _versions[key]
+
+    versions = await asyncio.gather(*(version(path) for path in found))
+    return max(zip(versions, [-i for i in range(len(found))], found))[2]
+
+
+def cli_command(agent: dict, path: str) -> list[str]:
     """The official CLI, restricted so that it can only answer, not act by itself."""
     program = CLI_PROGRAMS[agent["provider"]]
-    path = shutil.which(program)
-    if not path:
-        raise ProviderError(f"The '{program}' command is not installed, or not on PATH.")
     if program == "codex":
         command = [path, "exec", "--sandbox", "read-only", "--skip-git-repo-check"]
     elif program == "gemini":  # plan is its read-only mode; without the empty folder being trusted it refuses to start
@@ -225,10 +286,8 @@ def cli_command(agent: dict) -> list[str]:
 
 
 async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
-    command = cli_command(agent)
-    flags = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW
-    unsafe = {"COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL"}  # would let the CLI act by itself
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PANECHORUS_") and k not in unsafe}
+    program = CLI_PROGRAMS[agent["provider"]]
+    command = cli_command(agent, await find_cli(program))
     with tempfile.TemporaryDirectory(prefix="panechorus-cli-") as cwd:
         process = await asyncio.create_subprocess_exec(
             *command,
@@ -236,8 +295,8 @@ async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=cwd,
-            env=env,
-            **flags,
+            env=_cli_environment(),
+            **_NO_CONSOLE,
         )
         full_prompt = f"{_with_schema(system, schema)}\n\n{prompt}"
         try:
@@ -251,6 +310,9 @@ async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
     text = out.decode("utf-8", "replace")
     if process.returncode:
         detail = (err.decode("utf-8", "replace") or text).strip()[-300:]
+        if re.search(r"(?:unknown|unexpected|unrecognized|invalid) (?:option|argument|flag)|unknown arguments?:", detail, re.I):
+            # These options keep the CLI from acting by itself, so it is never started without them.
+            raise ProviderError(f"This version of '{program}' does not know an option that keeps it safe. Update it, or PaneChorus if '{program}' is newer. ({detail[:150]})")
         raise ProviderError(f"{agent['name']} exited with code {process.returncode}: {detail}")
     if agent["provider"] == "claude_cli":
         envelope = extract_json(text)
@@ -268,12 +330,92 @@ async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
     return Reply(extract_json(text))
 
 
+def _cli_environment() -> dict[str, str]:
+    unsafe = {"COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL"}  # would let the CLI act by itself
+    return {k: v for k, v in os.environ.items() if not k.startswith("PANECHORUS_") and k not in unsafe}
+
+
+async def _cli_status(agent: dict, path: str) -> tuple[str, str]:
+    """Is somebody signed in? Asked the CLI's own way, which uses up nothing of the subscription."""
+    program = CLI_PROGRAMS[agent["provider"]]
+    unknown = "ready", f"Found {path}. Sign-in is checked on first use."
+    question = {"claude": ["auth", "status", "--json"], "codex": ["login", "status"]}.get(program)
+    if not question:
+        return unknown
+    said = await _run(path, *question)
+    if program == "codex":
+        if "Not logged in" in said and not os.environ.get("CODEX_API_KEY"):
+            return "unconfigured", "Codex is installed, but not signed in yet. Choose Sign in, or run 'codex login' in a terminal."
+        how = next((line.strip() for line in said.splitlines() if line.startswith("Logged in")), "")
+        return ("ready", f"{how}.") if how else unknown
+    try:
+        status = extract_json(said)
+    except InvalidAction:
+        return unknown  # an older version that does not know this question
+    if status.get("loggedIn") is False:
+        return "unconfigured", "Claude Code is installed, but not signed in yet. Choose Sign in, or run 'claude auth login' in a terminal."
+    if status.get("loggedIn") is not True:
+        return unknown
+    plan, method = status.get("subscriptionType"), str(status.get("authMethod") or "")
+    if "key" in method.lower():
+        return "ready", "Signed in with an API key, which is billed per use, not to a Claude subscription."
+    return "ready", f"Signed in with a Claude {plan} subscription." if plan else "Signed in."
+
+
+SIGN_IN = {"claude": ["auth", "login"], "codex": ["login"], "copilot": ["login"], "gemini": []}
+
+
+async def sign_in(agent: dict) -> None:
+    """Open the official program's own sign-in, in a window of its own. PaneChorus never sees the password."""
+    program = CLI_PROGRAMS.get(agent["provider"])
+    if not program:
+        raise ProviderError(f"{agent['name']} does not sign in this way.")
+    command = [await find_cli(program), *SIGN_IN[program]]
+    options: dict[str, Any] = {"env": _cli_environment(), "cwd": str(Path.home())}
+    if sys.platform == "win32":
+        options["creationflags"] = subprocess.CREATE_NEW_CONSOLE
+    else:
+        terminals = {"gnome-terminal": "--", "konsole": "-e", "xfce4-terminal": "-x", "kitty": "--", "xterm": "-e", "x-terminal-emulator": "-e"}
+        terminal = next(([path, flag] for name, flag in terminals.items() if (path := shutil.which(name))), None)
+        if terminal:
+            command = [*terminal, *command]
+        elif program == "gemini":
+            raise ProviderError("No terminal app was found to show the sign-in. Run 'gemini' once in a terminal.")
+        options.update(start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = subprocess.Popen(command, **options)
+    threading.Thread(target=process.wait, daemon=True).start()  # or it stays behind as a zombie
+
+
+async def models(agent: dict) -> list[str]:
+    """What the service offers right now, so that a new model can be used on the day it appears."""
+    if agent["provider"] in CLI_PROGRAMS:
+        return ["default"]  # whatever the CLI uses, which is the newest one of the plan unless the user chose another
+    if agent["provider"] == "anthropic":
+        import anthropic
+
+        try:
+            async with anthropic.AsyncAnthropic(api_key=get_key(agent), timeout=15, max_retries=0) as client:
+                return [m.id async for m in client.models.list(limit=100)]
+        except TypeError as exc:
+            raise _no_claude_key(agent) from exc
+        except anthropic.APIError as exc:
+            raise ProviderError(f"Anthropic did not send its list of models: {str(exc)[:150]}") from exc
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15), headers=_headers(agent)) as session:
+            async with session.get(f"{_endpoint(agent)}/models") as response:
+                if response.status != 200:
+                    raise ProviderError("The API key was rejected." if response.status in (401, 403) else f"The service answered HTTP {response.status}.")
+                listed = (await response.json(content_type=None)).get("data") or []
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+        raise ProviderError("Could not connect. Is the service running?") from exc
+    return sorted({str(m.get("id", "")).removeprefix("models/") for m in listed} - {""})
+
+
 async def check(agent: dict) -> tuple[str, str]:
     """Really test an agent: does the service answer, and does it have this model?"""
     try:
         if agent["provider"] in CLI_PROGRAMS:
-            command = cli_command(agent)
-            return "ready", f"Found {command[0]}. Sign-in is checked on first use."
+            return await _cli_status(agent, await find_cli(CLI_PROGRAMS[agent["provider"]]))
         if agent["provider"] == "anthropic":
             import anthropic
 
@@ -303,7 +445,8 @@ async def check(agent: dict) -> tuple[str, str]:
         wanted = agent["model"]
         if wanted in names or f"{wanted}:latest" in names:
             return "ready", f"Connected, {wanted} is available."
-        return "error", f"Connected, but '{wanted}' is not available there."
+        offers = ", ".join(sorted(names)[:8]) + (" and more" if len(names) > 8 else "")
+        return "error", f"Connected, but '{wanted}' is not available there. " + (f"It offers: {offers}." if names else "It has no model yet.")
     except ProviderError as exc:
         return "unconfigured", str(exc)
     except (aiohttp.ClientError, asyncio.TimeoutError):

@@ -47,11 +47,11 @@ export function HistoryView({ sessions, run }: { sessions: SessionRecord[]; run:
 
       <Card className="!p-0 overflow-x-auto">
         {visible.length === 0 ? (
-          <p className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+          <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
             {sessions.length ? 'Nothing matches.' : 'Finished tasks appear here with every step the agent took.'}
           </p>
         ) : (
-          <table className="w-full text-left text-xs min-w-[680px]">
+          <table className="w-full text-left text-sm min-w-[680px]">
             <thead className="text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
               <tr>
                 {['Task', 'Agent', 'Mode', 'Outcome', 'Time', 'Tokens'].map((h) => (
@@ -66,7 +66,7 @@ export function HistoryView({ sessions, run }: { sessions: SessionRecord[]; run:
                     <button type="button" onClick={() => setSelected(s)} className="block w-full text-left font-semibold truncate hover:underline">
                       {s.command}
                     </button>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
                       {formatTime(s.startedAt)} · {SOURCE_LABELS[s.source]}
                     </span>
                   </td>
@@ -91,11 +91,11 @@ export function HistoryView({ sessions, run }: { sessions: SessionRecord[]; run:
                 <X className="h-4 w-4" />
               </IconButton>
             </div>
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
               {selected.agentName} ({selected.model}) · {MODE_LABELS[selected.mode]} · {selected.approvalsCount} approved ·{' '}
               {selected.overridesCount} mouse takeovers
             </p>
-            <p className={`mt-3 text-xs whitespace-pre-wrap ${TASK_STATUS[selected.status].tone}`}>
+            <p className={`mt-3 text-sm whitespace-pre-wrap ${TASK_STATUS[selected.status].tone}`}>
               {TASK_STATUS[selected.status].label}: {selected.summary}
             </p>
             <StepList steps={selected.steps} />

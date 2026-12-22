@@ -202,6 +202,48 @@ def test_card_is_answered_without_taking_the_focus():
         overlay.close()
 
 
+@pytest.mark.parametrize("style", ["pet", "pointer"])
+def test_pet_follows_the_mouse_lets_clicks_through_and_opens_its_card(style):
+    user32 = ctypes.windll.user32
+    overlay, answers = Overlay(), []
+
+    def wait_for(condition, seconds):
+        end = time.monotonic() + seconds
+        while not condition() and time.monotonic() < end:
+            time.sleep(0.05)
+        return condition()
+
+    try:
+        front = user32.GetForegroundWindow()
+        user32.SetCursorPos(200, 200)
+        overlay.ask({**REQUEST, "style": style}, lambda *answer: answers.append(answer))
+        time.sleep(0.8)
+        user32.SetCursorPos(500, 350)
+        time.sleep(1.5)
+        friend = overlay._follower
+        assert 500 < friend.box[0] < 600 and 350 < friend.box[1] < 450
+        x, y = (friend.box[0] + friend.box[2]) // 2, (friend.box[1] + friend.box[3]) // 2
+        user32.SetCursorPos(x, y)
+        parent = user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(x, y)), 2)
+        title = ctypes.create_unicode_buffer(80)
+        user32.GetWindowTextW(parent, title, 80)
+        assert "PaneChorus" not in title.value and "tk" != title.value  # a click goes to what is behind it
+        assert wait_for(lambda: overlay._card and friend.card, 3)
+        place = card.draw(REQUEST, friend.scale)[1]["yes"]
+        time.sleep(1.3)
+        user32.SetCursorPos(friend.card[0] + (place[0] + place[2]) // 2, friend.card[1] + (place[1] + place[3]) // 2)
+        time.sleep(0.05)
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        user32.mouse_event(0x0004, 0, 0, 0, 0)
+        assert wait_for(lambda: answers == [("ok-1", "yes")], 2)
+        user32.SetCursorPos(30, 700)
+        assert wait_for(lambda: not overlay._card, 4)  # it closes again and comes along
+        assert wait_for(lambda: friend.box[0] < 200, 3)
+        assert user32.GetForegroundWindow() == front
+    finally:
+        overlay.close()
+
+
 USERS_WINDOW = """
 import sys, tkinter as tk
 root = tk.Tk(); root.title("My own work"); root.geometry("500x300+20+420")
@@ -230,7 +272,7 @@ def test_the_user_and_two_agents_work_at_the_same_time(desktop, tmp_path):
 
     def user():
         mine = int(user32.GetForegroundWindow() or 0)
-        at = (200, 600)
+        at = before = (200, 600)
         user32.SetCursorPos(*at)
         for number in range(2000):
             if not running.is_set():
@@ -241,7 +283,8 @@ def test_the_user_and_two_agents_work_at_the_same_time(desktop, tmp_path):
                 time.sleep(0.005)
                 again = wintypes.POINT()
                 user32.GetCursorPos(ctypes.byref(again))
-                if (again.x, again.y) != at:  # not just an old reading
+                # Not just an old reading: a busy Windows can still be at the user's own last step.
+                if (again.x, again.y) not in (at, before):
                     moved.append((number, at, (point.x, point.y), (again.x, again.y)))
             front = int(user32.GetForegroundWindow() or 0)
             if front != mine:
@@ -251,7 +294,7 @@ def test_the_user_and_two_agents_work_at_the_same_time(desktop, tmp_path):
                 stolen.append((number, title.value, kind.value))
             to = (200 + number % 40, 600 + number % 25)
             if user32.SetCursorPos(*to):  # Windows can refuse; then the pointer rightly stays where it was
-                at = to
+                at, before = to, at
             letter = "the user keeps typing "[number % 22]
             key = 0x20 if letter == " " else ord(letter.upper())
             user32.keybd_event(key, 0, 0, 0)

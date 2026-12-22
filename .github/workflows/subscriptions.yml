@@ -1,0 +1,36 @@
+name: Subscriptions
+
+# The newest Claude Code, Codex, Gemini and Copilot CLIs, and the API connections: do they still work, and does
+# nothing happen without the user's yes? No account is used. Runs weekly too, because the CLIs change without us.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"
+  pull_request:
+    paths: [backend/**, demo/cli_check.py, .github/workflows/subscriptions.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: subscriptions-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  newest-clis:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements*.txt }
+      - run: pip install -r backend/requirements-dev.txt
+      - run: npm install --no-fund --no-audit --prefix clis @anthropic-ai/claude-code@latest @openai/codex@latest @google/gemini-cli@latest @github/copilot@latest
+      - run: python demo/cli_check.py clis

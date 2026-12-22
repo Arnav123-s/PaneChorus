@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Callable
 
-from . import card
+from . import card, companion
 
 
 @functools.cache
@@ -25,7 +25,19 @@ def _user32():
     user32 = ctypes.WinDLL("user32")  # an own copy, so these types do not affect other modules
     user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
     user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
+    user32.MonitorFromPoint.argtypes, user32.MonitorFromPoint.restype = [wintypes.POINT, wintypes.DWORD], wintypes.HMONITOR
+    user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.c_void_p]
     return user32
+
+
+def _work_area(x: int, y: int) -> tuple[int, int, int, int]:
+    """The screen at this point, without the taskbar."""
+    import ctypes
+    from ctypes import wintypes
+
+    info = (wintypes.DWORD * 10)(40)  # MONITORINFO: its size, the whole screen, the free part, flags
+    _user32().GetMonitorInfoW(_user32().MonitorFromPoint(wintypes.POINT(x, y), 2), info)
+    return tuple(ctypes.c_int32(value).value for value in info[5:9])
 
 
 class NullOverlay:
@@ -66,7 +78,7 @@ class Overlay:
         self._queue.put(("hide", agent_id))
 
     def ask(self, request: dict | None, answer: Callable[[str, str], None]) -> None:
-        """Show this request as a small card, or none. ``answer`` gets its id and "no", "yes" or "always", on the overlay thread."""
+        """Show this request, or none, in its "style": a card, pet or pointer. ``answer`` gets its id and "no", "yes" or "always", on the overlay thread."""
         self._queue.put(("ask", request, answer))
 
     def close(self) -> None:
@@ -83,7 +95,8 @@ class Overlay:
         self._root.title("PaneChorus overlay")
         self._cursors: dict[str, dict] = {}
         self._outlines: dict[str, object] = {}
-        self._card, self._asked = None, None
+        self._card, self._asked, self._answer = None, None, None
+        self._friend, self._follower, self._frame = None, None, -1
         self._ticks = 0
         self._root.after(15, self._tick)
         self._root.mainloop()
@@ -110,28 +123,75 @@ class Overlay:
     def _show_card(self, request: dict | None, answer: Callable[[str, str], None]) -> None:
         if request == self._asked:
             return
-        if self._card:
-            self._card.destroy()
-        self._card, self._asked = None, request
+        for window in (self._card, self._friend):
+            if window:
+                window.destroy()
+        self._card, self._friend, self._asked, self._answer = None, None, request, answer
         if not request:
             return
+        width, height = self._root.winfo_screenwidth(), self._root.winfo_screenheight()
+        scale = card.scale_for(height)
+        if request.get("style") in ("pet", "pointer"):
+            left, top, wide, high = (_user32().GetSystemMetrics(number) for number in (76, 77, 78, 79))  # all screens together
+            image = self._companion(0, ("wave", 0, 0))
+            self._follower = companion.Follower(image.size, (left, top, left + wide, top + high), self._root.winfo_pointerxy(), scale, _work_area)
+            window = self._friend = self._window()
+            window.picture = self._photo(window, image)
+            window.label = self._tk.Label(window, image=window.picture, bg=KEY, bd=0, highlightthickness=0, takefocus=0)
+            window.label.pack()
+            window.geometry("+%d+%d" % self._follower.box[:2])
+            self._never_active(window)
+            return
+        self._open_card(lambda size: (width - size[0] - 16, height - size[1] - round(64 * scale)))
+
+    def _photo(self, window, image):
         import base64
         import io
 
-        screen = self._root.winfo_screenwidth(), self._root.winfo_screenheight()
-        scale = card.scale_for(screen[1])
-        image, places = card.draw(request, scale)
         png = io.BytesIO()
         image.save(png, "PNG")
+        return self._tk.PhotoImage(master=window, data=base64.b64encode(png.getvalue()))
+
+    def _companion(self, frame: int, pose: tuple[str, int, int]):
+        from PIL import Image
+
+        scale = card.scale_for(self._root.winfo_screenheight())
+        picture = companion.draw(self._asked["style"], self._asked["agentName"], self._asked["color"], scale, frame, pose, self._asked.get("pet", "cat"))
+        # Windows shows one exact color as transparent, so there can be nothing half transparent.
+        whole = Image.new("RGB", picture.size, KEY)
+        whole.paste(picture.convert("RGB"), mask=picture.getchannel("A").point(lambda a: 255 if a > 127 else 0))
+        return whole
+
+    def _follow(self) -> None:
+        """The pet or pointer goes after the mouse, and its card opens and closes."""
+        if not self._friend:
+            return
+        now, before, mouse = time.monotonic(), self._follower.box, self._root.winfo_pointerxy()
+        opened = self._follower.step(mouse, now)
+        if opened and not self._card:
+            self._open_card(self._follower.open)
+        elif self._card and not opened:
+            self._card.destroy()
+            self._card = None
+        if self._follower.box != before:
+            self._friend.geometry("+%d+%d" % self._follower.box[:2])
+        if (frame := (int(now / companion.FRAME), self._follower.pose(mouse))) != self._frame:
+            self._frame = frame
+            self._friend.picture = self._photo(self._friend, self._companion(*frame))
+            self._friend.label.configure(image=self._friend.picture)
+
+    def _open_card(self, place: Callable[[tuple[int, int]], tuple[int, int]]) -> None:
+        request, answer = self._asked, self._answer
+        image, places = card.draw(request, card.scale_for(self._root.winfo_screenheight()))
         window = self._card = self._tk.Toplevel(self._root)
         window.withdraw()
         window.overrideredirect(True)
         window.attributes("-topmost", True)
-        picture = self._tk.PhotoImage(master=window, data=base64.b64encode(png.getvalue()))
+        picture = self._photo(window, image)
         label = self._tk.Label(window, image=picture, bd=0, highlightthickness=0, takefocus=0)
         label.picture = picture  # Tk does not keep it alive itself
         label.pack()
-        window.geometry(f"{image.width}x{image.height}+{screen[0] - image.width - 16}+{screen[1] - image.height - round(64 * scale)}")
+        window.geometry("%dx%d+%d+%d" % (*image.size, *place(image.size)))
         self._never_active(window, click_through=False)
         window.deiconify()
         shown = time.monotonic()
@@ -179,6 +239,7 @@ class Overlay:
                     self._place(*command[1:])
         except queue.Empty:
             pass
+        self._follow()
         for cursor in self._cursors.values():
             goal_x, goal_y = cursor["to"]
             if cursor["x"] is None:

@@ -1,6 +1,6 @@
 import { send, type Run } from '../api';
-import { MODE_LABELS } from '../labels';
-import type { DesktopMode, SafetyPolicy, SettingsPatch, StudioState } from '../types';
+import { MODE_LABELS, RANK_LABELS } from '../labels';
+import type { DesktopMode, SafetyPolicy, SettingsPatch, StudioSettings, StudioState } from '../types';
 import { Card, Field, INPUT, Toggle } from './ui';
 
 const CONFIRM: [keyof SafetyPolicy, string, string][] = [
@@ -10,7 +10,14 @@ const CONFIRM: [keyof SafetyPolicy, string, string][] = [
   ['confirmSystemConfig', 'Changing the system', 'Install, uninstall, or change a system setting.'],
 ];
 
-export function SafetyView({ state, run, dark, onDark }: { state: StudioState; run: Run; dark: boolean; onDark: (on: boolean) => void }) {
+const KINDS = {
+  confirmFileDelete: 'file_delete', confirmAdminShell: 'admin_shell', confirmExternalMessage: 'external_message', confirmSystemConfig: 'system_config',
+} as const;
+const BOSSES = ['submanager', 'manager', 'head'] as const;
+
+export function SafetyView({ state, run, dark, onDark, calm, onCalm }: {
+  state: StudioState; run: Run; dark: boolean; onDark: (on: boolean) => void; calm: boolean; onCalm: (on: boolean) => void;
+}) {
   const { policy, settings } = state;
   const save = (patch: SettingsPatch) => void run(send('PUT', '/settings', patch));
 
@@ -24,8 +31,48 @@ export function SafetyView({ state, run, dark, onDark }: { state: StudioState; r
             </Row>
           ))}
         </div>
-        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+        <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
           An agent with “Always ask before risky steps” still asks, even if a rule here is off.
+        </p>
+      </Card>
+
+      <Card
+        title="Who may say yes for you"
+        hint="A higher-ranked agent can answer lower-ranked ones, so you are asked less. You give out ranks under My agents."
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-120 text-sm">
+            <thead>
+              <tr>
+                <td />
+                {BOSSES.map((rank) => <th key={rank} scope="col" className="px-2 pb-2 font-semibold">{RANK_LABELS[rank]}</th>)}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {CONFIRM.map(([key, title]) => (
+                <tr key={key}>
+                  <th scope="row" className="py-3 text-left font-medium">{title}</th>
+                  {BOSSES.map((rank) => {
+                    const kind = KINDS[key as keyof typeof KINDS];
+                    const has = settings.rankPowers[rank];
+                    return (
+                      <td key={rank} className="py-3 text-center">
+                        <Toggle
+                          label={`${RANK_LABELS[rank]} may allow: ${title}`}
+                          checked={has.includes(kind)}
+                          onChange={(on) => save({ settings: { rankPowers: { ...settings.rankPowers, [rank]: on ? [...has, kind] : has.filter((k) => k !== kind) } } })}
+                        />
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
+          Agents can be wrong or be tricked by text on the screen, so only hand over what you can undo. Payments, passwords, signing in and
+          your real mouse always come to you. Every answer is in the chat “Everyone”.
         </p>
       </Card>
 
@@ -38,7 +85,7 @@ export function SafetyView({ state, run, dark, onDark }: { state: StudioState; r
               ))}
             </select>
           </Field>
-          <Field label="Mouse takeover in Control mode">
+          <Field label="When you move the mouse in “Use my mouse”">
             <select
               value={policy.overrideSensitivity}
               onChange={(e) => save({ policy: { overrideSensitivity: e.target.value as SafetyPolicy['overrideSensitivity'] } })}
@@ -49,6 +96,14 @@ export function SafetyView({ state, run, dark, onDark }: { state: StudioState; r
               <option value="low">Pause only at a large movement</option>
             </select>
           </Field>
+          <Field label="How agents ask for permission" hint="None of these takes your keyboard. Rest the mouse on the pet or pointer to open its card.">
+            <select value={settings.askStyle} onChange={(e) => save({ settings: { askStyle: e.target.value as StudioSettings['askStyle'] } })} className={INPUT}>
+              <option value="card">A small card in the corner of the screen</option>
+              <option value="pet">The agent's pet, following your mouse</option>
+              <option value="pointer">A simple pointer that follows your mouse</option>
+              <option value="hidden">Hidden: requests wait in this window</option>
+            </select>
+          </Field>
           <Field label="Most agents working at once" hint="Protects this computer. New agents also wait when memory is nearly full.">
             <select value={settings.maxAgentsAtOnce} onChange={(e) => save({ settings: { maxAgentsAtOnce: Number(e.target.value) } })} className={INPUT}>
               {[1, 2, 3, 4, 6, 8].map((n) => <option key={n}>{n}</option>)}
@@ -56,14 +111,14 @@ export function SafetyView({ state, run, dark, onDark }: { state: StudioState; r
           </Field>
         </div>
         <div className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
-          <Row title="Show the agents' pointers" hint="Each with its name, on top of your screen. Agents work on either way, and Guide mode always points.">
+          <Row title="Show the agents' pointers" hint="Each with its name, on top of your screen. Agents work on either way, and “Show me how” always points.">
             <Toggle label="Show the agents' pointers" checked={settings.showPointers} onChange={(on) => save({ settings: { showPointers: on } })} />
-          </Row>
-          <Row title="Ask for permission in a corner of the screen" hint="A small card that does not take your keyboard. Off: requests wait in this window.">
-            <Toggle label="Ask for permission in a corner of the screen" checked={settings.askOnScreen} onChange={(on) => save({ settings: { askOnScreen: on } })} />
           </Row>
           <Row title="Start tasks straight after dictation" hint="Off: you can read the text first.">
             <Toggle label="Start tasks straight after dictation" checked={policy.voiceAutoSend} onChange={(on) => save({ policy: { voiceAutoSend: on } })} />
+          </Row>
+          <Row title="Playful animations" hint="The pets, the meadow and other small movements in this window.">
+            <Toggle label="Playful animations" checked={!calm} onChange={(on) => onCalm(!on)} />
           </Row>
           <Row title="Dark mode">
             <Toggle label="Dark mode" checked={dark} onChange={onDark} />
@@ -105,7 +160,7 @@ export function SafetyView({ state, run, dark, onDark }: { state: StudioState; r
 function Row({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className="py-3 flex items-center justify-between gap-4">
-      <div className="text-xs">
+      <div className="text-sm">
         <p className="text-sm font-medium">{title}</p>
         {hint && <p className="mt-0.5 text-slate-500 dark:text-slate-400">{hint}</p>}
       </div>

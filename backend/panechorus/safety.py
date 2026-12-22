@@ -33,8 +33,9 @@ SETTINGS = {"systemsettings.exe", "control.exe", "mmc.exe", "regedit.exe"} | {
     "dconf-editor", "gnome-software", "plasma-discover", "synaptic", "update-manager",
 }
 FILE_MANAGERS = {"explorer.exe", "nautilus", "dolphin", "nemo", "thunar", "caja", "pcmanfm", "pcmanfm-qt"}
-MAIL_AND_CHAT = {"outlook.exe", "olk.exe", "teams.exe", "ms-teams.exe", "slack.exe", "discord.exe", "whatsapp.exe"} | {
-    "thunderbird", "thunderbird-bin", "evolution", "geary", "kmail", "slack", "discord", "telegram-desktop", "signal-desktop", "teams-for-linux", "element-desktop",
+MAIL_AND_CHAT = {"outlook.exe", "olk.exe", "teams.exe", "ms-teams.exe", "slack.exe", "discord.exe", "whatsapp.exe",
+                 "chatgpt.exe", "codex.exe", "claude.exe", "gemini.exe", "copilot.exe", "m365copilot.exe"} | {
+    "thunderbird", "thunderbird-bin", "evolution", "geary", "kmail", "slack", "discord", "telegram-desktop", "signal-desktop", "teams-for-linux", "element-desktop", "claude-desktop",
 }
 
 _DELETE = re.compile(
@@ -193,6 +194,23 @@ def classify(
         return SAFE
 
     return SAFE
+
+
+# From the lowest to the highest. Only the user gives them out.
+RANKS = ("helper", "submanager", "manager", "head")
+# Money, accounts and the app's own files always go to the user, whatever an agent is trusted with.
+_USER_ONLY = re.compile(r"\b(pay|payment|buy|purchase|order|check ?out|sign ?in|log ?in|password|passwd)\b|panechorus", re.I)
+
+
+def may_answer(boss: dict, agent: dict, risk: Risk, content: str, powers: dict) -> bool:
+    """Whether ``boss`` may say yes or no to this step of ``agent`` in place of the user."""
+    rank = boss.get("rank", "helper")
+    return (
+        RANKS.index(rank) > RANKS.index(agent.get("rank", "helper"))
+        and risk.category in powers.get(rank, ())
+        and len(content) <= 3000  # nobody approves what they cannot read in full
+        and not _USER_ONLY.search(f"{content} {risk.reason}")
+    )
 
 
 def needs_approval(risk: Risk, policy: dict, permissions: dict) -> bool:

@@ -1,0 +1,541 @@
+"""Use the packaged PaneChorus on a real Linux desktop (X11), check the results, and record the screen.
+
+Nothing here is simulated. A browser robot and xdotool play the user's part; real
+local models decide every agent step. What the editors contain is read by another
+program, GNOME's own accessibility library, not through PaneChorus. The only
+staging is that new windows are moved next to the app so they are visible.
+
+Run it in a desktop session of its own, see .github/workflows/linux-demo.yml.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import Page, expect, sync_playwright
+
+PORT = 4782
+TOKEN = "demo-" + os.urandom(12).hex()
+BASE = f"http://127.0.0.1:{PORT}"
+UI = (0, 0, 1120, 990)
+DONE = ("completed", "failed", "denied", "stopped")
+MODELS = {"Qwen": "qwen2.5:3b", "Llama": "llama3.2:3b"}
+QWEN = (79, 70, 229)  # the color of this agent, #4F46E5
+SYSTEM_PYTHON = os.environ.get("SYSTEM_PYTHON", "/usr/bin/python3")  # with tkinter and gi from the distribution
+results: list[tuple[str, bool, str]] = []
+
+
+def report(name: str, passed: bool, detail: str = "") -> None:
+    results.append((name, passed, detail))
+    flat = detail.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+    print(f"::{'notice' if passed else 'error'} title={'PASS' if passed else 'FAIL'} {name}::{flat or name}", flush=True)
+
+
+def api(method: str, path: str, body: dict | None = None) -> dict:
+    request = urllib.request.Request(
+        f"{BASE}/api{path}", method=method, data=json.dumps(body or {}).encode() if method != "GET" else None,
+        headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=300) as response:
+        return json.load(response)
+
+
+def wait_for(condition, seconds: float):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if value := condition():
+            return value
+        time.sleep(0.3)
+    return None
+
+
+def xdo(*words: object) -> str:
+    return subprocess.run(["xdotool", *map(str, words)], capture_output=True, text=True, check=False).stdout.strip()
+
+
+def mouse() -> tuple[int, int]:
+    x, y = re.findall(r"[xy]:(\d+)", xdo("getmouselocation"))
+    return int(x), int(y)
+
+
+def editors() -> list[str]:
+    return xdo("search", "--onlyvisible", "--class", "mousepad").split()
+
+
+READ = """
+import json, gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+found = []
+def look(node, title):
+    if node is None: return
+    if node.get_role_name() == "text" and node.get_state_set().contains(Atspi.StateType.MULTI_LINE):
+        found.append([title, Atspi.Text.get_text(node, 0, -1)])
+    for i in range(node.get_child_count()): look(node.get_child_at_index(i), title)
+desktop = Atspi.get_desktop(0)
+for i in range(desktop.get_child_count()):
+    app = desktop.get_child_at_index(i)
+    if app and "mousepad" in (app.get_name() or "").lower():
+        for j in range(app.get_child_count()):
+            window = app.get_child_at_index(j)
+            look(window, window.get_name() if window else "")
+print(json.dumps(found))
+"""
+
+
+def texts() -> dict[str, str]:
+    """What every open editor contains, by window title."""
+    done = subprocess.run([SYSTEM_PYTHON, "-c", READ], capture_output=True, text=True, timeout=30, check=False)
+    return dict(json.loads(done.stdout)) if done.returncode == 0 else {"could not read": done.stderr[-300:]}
+
+
+def arrange_windows(stop: threading.Event) -> None:
+    """Move each newly opened window to a free place on the right of the app."""
+    seen, slot = set(), 0
+    while not stop.is_set():
+        for kind, size in ("mousepad", (740, 400)), ("gnome-calculator", (400, 420)):
+            for window in xdo("search", "--onlyvisible", "--class", kind).split():
+                if window not in seen:
+                    seen.add(window)
+                    xdo("windowsize", window, *size, "windowmove", window, 1150, 20 + 450 * (slot % 2))
+                    slot += 1
+        time.sleep(0.15)
+
+
+def tasks(count: int) -> list[dict]:
+    return api("GET", "/state")["tasks"][-count:]
+
+
+def finished(count: int, seconds: float = 240) -> list[dict]:
+    wait_for(lambda: len(tasks(count)) == count and all(t["status"] in DONE for t in tasks(count)), seconds)
+    return tasks(count)
+
+
+def story(shown: list[dict]) -> str:
+    lines = []
+    for task in shown:
+        lines.append(f"{task['agentName']}: {task['task']} -> {task['status']}: {task['summary']}")
+        lines += [f"   {s['title']} [{s['status']}] {s['result'][:160]}" for s in task["steps"]]
+    return "\n".join(lines)
+
+
+CAPTION = """
+import sys, tkinter as tk
+root = tk.Tk(); root.title("PaneChorus demo caption"); root.overrideredirect(True); root.geometry("1920x64+0+1016")
+label = tk.Label(root, bg="#0F172A", fg="white", font=("DejaVu Sans", 17, "bold"), anchor="w", padx=28); label.pack(fill="both", expand=True)
+def refresh():
+    label.configure(text=open(sys.argv[1]).read()); root.lift(); root.after(150, refresh)
+refresh(); root.mainloop()
+"""
+MY_WINDOW = """
+import sys, tkinter as tk
+root = tk.Tk(); root.title("My own work"); root.geometry("1040x250+30+720"); root.attributes("-topmost", True)
+box = tk.Text(root, font=("DejaVu Sans", 15), wrap="word", padx=14, pady=10); box.pack(fill="both", expand=True); box.focus_force()
+def save():
+    open(sys.argv[1], "w").write(box.get("1.0", "end-1c")); root.after(100, save)
+save(); root.mainloop()
+"""
+MY_TEXT = (
+    "this is me typing in my own window with the real keyboard. ",
+    "the agents open and fill their windows next to mine on the same screen. ",
+    "my mouse moves only when i move it. ",
+)
+
+
+class Me:
+    """A person who keeps typing, and moves the mouse now and then."""
+
+    def __init__(self, folder: Path) -> None:
+        self.saved = folder / "my-own-work.txt"
+        self.saved.unlink(missing_ok=True)
+        self.process = subprocess.Popen([SYSTEM_PYTHON, "-c", MY_WINDOW, str(self.saved)])
+        self.typed, self.pushed = "", 0
+        self.resting = threading.Event()  # the keyboard is needed for something else
+        self.busy_hand = threading.Event()  # the mouse is needed for something else, such as answering a card
+        self.stop = threading.Event()
+        self.hands = threading.Thread(target=self._work, daemon=True)
+
+    def start(self) -> None:
+        """Go to my own window and type there, until ``rest``."""
+        window = wait_for(lambda: self.saved.exists() and xdo("search", "--name", "^My own work$").split(), 20)[0]
+        if not wait_for(lambda: xdo("windowactivate", window) or xdo("getactivewindow") == window, 10):
+            raise RuntimeError("My own window did not come to the front.")
+        time.sleep(0.5)
+        self.resting.clear()
+        if not self.hands.is_alive():
+            self.hands.start()
+
+    def rest(self) -> None:
+        self.resting.set()
+        time.sleep(0.3)
+
+    def _work(self) -> None:
+        at, tick = None, 0
+        while not self.stop.is_set():
+            for letter in MY_TEXT[(tick // 60) % len(MY_TEXT)]:
+                while self.resting.is_set() and not self.stop.is_set():
+                    at = None
+                    time.sleep(0.05)
+                if self.stop.is_set():
+                    return
+                tick += 1
+                if self.busy_hand.is_set():
+                    at = None
+                else:
+                    now = mouse()
+                    self.pushed += at is not None and now != at
+                    at = (round(560 + 220 * math.sin(tick / 14)), round(860 + 60 * math.cos(tick / 9)))
+                    xdo("mousemove", *at)
+                xdo("key", "space" if letter == " " else "period" if letter == "." else letter)
+                self.typed += letter
+                time.sleep(0.08)
+
+    def finish(self) -> tuple[bool, str]:
+        self.stop.set()
+        self.hands.join()
+        time.sleep(0.5)
+        arrived = self.saved.read_text()
+        same = arrived == self.typed
+        detail = f"Typed {len(self.typed)} characters, {len(arrived)} arrived in my window. Mouse moved by someone else: {self.pushed} times."
+        return len(self.typed) >= 60 and same and not self.pushed, detail + ("" if same else f"\nTyped:   {self.typed}\nArrived: {arrived}")
+
+    def close(self) -> None:
+        self.stop.set()
+        self.process.kill()
+
+
+class Demo:
+    def __init__(self, page: Page, out: Path) -> None:
+        self.page, self.out = page, out
+
+    def say(self, text: str, pause: float = 2.5) -> None:
+        (self.out / "caption.txt").write_text(text)
+        print(text, flush=True)
+        time.sleep(pause)
+
+    def go(self, section: str) -> None:
+        self.page.get_by_role("navigation").get_by_role("button", name=section).click()
+        time.sleep(1)
+
+    def give(self, agent: str, task: str) -> None:
+        self.page.get_by_role("group", name="Agent").get_by_text(agent, exact=True).click()
+        self.page.get_by_label("Task").press_sequentially(task, delay=15)
+        self.page.get_by_role("button", name="Start", exact=True).click()
+        expect(self.page.get_by_label("Task")).to_have_value("", timeout=10_000)
+
+    def look(self):
+        """A picture of the real screen."""
+        from PIL import Image
+
+        picture = self.out / "look.png"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-video_size", "1920x1016", "-i", os.environ["DISPLAY"], "-frames:v", "1", str(picture)], check=True)
+        return Image.open(picture).convert("RGB")
+
+    def find(self, color: tuple[int, int, int], left: int, top: int, right: int, bottom: int, before=None) -> tuple[int, int, int, int] | None:
+        """Where this color is on the real screen. With `before`, only where it was not yet on that picture."""
+        left, top = max(left, 0), max(top, 0)
+        area = (left, top, min(right, 1920), min(bottom, 1016))
+        image, old = self.look().crop(area), before and before.crop(area)
+        there = [
+            (x, y) for y in range(image.height) for x in range(image.width)
+            if image.getpixel((x, y)) == color and not (old and old.getpixel((x, y)) == color)
+        ]
+        if len(there) < 200:
+            return None
+        return left + min(x for x, _ in there), top + min(y for _, y in there), left + max(x for x, _ in there), top + max(y for _, y in there)
+
+    @staticmethod
+    def glide(x: int, y: int) -> None:
+        start = mouse()
+        for part in range(1, 31):
+            xdo("mousemove", *(round(a + (b - a) * part / 30) for a, b in zip(start, (x, y))))
+            time.sleep(0.03)
+
+    def answer(self, me: Me, button: str, pet: bool) -> bool:
+        """Look for the question on the real screen and answer it with the real mouse, like a person would. My typing goes on."""
+        me.busy_hand.set()
+        try:
+            time.sleep(1.2)  # the card does not take clicks right after it appeared
+            area, before = (1480, 700, 1920, 1016), None
+            if pet:
+                x, y = mouse()
+                cat = self.find(QWEN, x - 200, max(y - 200, 760), x + 200, y + 200)  # only inside my own window
+                if not cat:
+                    return False
+                before = self.look()  # the window behind has blue buttons too
+                self.glide((cat[0] + cat[2]) // 2, (cat[1] + cat[3]) // 2)
+                time.sleep(2)  # resting on it opens the card
+                area = (cat[0] - 460, cat[1] - 260, cat[2] + 460, cat[3] + 260)
+            main = self.find((0, 103, 192), *area, before)
+            if not main:
+                return False
+            # "Deny" is just left of the blue button.
+            self.glide((main[0] + main[2]) // 2 if button == "allow" else main[0] - 35, (main[1] + main[3]) // 2)
+            xdo("click", 1)
+            time.sleep(0.4)
+            return True
+        finally:
+            me.busy_hand.clear()
+
+    # -- scenes -----------------------------------------------------------
+    def parallel(self) -> None:
+        self.say("1. Linux: two agents and me, at the same time on the same screen. Each agent has its own pointer with its name.")
+        me = Me(self.out)
+        try:
+            self.give("Qwen", "Open Notepad and write a shopping list with milk, eggs and bread")
+            self.give("Llama", "Open Notepad and write the sentence: Hello from the second agent")
+            me.start()  # while the agents still think about their first step
+            both = wait_for(lambda: sum(t["status"] in ("thinking", "acting") for t in tasks(2)) == 2, 20)
+            done = finished(2)
+            time.sleep(3)
+            kept, detail = me.finish()
+        finally:
+            me.close()
+        report("I keep typing and using my mouse while two agents work", kept, detail)
+        found = texts()
+        good = bool(both) and all(t["status"] == "completed" for t in done)
+        good &= any(all(word in t.lower() for word in ("milk", "eggs", "bread")) for t in found.values())
+        good &= any("hello from the second agent" in t.lower() for t in found.values())
+        report("Two agents write in two editors at the same time", good, f"{story(done)}\nThe editors really contain:\n{found}")
+        time.sleep(2)
+
+    def pointers(self) -> None:
+        self.say("2. Like live pointers in Google Slides: hide or show the pointer of one agent. The agent works on either way.")
+        self.give("Qwen", "Open Notepad and write the sentence: My pointer can be hidden")
+
+        def drawn() -> bool:
+            """Whether this agent's color is on the part of the screen where its editor is."""
+            picture = self.out / "pointer.png"
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-video_size", "790x1010", "-i", f"{os.environ['DISPLAY']}+1130,0", "-frames:v", "1", str(picture)], check=True)
+            from PIL import Image
+
+            colors = Image.open(picture).convert("RGB").getcolors(800_000)
+            return sum(count for count, color in colors if color == QWEN) > 300
+
+        before = wait_for(drawn, 120)
+        self.page.get_by_role("button", name="Hide Qwen's pointer").first.click()
+        time.sleep(1)
+        hidden = not drawn()
+        time.sleep(1.5)
+        running = tasks(1)[0]["status"] not in DONE
+        self.page.get_by_role("button", name="Show Qwen's pointer").first.click()
+        time.sleep(1)
+        again = drawn() or tasks(1)[0]["status"] in DONE
+        done = finished(1)
+        found = texts()
+        report("A pointer can be hidden and shown while its agent works on",
+               bool(before) and hidden and again and running and done[0]["status"] == "completed" and any("my pointer can be hidden" in t.lower() for t in found.values()),
+               f"Seen: {bool(before)}, hidden: {hidden}, back: {again}, still running meanwhile: {running}\n{story(done)}\n{found}")
+        time.sleep(2)
+
+    def together(self) -> None:
+        shared = self.out.parent / "shared-notes.txt"
+        shared.write_text("")
+        subprocess.Popen(["mousepad", "--opening-mode", "window", str(shared)])
+        self.say("3. A document is open, and both agents need that same window.")
+        task = "Switch to the window with shared-notes in its title, then write: "
+
+        def holds(shown: dict) -> bool:
+            return "shared-notes" in shown["window"]
+
+        self.give("Qwen", task + "Qwen brings the drinks")
+        held = wait_for(lambda: holds(tasks(1)[0]) or tasks(1)[0]["status"] in DONE, 120) and holds(tasks(1)[0])
+        # Paused as soon as it has the window, so that the two really need it at the same time.
+        api("POST", f"/agents/{tasks(1)[0]['agentId']}/pause", {"paused": True})
+        self.give("Llama", task + "Llama brings the cake")
+        asked = held and wait_for(lambda: tasks(1)[0]["status"] == "waiting" or holds(tasks(1)[0]), 120)
+        api("POST", "/agents/all/pause", {"paused": False})
+        self.say("They write to each other and find a solution: both work in it at once.", 1)
+        self.go("Chat")
+        done = finished(2)
+        said = [f"{m['senderName']} to {m['to']}: {m['text']}" for m in api("GET", "/state")["messages"] if m.get("to")]
+        found = texts()
+        both = any("brings the drinks" in t and "brings the cake" in t for t in found.values())
+        report("Agents that need the same document agree, and both write in it", bool(asked) and both and len(said) >= 2 and not any("when you are done" in line for line in said) and all(t["status"] == "completed" for t in done),
+               story(done) + "\n" + "\n".join(said) + f"\n{found}")
+        self.say("Both texts are in the document, and nobody's text was lost.", 5)
+        self.go("Home")
+
+    def permission(self) -> None:
+        target = Path.home() / "old-notes.txt"
+        self.say("4. An agent wants to delete a real file. It asks on a small card, while I just keep typing.")
+        me = Me(self.out)
+        try:
+            for button, expected in ("deny", "denied"), ("allow", "completed"):
+                target.write_text("Test file for the permission demo.")
+                me.rest()  # giving a task needs my keyboard too
+                self.give("Qwen", f"Run this shell command: rm {target}")
+                me.start()
+                asked = wait_for(lambda: api("GET", "/state")["approvals"], 120)
+                time.sleep(4)
+                waited = target.exists()
+                clicked = bool(asked) and self.answer(me, button, pet=button == "allow")
+                done = finished(1, 60)
+                right = waited and clicked and done[0]["status"] == expected and target.exists() == (button == "deny")
+                report("A denied deletion does not happen" if button == "deny" else "I allow it through the pet that follows my mouse, and only then the file goes", right, f"Asked: {bool(asked)}, clicked: {clicked}, the file is there: {target.exists()}\n{story(done)}")
+                if button == "deny":
+                    me.rest()
+                    self.say("Denied: the file is still there. Now I choose the little pet instead of the card.", 1)
+                    self.go("Settings")
+                    choice = self.page.get_by_label("How agents ask for permission")
+                    choice.scroll_into_view_if_needed()
+                    time.sleep(1)
+                    choice.select_option(value="pet")
+                    time.sleep(2)
+                    self.go("Home")
+                    self.say("The pet follows my mouse. I rest on it, its card opens, and I allow this once.", 0)
+                else:
+                    self.say("Allowed: the file is gone. My typing never stopped." if right else "This did not work.", 3)
+            kept, detail = me.finish()
+            report("I keep typing in my own window while I answer", kept, detail)
+        finally:
+            me.close()
+            target.unlink(missing_ok=True)
+
+    def ranks(self) -> None:
+        """Whatever the manager answers, it must be what happens. A small model may well decide to pass the question on to me."""
+        self.say("5. Ranks: Llama is a manager now, and may answer questions about commands for me.")
+        folder = Path.home() / "party-plans"
+        shutil.rmtree(folder, ignore_errors=True)
+        state = api("GET", "/state")
+        llama = next(a for a in state["agents"] if a["name"] == "Llama")
+        api("PUT", "/agents", {**llama, "rank": "manager"})
+        api("PUT", "/settings", {"settings": {"rankPowers": {"submanager": [], "manager": ["admin_shell"], "head": []}}})
+        before = len(state["messages"])
+        self.give("Qwen", f"Run this shell command: mkdir {folder}")
+        self.go("Chat")
+        answered = wait_for(lambda: [m for m in api("GET", "/state")["messages"][before:] if m["senderId"] == llama["id"]], 120)
+        said = answered[0]["text"] if answered else "nothing"
+        passed_on = bool(answered) and not said.startswith(("Yes.", "No."))
+        asked = bool(wait_for(lambda: api("GET", "/state")["approvals"], 5 if passed_on else 2))
+        self.say(f"Llama answered: {said[:90]}", 4)
+        for waiting in api("GET", "/state")["approvals"]:
+            api("POST", f"/approvals/{waiting['id']}", {"approve": False})
+        done = finished(1, 90)
+        ran = any(s["action"] == "run_command" and s["status"] == "completed" and s.get("answeredBy") == "Llama" for s in done[0]["steps"])
+        right = asked and not folder.exists() if passed_on else folder.exists() == ran and (ran or not said.startswith("Yes."))
+        report("A manager answers a lower-ranked agent, and only what it allowed happens", bool(answered) and right,
+               f"Llama: {said}\nI was asked: {asked}, the folder is there: {folder.exists()}\n{story(done)}")
+        api("PUT", "/agents", {**llama, "rank": "helper"})
+        shutil.rmtree(folder, ignore_errors=True)
+        self.go("Home")
+
+    def background(self) -> None:
+        self.say("6. An agent also works on in a window that is minimized.")
+        self.give("Llama", "Open Notepad and write: Written in the background")
+        opened = wait_for(lambda: any(s["action"] == "open_app" and s["status"] == "completed" for s in tasks(1)[0]["steps"]), 120)
+        api("POST", f"/agents/{tasks(1)[0]['agentId']}/pause", {"paused": True})
+        window = (editors() or [""])[-1]
+        xdo("windowminimize", window)
+        time.sleep(2)
+        api("POST", "/agents/all/pause", {"paused": False})
+        done = finished(1)
+        hidden = bool(window) and window not in editors()
+        found = texts()
+        report("An agent works in a minimized window", bool(opened) and hidden and done[0]["status"] == "completed" and any("written in the background" in t.lower() for t in found.values()),
+               f"Still minimized: {hidden}\n{story(done)}\n{found}")
+        self.say("Done, and the window never popped up. I open it to check.", 1)
+        xdo("windowmap", window, "windowactivate", window)
+        time.sleep(4)
+        self.say("End of the demo.", 2)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--app", required=True)
+    parser.add_argument("--out", required=True)
+    options = parser.parse_args()
+    out = Path(options.out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+
+    # Closing the editor between scenes looks like a crash to it; it should not ask about that.
+    subprocess.run(["gsettings", "set", "org.xfce.mousepad.preferences.file", "session-restore", "never"], check=False)
+
+    # Load both models first, so the video does not start with a long wait.
+    for model in MODELS.values():
+        body = json.dumps({"model": model, "prompt": "Hi", "stream": False, "options": {"num_predict": 1}}).encode()
+        urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:11434/api/generate", data=body), timeout=300).read()
+
+    app = subprocess.Popen(
+        [options.app, "--no-window"], stdout=open(out / "app.log", "w"), stderr=subprocess.STDOUT,
+        env={**os.environ, "PANECHORUS_TOKEN": TOKEN, "PANECHORUS_HOME": str(out.parent / "demo-home")},
+    )
+    started: list[subprocess.Popen] = [app]
+    recorder, stop, crashed = None, threading.Event(), True
+    try:
+        def up():
+            try:
+                return api("GET", "/state")
+            except OSError:
+                return None
+
+        state = wait_for(up, 60)
+        if not state:
+            report("The packaged app starts", False, (out / "app.log").read_text()[-1500:])
+            sys.exit(1)
+        report("The packaged app starts", state["desktopAvailable"] and not state["desktopNote"], f"Version {state['version']}. {state['desktopNote']}")
+        qwen = next(a for a in state["agents"] if a["id"] == "agent-ollama")
+        api("PUT", "/agents", {**qwen, "name": "Qwen", "shortTag": "Qwen", "model": MODELS["Qwen"], "cursorColor": "#4F46E5", "pet": "cat", "notes": "Local model on this computer."})
+        api("PUT", "/agents", {**qwen, "id": "", "name": "Llama", "shortTag": "Llama", "model": MODELS["Llama"], "cursorColor": "#BE123C", "pet": "dog", "notes": "A second local model on this computer."})
+        for agent in api("GET", "/state")["agents"]:
+            api("POST" if agent["name"] in MODELS else "DELETE", f"/agents/{agent['id']}" + ("/test" if agent["name"] in MODELS else ""))
+        ready = [a["name"] for a in api("GET", "/state")["agents"] if a["lastStatus"] == "ready"]
+        report("Two different models are ready", len(ready) == 2, ", ".join(ready))
+
+        (out / "caption.txt").write_text("PaneChorus on Linux")
+        started.append(subprocess.Popen([SYSTEM_PYTHON, "-c", CAPTION, str(out / "caption.txt")]))
+        recorder = subprocess.Popen(
+            ["ffmpeg", "-y", "-f", "x11grab", "-framerate", "12", "-draw_mouse", "1", "-video_size", "1920x1080", "-i", os.environ["DISPLAY"],
+             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-threads", "1", "-movflags", "+faststart", str(out / "panechorus-linux-demo.mp4")],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=open(out / "ffmpeg.log", "w"),
+        )
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch_persistent_context(
+                str(out.parent / "demo-browser"), executable_path=shutil.which(os.environ.get("CHROME", "google-chrome")), headless=False, no_viewport=True, ignore_default_args=["--enable-automation"],
+                args=[f"--app={BASE}/#token={TOKEN}", f"--window-position={UI[0]},{UI[1]}", f"--window-size={UI[2]},{UI[3]}", "--no-first-run"],
+            )
+            page = wait_for(lambda: next((p for p in browser.pages if str(PORT) in p.url), None), 20) or browser.pages[0]
+            page.set_default_timeout(30_000)
+            page.get_by_label("Task").wait_for(timeout=30_000)
+            threading.Thread(target=arrange_windows, args=(stop,), daemon=True).start()
+            demo = Demo(page, out)
+            for scene in (demo.parallel, demo.pointers, demo.together, demo.permission, demo.ranks, demo.background):
+                try:
+                    api("POST", "/stop-all")
+                    api("POST", "/agents/all/pause", {"paused": False})
+                    wait_for(lambda: all(t["status"] in DONE for t in api("GET", "/state")["tasks"]), 20)
+                    api("POST", "/tasks/clear")
+                    subprocess.run(["pkill", "-x", "mousepad"], check=False)  # this desktop belongs to the demo alone
+                    time.sleep(1)
+                    demo.go("Home")
+                    scene()
+                except Exception as exc:  # keep going, so one run shows every problem
+                    page.screenshot(path=out / f"failed-{scene.__name__}.png")
+                    report(f"Scene '{scene.__name__}' ran", False, re.sub(r"\x1b\[\d+m", "", str(exc))[:900] + "\n" + story(tasks(2)))
+            browser.close()
+        crashed = False
+    finally:
+        stop.set()
+        if recorder:
+            recorder.communicate(b"q", timeout=60)
+        for process in started:
+            process.terminate()
+        (out / "results.json").write_text(json.dumps([{"check": n, "passed": p, "detail": d} for n, p, d in results], indent=2, ensure_ascii=False))
+    failed = [name for name, passed, _ in results if not passed]
+    print(f"{len(results) - len(failed)} passed, {len(failed)} failed: {failed}")
+    sys.exit(1 if failed or crashed else 0)
+
+
+if __name__ == "__main__":
+    main()

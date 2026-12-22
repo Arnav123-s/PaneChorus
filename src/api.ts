@@ -13,13 +13,13 @@ function readToken(): string {
 
 const token = readToken();
 
-export async function send(method: 'POST' | 'PUT' | 'DELETE', path: string, body: unknown = {}): Promise<unknown> {
+export async function send(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body: unknown = {}): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       method,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: method === 'DELETE' ? undefined : JSON.stringify(body),
+      body: method === 'DELETE' || method === 'GET' ? undefined : JSON.stringify(body),
     });
   } catch {
     throw new Error('PaneChorus is not running. Start it again to continue.');

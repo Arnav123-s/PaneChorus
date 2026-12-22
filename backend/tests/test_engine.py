@@ -4,6 +4,7 @@ import pytest
 
 from fakes import step
 from panechorus.actions import exact_schema
+from panechorus.companion import PETS
 from panechorus.desktop import DesktopError, Element, Window
 from panechorus.engine import EngineError, Task, _joined, all_done, finished_question, given_command
 from panechorus.providers import ProviderError
@@ -172,6 +173,8 @@ async def test_team_and_review(make_engine, desktop, until):
     engine.store.data["routing"]["safetyReviewAgentId"] = "agent-claude"
     tasks = await engine.launch_team("A and B")
     assert [(t.agent["id"], t.text) for t in tasks] == [("agent-ollama", "A"), ("agent-gemini", "B")]
+    shown = {t["agentId"]: t for t in engine.state()["tasks"]}
+    assert shown["agent-ollama"]["partners"] == ["agent-gemini"] and shown["agent-gemini"]["goal"] == "A and B"
     await until(lambda: any(a["review"] for a in engine.approvals.values()))
     approval = next(iter(engine.approvals.values()))
     assert approval["review"]["verdict"] == "be_careful"
@@ -323,6 +326,8 @@ async def test_two_agents_waiting_for_each_other_do_not_hang(make_engine, deskto
     engine = make_engine()
     a, b = (engine.start_task(x, "t") for x in ("agent-ollama", "agent-gemini"))
     a.window, b.window = desktop.open_app("one"), desktop.open_app("two")
+    for window in desktop.open.values():
+        window["elements"] = [("Button", "Go", "")]  # nothing that two agents could do together
     a.waiting_for = b
     with pytest.raises(DesktopError, match="waits for yours"):
         await engine._solve_clash(b, a.window, reused=True)
@@ -579,6 +584,7 @@ async def test_agents_that_need_the_same_document_agree_and_work_in_it_together(
 async def test_agents_still_find_a_solution_when_no_model_answers(make_engine, desktop, until):
     engine, first = await shared_document(make_engine, desktop, until)
     engine.pause_agent("agent-ollama", True)  # a paused agent stands still, so its model is not asked
+    first.snapshot = None  # it was only just looking at the window: that must not make the other one wait
     second = engine.start_task("agent-gemini", SHARED + "Me too")
     await until(done(second))
     assert second.status == "completed" and desktop.open[100]["elements"][0][2] == "Me too"
@@ -696,11 +702,12 @@ async def test_card_shows_the_oldest_question_and_takes_the_answer(make_engine, 
     overlay.answer(old, "yes")  # a late click on the old card approves nothing else
     await asyncio.sleep(0.05)
     assert second.status == "awaiting_approval"
-    engine.store.data["settings"]["askOnScreen"] = False
+    engine.store.data["settings"]["askStyle"] = "hidden"
     engine.settings_changed()
     assert overlay.card is None and engine.approvals
-    engine.store.data["settings"]["askOnScreen"] = True
+    engine.store.data["settings"]["askStyle"] = "pet"
     engine.settings_changed()
+    assert overlay.card["style"] == "pet"
     overlay.answer(overlay.card["id"], "no")
     await until(lambda: second.status == "denied")
     assert overlay.card is None
@@ -776,3 +783,102 @@ async def test_agents_know_who_else_is_here_but_not_what_the_user_does(make_engi
     assert "Add up the invoices" in cloud and "Add up the invoices" not in local
     engine.stop_all()
     await until(done(other))
+
+
+async def test_a_small_model_cannot_be_done_before_it_wrote_the_given_text(make_engine, desktop, until):
+    handle = desktop.add("notes.txt - Notepad", "notepad.exe", [("Document", "Text editor", "")])
+    engine = make_engine(agent_ollama=[
+        step("focus_window", "w1"), step("finish", text="Done."), step("write_text", element=1, text="Hello there"), step("finish", text="Done."),
+    ])
+    task = engine.start_task("agent-ollama", "Switch to the window with notes in its title, then write: Hello there")
+    await until(done(task))
+    assert task.status == "completed" and desktop.open[handle]["elements"][0][2] == "Hello there"
+    engine.ask.answers["agent-ollama"] = [step("finish", text="No.")] * 3  # it can still end
+    task = engine.start_task("agent-ollama", "Open Notepad and write: Hi")
+    await until(done(task))
+    assert task.runner.done()
+
+
+async def test_an_agent_chooses_its_own_name_and_pet(make_engine):
+    engine = make_engine(
+        agent_gemini=[{"name": "Pixel the Great", "pet": "frog"}, {"name": "Nova", "pet": "dragon"}],
+        agent_claude=[{"name": "PaneChorus", "pet": "dog"}, {"name": "pixel!", "pet": "dog"}],
+    )
+    gemini, claude = engine.store.agent("agent-gemini"), engine.store.agent("agent-claude")
+    await engine.introduce("agent-gemini")
+    assert (gemini["name"], gemini["shortTag"], gemini["pet"]) == ("Pixel", "Pixel", "frog")
+    # Its name stands on every request, so it may not be the name of the app or of a colleague.
+    for _ in range(2):
+        await engine.introduce("agent-claude")
+        assert (claude["name"], claude["pet"]) == ("Claude", "dog")
+    await engine.introduce("agent-gemini")
+    assert gemini["name"] == "Nova" and gemini["pet"] in PETS
+    with pytest.raises(EngineError):
+        await engine.introduce("nobody")
+
+
+INSTALL = step("run_command", "Set-Volume -NewFileSystemLabel X")  # not on the read-only list, so somebody has to allow it
+
+
+def ranked(engine, **powers):
+    engine.store.agent("agent-claude")["rank"] = "manager"
+    engine.store.data["settings"]["rankPowers"] = {"submanager": [], "manager": ["admin_shell"], "head": [], **powers}
+
+
+async def test_a_manager_answers_for_the_user(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[INSTALL, INSTALL, step("finish", text="Done.")], agent_claude=[
+        {"answer": "no", "reason": "Not needed."}, {"answer": "yes", "reason": "It fits."},
+    ])
+    ranked(engine)
+    task = engine.start_task("agent-ollama", "Name the drive X", "co_work")
+    await until(done(task))
+    assert task.status == "completed" and not engine.approvals and task.approvals == 0
+    assert [s["status"] for s in task.steps[:2]] == ["denied", "completed"] and task.steps[1]["answeredBy"] == "Claude"
+    assert [c for c in desktop.calls if c[0] == "run_command"] == [("run_command", INSTALL["target"])]  # only after the yes
+    said = [(m["senderId"], m["text"][:4]) for m in engine.store.data["messages"]]
+    assert said == [("agent-ollama", "May "), ("agent-claude", "No. "), ("agent-ollama", "May "), ("agent-claude", "Yes.")]
+
+
+@pytest.mark.parametrize("why", ["unsure", "broken", "same rank", "no power", "paused", "payment", "own files", "demoted meanwhile"])
+async def test_everything_a_manager_may_not_decide_goes_to_the_user(make_engine, desktop, until, why):
+    target = {"payment": "Start-Process buy-now", "own files": "Set-Content ~/.panechorus/state.json x"}.get(why, INSTALL["target"])
+    engine = make_engine(agent_ollama=[step("run_command", target)], agent_claude=[{"answer": "ask_the_user" if why == "unsure" else "yes", "reason": "Hm."}])
+    ranked(engine, **({"manager": ["system_config"]} if why == "no power" else {}))
+    claude, plain = engine.store.agent("agent-claude"), engine.ask
+    claude["paused"] = why == "paused"
+    if why == "same rank":
+        engine.store.agent("agent-ollama")["rank"] = "manager"
+
+    async def ask(agent, *rest):
+        if agent is claude and why == "broken":
+            raise ProviderError("offline")
+        if agent is claude and why == "demoted meanwhile":
+            claude["rank"] = "helper"
+        return await plain(agent, *rest)
+
+    engine.ask = ask
+    task = engine.start_task("agent-ollama", "Do it", "co_work")
+    await until(lambda: engine.approvals)
+    assert not any(c[0] == "run_command" for c in desktop.calls)
+    engine.decide(next(iter(engine.approvals)), False)
+    await until(done(task))
+    assert task.status == "denied"
+
+
+async def test_a_manager_who_says_no_twice_is_not_asked_again(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("run_command", f"Set-Volume {n}") for n in range(3)], agent_claude=[{"answer": "no", "reason": ""}] * 3)
+    ranked(engine)
+    engine.start_task("agent-ollama", "Do it", "co_work")
+    await until(lambda: engine.approvals)
+    assert len(engine.ask.answers["agent-claude"]) == 1
+    engine.stop_all()
+
+
+async def test_a_head_agent_can_propose_work_for_another_in_a_chat(make_engine, desktop, until):
+    engine = make_engine(agent_claude=[{"text": "Ollama can do it.", "proposedTask": "Open Notepad", "proposedFor": "ollama"}])
+    engine.store.agent("agent-claude")["rank"] = "head"
+    await engine.chat("@claude who opens Notepad?")
+    await until(lambda: not engine.chat_busy)
+    task = engine.launch_proposal(engine.store.data["messages"][-1]["id"])
+    assert task.agent["id"] == "agent-ollama"
+    engine.stop_all()

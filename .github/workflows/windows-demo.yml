@@ -38,7 +38,7 @@ jobs:
           npm run build
           pip install -r backend/requirements-dev.txt -r demo/requirements.txt
           pyinstaller --noconfirm --onefile --name PaneChorus --paths backend `
-            --add-data "$pwd\dist;ui" --collect-all uiautomation --hidden-import keyring.backends.Windows `
+            --add-data "$pwd\dist;ui" --add-data "$pwd\backend\panechorus\pets.json;panechorus" --collect-all uiautomation --hidden-import keyring.backends.Windows `
             --distpath release backend\app.py
       - uses: actions/upload-artifact@v4
         with: { name: PaneChorus-windows, path: release/PaneChorus.exe, retention-days: 14 }

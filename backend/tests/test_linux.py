@@ -273,6 +273,39 @@ def test_card_is_answered_without_taking_the_focus(desktop, notepad):
         overlay.close()
 
 
+@pytest.mark.parametrize("style", ["pet", "pointer"])
+def test_pet_follows_the_mouse_lets_clicks_through_and_opens_its_card(desktop, notepad, style):
+    overlay, answers, screen = create_overlay(), [], desktop._screen
+
+    def go(x, y, *more):
+        subprocess.run(["xdotool", "mousemove", str(x), str(y), *more], check=True)
+
+    try:
+        desktop._bring_to_front(notepad.handle)
+        front = screen.front()
+        go(300, 300)
+        overlay.ask({**REQUEST, "style": style}, lambda *answer: answers.append(answer))
+        time.sleep(0.5)
+        go(900, 500)
+        time.sleep(1.5)
+        friend = overlay._follower
+        assert 900 < friend.box[0] < 1000 and 500 < friend.box[1] < 600
+        x, y = (friend.box[0] + friend.box[2]) // 2, (friend.box[1] + friend.box[3]) // 2
+        go(x, y)
+        assert screen.root.query_pointer().child.id != overlay._friend.id  # a click goes to what is behind it
+        assert wait_for(lambda: overlay._card and friend.card, 2)
+        place = card.draw(REQUEST, friend.scale)[1]["yes"]
+        time.sleep(1.2)
+        go(friend.card[0] + (place[0] + place[2]) // 2, friend.card[1] + (place[1] + place[3]) // 2, "click", "1")
+        assert wait_for(lambda: answers == [("ok-1", "yes")], 2)
+        go(100, 1000)
+        assert wait_for(lambda: not overlay._card, 4)  # it closes again and comes along
+        assert wait_for(lambda: friend.box[0] < 250, 3)
+        assert screen.front() == front
+    finally:
+        overlay.close()
+
+
 def test_agents_keep_working_behind_other_windows_and_minimized(desktop, notepad, user):
     subprocess.run(["xdotool", "windowminimize", str(notepad.handle)], check=True)
     assert wait_for(lambda: desktop._screen.minimized(notepad.handle))

@@ -14,7 +14,7 @@ from typing import Callable
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import card
+from . import card, companion
 
 
 class X11Overlay:
@@ -31,7 +31,7 @@ class X11Overlay:
         self._queue.put(("hide", agent_id))
 
     def ask(self, request: dict | None, answer: Callable[[str, str], None]) -> None:
-        """Show this request as a small card, or none. ``answer`` gets its id and "no", "yes" or "always", on the overlay thread."""
+        """Show this request, or none, in its "style": a card, pet or pointer. ``answer`` gets its id and "no", "yes" or "always", on the overlay thread."""
         self._queue.put(("ask", request, answer))
 
     def close(self) -> None:
@@ -48,11 +48,12 @@ class X11Overlay:
         self._cursors: dict[str, dict] = {}
         self._outlines: dict[str, object] = {}
         self._card, self._asked, self._answer, self._places, self._shown = None, None, None, {}, 0.0
+        self._friend, self._follower, self._frame = None, None, -1
         ticks = 0
         while True:
             try:
                 # Without a cursor or a card there is nothing to do, so wait for work.
-                command = self._queue.get(timeout=0.015 if self._cursors else 0.05 if self._card else None)
+                command = self._queue.get(timeout=0.015 if self._cursors or self._friend else 0.05 if self._card else None)
                 if command[0] == "close":
                     self._screen.display.close()
                     return
@@ -64,6 +65,7 @@ class X11Overlay:
                     self._place(*command[1:])
             except queue.Empty:
                 pass
+            self._follow()
             self._move(look=ticks % 10 == 0)
             self._clicks()
             ticks += 1
@@ -71,16 +73,53 @@ class X11Overlay:
     def _show_card(self, request: dict | None, answer: Callable[[str, str], None]) -> None:
         if request == self._asked:
             return
-        if self._card:
-            self._card.destroy()
-        self._card, self._asked, self._answer = None, request, answer
+        for window in (self._card, self._friend):
+            if window:
+                window.destroy()
+        self._card, self._friend, self._asked, self._answer = None, None, request, answer
         if not request:
             return
         whole = self._screen.display.screen()
         left, top, width, height = (self._screen._get(self._screen.root, "_NET_WORKAREA") or (0, 0, whole.width_in_pixels, whole.height_in_pixels))[:4]
-        image, self._places = card.draw(request, card.scale_for(whole.height_in_pixels))
-        self._card = self._window(image.convert("RGBA"), left + width - image.width - 16, top + height - image.height - 16, clicks=True)
+        if request.get("style") in ("pet", "pointer"):
+            scale = card.scale_for(whole.height_in_pixels)
+            image = self._picture(0, ("wave", 0, 0))
+            self._follower = companion.Follower(image.size, (left, top, left + width, top + height), self._mouse(), scale)
+            self._friend, self._frame = self._window(image, *self._follower.box[:2]), None
+            return
+        self._open_card(lambda size: (left + width - size[0] - 16, top + height - size[1] - 16))
+
+    def _open_card(self, place: Callable[[tuple[int, int]], tuple[int, int]]) -> None:
+        image, self._places = card.draw(self._asked, card.scale_for(self._screen.display.screen().height_in_pixels))
+        self._card = self._window(image.convert("RGBA"), *place(image.size), clicks=True)
         self._shown = time.monotonic()
+
+    def _mouse(self) -> tuple[int, int]:
+        at = self._screen.root.query_pointer()
+        return at.root_x, at.root_y
+
+    def _picture(self, frame: int, pose: tuple[str, int, int]) -> Image.Image:
+        scale = card.scale_for(self._screen.display.screen().height_in_pixels)
+        return companion.draw(self._asked["style"], self._asked["agentName"], self._asked["color"], scale, frame, pose, self._asked.get("pet", "cat"))
+
+    def _follow(self) -> None:
+        """The pet or pointer goes after the mouse, and its card opens and closes."""
+        if not self._friend:
+            return
+        now, before, mouse = time.monotonic(), self._follower.box, self._mouse()
+        opened = self._follower.step(mouse, now)
+        if opened and not self._card:
+            self._open_card(self._follower.open)
+        elif self._card and not opened:
+            self._card.destroy()
+            self._card = None
+        if self._follower.box != before:
+            self._friend.configure(x=self._follower.box[0], y=self._follower.box[1])
+        if (frame := (int(now / companion.FRAME), self._follower.pose(mouse))) != self._frame:
+            self._frame = frame
+            self._paint(self._friend, self._picture(*frame))
+            self._friend.clear_area()
+            self._friend.configure(stack_mode=self._screen.X.Above)
 
     def _clicks(self) -> None:
         while self._screen.display.pending_events():
@@ -99,18 +138,22 @@ class X11Overlay:
             x, y, image.width, image.height, 0, screen.display.screen().root_depth,
             override_redirect=1, event_mask=x11.ButtonPressMask if clicks else 0, background_pixel=0,
         )
+        self._paint(window, image)
+        if not clicks:
+            window.shape_rectangles(self._shape.SO.Set, self._shape.SK.Input, x11.Unsorted, 0, 0, [])
+        window.map()
+        return window
+
+    def _paint(self, window, image: Image.Image) -> None:
+        screen = self._screen
         picture = window.create_pixmap(image.width, image.height, screen.display.screen().root_depth)
         picture.put_pil_image(picture.create_gc(), 0, 0, image.convert("RGB"))
         mask = window.create_pixmap(image.width, image.height, 1)
         mask.put_pil_image(mask.create_gc(foreground=1, background=0), 0, 0, image.getchannel("A").point(lambda a: 255 if a > 127 else 0).convert("1"))
         window.shape_mask(self._shape.SO.Set, self._shape.SK.Bounding, 0, 0, mask)
-        if not clicks:
-            window.shape_rectangles(self._shape.SO.Set, self._shape.SK.Input, x11.Unsorted, 0, 0, [])
         window.change_attributes(background_pixmap=picture)
         mask.free()
         picture.free()
-        window.map()
-        return window
 
     @staticmethod
     def _draw(label: str, color: str) -> Image.Image:

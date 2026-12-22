@@ -2,6 +2,7 @@ import { CheckCircle2, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { send, type Run } from '../api';
 import type { StudioState } from '../types';
+import { Command } from './Setup';
 import { Button, Card, Toggle } from './ui';
 
 export function SystemView({ state, run }: { state: StudioState; run: Run }) {
@@ -19,12 +20,20 @@ export function SystemView({ state, run }: { state: StudioState; run: Run }) {
     setTesting(false);
   };
 
+  const [program, ...rest] = state.mcpCommand;
+  const others = [
+    `codex mcp add panechorus -- "${program}" ${rest.join(' ')}`,
+    `claude mcp add --scope user panechorus -- "${program}" ${rest.join(' ')}`,
+    `gemini mcp add --scope user panechorus "${program}" -- ${rest.join(' ')}`,
+    `copilot mcp add panechorus -- "${program}" ${rest.join(' ')}`,
+  ];
+
   return (
     <div className="space-y-5 max-w-3xl">
       <Card title="Status" action={<Button onClick={() => void testAll()} disabled={testing}>{testing ? 'Testing…' : 'Test all agents'}</Button>}>
         <ul className="space-y-3">
           {checks.map(([good, title, detail]) => (
-            <li key={title} className="flex items-start gap-3 text-xs">
+            <li key={title} className="flex items-start gap-3 text-sm">
               {good ? <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" /> : <XCircle className="h-4 w-4 text-rose-600 shrink-0" />}
               <div>
                 <p className="text-sm font-medium">{title}</p>
@@ -44,15 +53,17 @@ export function SystemView({ state, run }: { state: StudioState; run: Run }) {
           />
         }
       >
-        <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
+        <div className="space-y-2 text-sm text-slate-600 dark:text-slate-300">
           <p>
             Claude Desktop and other apps that can start local MCP servers can give tasks to your agents. They cannot approve anything:
             risky steps still wait for you here. Any app on this computer under your user account can use this while it is on.
           </p>
           {state.settings.allowOtherApps && (
             <>
-              <p>Add this to the app&apos;s MCP settings, then restart it. In Claude Desktop: Settings, Developer, Edit Config.</p>
-              <pre className="overflow-x-auto rounded-md bg-slate-100 dark:bg-slate-800 px-3 py-2 select-all">
+              <p><b>Codex, Claude Code, Gemini or Copilot:</b> type one line in a terminal, then restart the app.</p>
+              {others.map((line) => <Command key={line} text={line} />)}
+              <p className="pt-2"><b>Claude Desktop:</b> Settings, Developer, Edit Config. Add this, then restart it.</p>
+              <pre className="overflow-x-auto rounded-lg bg-slate-100 dark:bg-slate-800 px-3 py-2 select-all">
                 {JSON.stringify({ mcpServers: { panechorus: { command: state.mcpCommand[0], args: state.mcpCommand.slice(1) } } }, null, 2)}
               </pre>
             </>
@@ -60,15 +71,15 @@ export function SystemView({ state, run }: { state: StudioState; run: Run }) {
         </div>
       </Card>
       <Card title="Stopping agents">
-        <p className="text-xs text-slate-600 dark:text-slate-300">
+        <p className="text-sm text-slate-600 dark:text-slate-300">
           Press <kbd className="font-mono font-semibold">Ctrl+Alt+Esc</kbd> anywhere to stop every agent, or use Stop all at the top of this window.
         </p>
       </Card>
       <Card title="Limits to know about">
-        <ul className="list-disc pl-4 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+        <ul className="list-disc pl-4 space-y-1.5 text-sm text-slate-600 dark:text-slate-300">
           <li>Agents cannot use {linux ? 'the lock screen, or windows that ask for your system password' : 'windows that run as administrator, UAC prompts, or the lock screen'}.</li>
           <li>Agents cannot see or click PaneChorus itself, and cannot fill in password fields.</li>
-          <li>Some apps do not support background control. In Co-Work the agent then asks before it uses your mouse or keyboard for a moment. If you say no, it looks for another way.</li>
+          <li>Some apps do not support background control. In “Side by side” the agent then asks before it uses your mouse or keyboard for a moment. If you say no, it looks for another way.</li>
           <li>What an agent reads is sent to that agent&apos;s provider. With a local model it stays on this computer.</li>
           <li>Tasks, chat and settings are saved in the .panechorus folder in your user folder.</li>
         </ul>

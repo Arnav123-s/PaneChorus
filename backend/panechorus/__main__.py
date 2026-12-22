@@ -105,12 +105,25 @@ def main() -> None:
         kernel32.GetCurrentProcess.restype = ctypes.c_void_p
         kernel32.SetPriorityClass(ctypes.c_void_p(kernel32.GetCurrentProcess()), 0x4000)
     else:
+        if sys.platform.startswith("linux"):
+            from .desktop.linux import guards_go_first
+
+            guards_go_first()
+            if getattr(sys, "frozen", False):
+                # The package has its own libraries. Programs that agents start must use those of the system.
+                before = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+                os.environ.pop("LD_LIBRARY_PATH", None)
+                if before:
+                    os.environ["LD_LIBRARY_PATH"] = before
         os.nice(5)
     # A fresh secret on every start. PANECHORUS_TOKEN exists for development and tests.
     token = os.environ.pop("PANECHORUS_TOKEN", "") or secrets.token_urlsafe(32)
     url = f"http://127.0.0.1:{options.port}/#token={token}"
 
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if sys.platform != "win32":
+        # Else a restart right after quitting fails for a minute. On Windows this option would allow a second copy instead.
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         server.bind(("127.0.0.1", options.port))
     except OSError:
@@ -147,7 +160,7 @@ def main() -> None:
 
     app.on_startup.append(ready)
     app.on_cleanup.append(gone)
-    web.run_app(app, sock=server, print=None, access_log=None)  # request lines can carry the token
+    web.run_app(app, sock=server, print=None, access_log=None, shutdown_timeout=3)  # request lines can carry the token
 
 
 if __name__ == "__main__":

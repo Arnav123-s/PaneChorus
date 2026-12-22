@@ -246,7 +246,7 @@ class Me:
 
     def _work(self) -> None:
         user32.GetForegroundWindow.restype = wintypes.HWND
-        mine, at, tick = user32.GetForegroundWindow(), (700, 820), 0
+        mine, at, before, tick = user32.GetForegroundWindow(), (700, 820), (700, 820), 0
         while not self.stop.is_set():
             for letter in MY_TEXT[(tick // 60) % len(MY_TEXT)]:
                 if self.stop.is_set():
@@ -256,12 +256,12 @@ class Me:
                 if (point.x, point.y) != at:
                     time.sleep(0.005)  # look twice, so that an old reading does not count
                     user32.GetCursorPos(ctypes.byref(point))
-                    self.pushed += (point.x, point.y) != at
+                    self.pushed += (point.x, point.y) not in (at, before)  # a busy Windows can still be at my own last step
                 self.stolen += user32.GetForegroundWindow() != mine
                 tick += 1
                 to = (round(700 + 220 * math.sin(tick / 14)), round(820 + 60 * math.cos(tick / 9)))
                 if user32.SetCursorPos(*to):  # Windows can refuse; then the pointer rightly stays where it was
-                    at = to
+                    at, before = to, at
                 key = user32.VkKeyScanW(ctypes.c_wchar(letter)) & 0xFF
                 user32.keybd_event(key, 0, 0, 0)
                 user32.keybd_event(key, 0, 2, 0)
@@ -296,26 +296,28 @@ class Demo:
         self.page.get_by_role("navigation").get_by_role("button", name=section).click()
         time.sleep(1)
 
-    def give(self, agent: str, task: str, mode: str = "Co-Work") -> None:
-        self.page.get_by_label("Agent", exact=True).select_option(label=agent)
+    def give(self, agent: str, task: str, mode: str = "Side by side") -> None:
+        self.page.get_by_role("group", name="Agent").get_by_text(agent, exact=True).click()
+        if not self.page.get_by_role("button", name=mode, exact=True).is_visible():
+            self.page.get_by_role("button", name="How they work").click()
         self.page.get_by_role("button", name=mode, exact=True).click()
         self.page.get_by_label("Task").press_sequentially(task, delay=18)
-        self.page.get_by_role("button", name="Run", exact=True).click()
+        self.page.get_by_role("button", name="Start", exact=True).click()
         expect(self.page.get_by_label("Task")).to_have_value("", timeout=10_000)
 
     # -- scenes -----------------------------------------------------------
     def agents(self) -> None:
         self.say("1. Two real local models are connected. Each one is tested against its own server.")
-        self.go("Agents")
-        self.page.get_by_role("button", name="Test", exact=True).first.click()
+        self.go("My agents")
+        self.page.get_by_role("button", name="Check", exact=True).first.click()
         expect(self.page.get_by_text("Connected, qwen2.5:3b is available.")).to_be_visible(timeout=20_000)
         ready = [a["name"] for a in api("GET", "/state")["agents"] if a["lastStatus"] == "ready"]
         report("Two different models are ready", len(ready) >= 2, ", ".join(ready))
         time.sleep(3)
 
     def parallel(self) -> None:
-        self.go("Live Studio")
-        self.say("2. Co-Work: two agents and me, at the same time on the same screen. Each agent has its own cursor.")
+        self.go("Home")
+        self.say("2. Side by side: two agents and me, at the same time on the same screen. Each agent has its own cursor.")
         me = Me(self.out)
         try:
             me.start()  # before the agents, and then without a break
@@ -338,7 +340,7 @@ class Demo:
 
     def pause_and_background(self) -> None:
         """Pause one of two agents, minimize its window, and let it go on behind the scenes."""
-        self.go("Live Studio")
+        self.go("Home")
         self.say("3. We pause one agent. The other one goes on.")
         self.give("Qwen", "Open Notepad and write: Written in the background")
         opened = wait_for(lambda: any(s["action"] == "open_app" and s["status"] == "completed" for s in last_tasks(1)[0]["steps"]), 120)
@@ -370,7 +372,7 @@ class Demo:
         shared = self.out.parent / "shared-notes.txt"
         shared.write_text("")
         subprocess.Popen(["notepad.exe", str(shared)])
-        self.go("Live Studio")
+        self.go("Home")
         self.say("4. A document is open, and both agents need that same window.")
         task = "Switch to the window with shared-notes in its title, then write: "
 
@@ -386,12 +388,13 @@ class Demo:
         asked = held and wait_for(lambda: last_tasks(1)[0]["status"] == "waiting" or holds(last_tasks(1)[0]), 120)
         api("POST", "/agents/all/pause", {"paused": False})
         self.say("The second agent does not grab it. They write to each other and find a solution.", 2)
-        self.go("Group Chat")
+        self.go("Chat")
         wait_for(lambda: keep_input() or all(t["status"] in DONE for t in last_tasks(2)), 240)
         tasks = last_tasks(2)
         said = [f"{m['senderName']} to {m['to']}: {m['text']}" for m in api("GET", "/state")["messages"] if m.get("to")]
         both = [text for text in notepad_texts() if "brings the drinks" in text and "brings the cake" in text]
-        report("Agents that need the same document agree, and both write in it", bool(asked and both) and len(said) >= 2 and all(t["status"] == "completed" for t in tasks),
+        together = not any("when you are done" in line for line in said)  # taking turns is not a solution here
+        report("Agents that need the same document agree, and both write in it", bool(asked and both) and together and len(said) >= 2 and all(t["status"] == "completed" for t in tasks),
                story(tasks) + "\n" + "\n".join(said) + f"\nThe document contains: {both or notepad_texts()}")
         self.say("Both texts are in the document. Nobody waited for the other to finish.", 6)
         api("DELETE", "/chat")
@@ -403,28 +406,28 @@ class Demo:
         subprocess.Popen(["explorer.exe", str(target.parent)])
         task = f"Run this PowerShell command: Remove-Item '{target}'"
         card = self.page.get_by_label("Waiting for you")
-        self.go("Live Studio")
+        self.go("Home")
         self.say("5. Safety: an agent wants to delete a real file on the desktop. It has to ask first.")
         self.give("Qwen", task)
-        expect(card.get_by_text("Approval needed")).to_be_visible(timeout=120_000)
+        expect(card.get_by_text("Needs your OK")).to_be_visible(timeout=120_000)
         waiting = target.exists()
         self.say("Nothing happens while it waits. We press Deny.", 5)
-        card.get_by_role("button", name="Deny").click()
+        card.get_by_role("button", name="No", exact=True).click()
         first = finished(1, 60)
         report("A denied deletion does not happen", waiting and target.exists() and first[0]["status"] == "denied", story(first))
-        self.say("Denied: the file is still there. Now the same task again, and we press Approve.", 4)
+        self.say("Denied: the file is still there. Now the same task again, and we say yes.", 4)
 
         self.give("Qwen", task)
-        expect(card.get_by_text("Approval needed")).to_be_visible(timeout=120_000)
+        expect(card.get_by_text("Needs your OK")).to_be_visible(timeout=120_000)
         time.sleep(3)
-        card.get_by_role("button", name="Approve").click()
+        card.get_by_role("button", name="Yes, do it").click()
         gone = wait_for(lambda: not target.exists(), 60)
         second = finished(1, 120)
         report("An approved deletion happens", bool(gone), story(second))
         self.say("Approved: the file is gone from the desktop folder.", 4)
 
     def chat(self) -> None:
-        self.go("Group Chat")
+        self.go("Chat")
         self.say("6. Group chat: every answer comes from that agent's own model.")
         box = self.page.get_by_role("textbox", name="Message")
         box.press_sequentially("Can one of you open Notepad and write a two-line poem about teamwork?", delay=18)
@@ -441,7 +444,7 @@ class Demo:
         if launch.count():
             self.say("An agent offers to do it. It only starts when we press Launch.", 3)
             launch.click()
-            self.page.get_by_role("button", name="Launched. Watch it in Live Studio").first.click()
+            self.page.get_by_role("button", name="Launched. Watch it on Home").first.click()
             tasks = finished(1)
             texts = [t for t in notepad_texts() if t.strip()]
             report("A task offered in chat runs after Launch", tasks[0]["status"] == "completed" and bool(texts), f"{story(tasks)}\nNotepad really contains:\n" + "\n".join(texts))
@@ -450,9 +453,9 @@ class Demo:
             report("A task offered in chat runs after Launch", False, "No agent offered a task.")
 
     def control(self) -> None:
-        self.go("Live Studio")
-        self.say("7. Control mode: the agent uses the real mouse. We grab the mouse halfway to take over.")
-        self.give("Qwen", "Open Calculator, then click the button 7, then finish", "Control")
+        self.go("Home")
+        self.say("7. Use my mouse: the agent uses the real mouse. We grab the mouse halfway to take over.")
+        self.give("Qwen", "Open Calculator, then click the button 7, then finish", "Use my mouse")
 
         def cursor() -> tuple[int, int]:
             point = wintypes.POINT()
@@ -518,8 +521,8 @@ def main() -> None:
         report("The packaged app starts", state["desktopAvailable"], f"Version {state['version']}")
 
         qwen = next(a for a in state["agents"] if a["id"] == "agent-ollama")
-        api("PUT", "/agents", {**qwen, "name": "Qwen", "shortTag": "Qwen", "model": "qwen2.5:3b", "notes": "Local model on this PC."})
-        api("PUT", "/agents", {**qwen, "id": "", "name": "Llama", "shortTag": "Llama", "model": "llama3.2:3b", "cursorColor": "#BE123C", "notes": "A second local model on this PC."})
+        api("PUT", "/agents", {**qwen, "name": "Qwen", "shortTag": "Qwen", "model": "qwen2.5:3b", "pet": "cat", "notes": "Local model on this PC."})
+        api("PUT", "/agents", {**qwen, "id": "", "name": "Llama", "shortTag": "Llama", "model": "llama3.2:3b", "cursorColor": "#BE123C", "pet": "dog", "notes": "A second local model on this PC."})
         for agent in api("GET", "/state")["agents"]:
             if agent["name"] in ("Qwen", "Llama"):
                 api("POST", f"/agents/{agent['id']}/test")

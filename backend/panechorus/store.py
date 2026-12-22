@@ -30,6 +30,8 @@ def _agent(**values: Any) -> dict[str, Any]:
         "supportsVision": False,
         "isDefault": False,
         "notes": "",
+        "pet": "cat",
+        "rank": "helper",
         "permissions": dict(DEFAULT_PERMISSIONS),
         "lastStatus": "unknown",
         "lastMessage": "",
@@ -44,6 +46,7 @@ DEFAULT_STATE: dict[str, Any] = {
     "agents": [
         _agent(
             id="agent-ollama",
+            pet="bunny",
             name="Local Ollama",
             shortTag="Ollama",
             cursorColor="#4F46E5",
@@ -57,12 +60,13 @@ DEFAULT_STATE: dict[str, Any] = {
         ),
         _agent(
             id="agent-gemini",
+            pet="penguin",
             name="Gemini",
             shortTag="Gemini",
             cursorColor="#0067C0",
             accountLabel="API key",
             provider="gemini",
-            model="gemini-helium",
+            model="gemini-3.8-flash",
             envVarName="GEMINI_API_KEY",
             supportsVision=True,
             notes="Google Gemini with your own API key.",
@@ -70,6 +74,7 @@ DEFAULT_STATE: dict[str, Any] = {
         ),
         _agent(
             id="agent-claude",
+            pet="cat",
             name="Claude",
             shortTag="Claude",
             cursorColor="#B45309",
@@ -83,6 +88,7 @@ DEFAULT_STATE: dict[str, Any] = {
         ),
         _agent(
             id="agent-codex",
+            pet="robot",
             name="Codex CLI",
             shortTag="Codex",
             cursorColor="#0F766E",
@@ -93,6 +99,7 @@ DEFAULT_STATE: dict[str, Any] = {
         ),
         _agent(
             id="agent-claude-code",
+            pet="dog",
             name="Claude Code CLI",
             shortTag="ClaudeCode",
             cursorColor="#BE123C",
@@ -103,6 +110,7 @@ DEFAULT_STATE: dict[str, Any] = {
         ),
         _agent(
             id="agent-gemini-cli",
+            pet="frog",
             name="Gemini CLI",
             shortTag="GeminiCLI",
             cursorColor="#334155",
@@ -113,6 +121,7 @@ DEFAULT_STATE: dict[str, Any] = {
         ),
         _agent(
             id="agent-copilot",
+            pet="robot",
             name="Copilot CLI",
             shortTag="Copilot",
             cursorColor="#4F46E5",
@@ -141,7 +150,9 @@ DEFAULT_STATE: dict[str, Any] = {
         "allowOtherApps": False,
         "maxAgentsAtOnce": 4,
         "showPointers": True,
-        "askOnScreen": True,
+        # Which steps an agent of each rank may allow for agents below it. Everything else goes to the user.
+        "rankPowers": {"submanager": [], "manager": ["system_config"], "head": ["system_config"]},
+        "askStyle": "card",  # or "pet", "pointer" or "hidden", see companion.py
     },
     "routing": {"visionAgentId": "", "terminalAgentId": "", "safetyReviewAgentId": ""},
     "chats": [{"id": "all", "name": "Everyone", "members": []}],  # no members means every agent

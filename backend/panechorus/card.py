@@ -1,4 +1,4 @@
-"""The small permission card in the corner of the screen: what it shows and where its buttons are.
+"""The small permission card on the screen: what it shows and where its buttons are.
 
 It never takes the focus, so the user can go on typing and answer whenever they like.
 """
@@ -12,7 +12,7 @@ MOST_LINES = 8
 _ALSO_READABLE = set("‘’“”–—…•€\n")
 
 
-def _font(size: int):
+def font(size: int):
     for name in ("segoeui.ttf", "DejaVuSans.ttf", "NotoSans-Regular.ttf", "LiberationSans-Regular.ttf"):
         try:
             return ImageFont.truetype(name, size)
@@ -21,12 +21,12 @@ def _font(size: int):
     return ImageFont.load_default(size)
 
 
-def _wrap(text: str, font, width: int) -> list[str]:
+def _wrap(text: str, letters, width: int) -> list[str]:
     lines = []
     for paragraph in text.replace("\r\n", "\n").split("\n"):
         line = ""
         for letter in paragraph:
-            if font.getlength(line + letter) > width:
+            if letters.getlength(line + letter) > width:
                 cut = line.rfind(" ") + 1 or len(line)
                 lines.append(line[:cut])
                 line = line[cut:]
@@ -46,7 +46,7 @@ def draw(request: dict, scale: float = 1.0) -> tuple[Image.Image, dict[str, tupl
         return round(value * scale)
 
     kind, width, pad = request["kind"], px(380), px(14)
-    big, small = _font(px(13)), _font(px(12))
+    big, small = font(px(13)), font(px(12))
     asks = {"guide": "asks you to:", "borrow": "asks to borrow your mouse or keyboard:"}.get(kind, "wants to:")
     exact = "" if request["exact"].strip() in request["title"] else request["exact"].replace("\t", "    ")
     content = [(line, big, "#0f172a") for line in _wrap(request["title"], big, width - 2 * pad)]
@@ -72,8 +72,8 @@ def draw(request: dict, scale: float = 1.0) -> tuple[Image.Image, dict[str, tupl
     pen.rectangle((0, 0, width - 1, height - 1), outline="#94a3b8")
     pen.rectangle((0, 0, px(5), height), fill=request["color"])
     pen.text((pad, px(12)), _wrap(f"{request['agentName']} {asks}", big, width - 2 * pad)[0], fill=request["color"], font=big)
-    for number, (text, font, color) in enumerate(content):
-        pen.text((pad, top + number * line), text, fill=color, font=font)
+    for number, (text, letters, color) in enumerate(content):
+        pen.text((pad, top + number * line), text, fill=color, font=letters)
     places, right = {}, width - pad
     for answer, name in reversed(answers):
         left = right - round(big.getlength(name)) - px(22)

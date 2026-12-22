@@ -7,6 +7,8 @@ import { GroupChatView } from './components/GroupChatView';
 import { HistoryView } from './components/HistoryView';
 import { SafetyView } from './components/SafetyView';
 import { Sidebar } from './components/Sidebar';
+import { Team } from './components/Buddy';
+import { FinishedToasts } from './components/FinishedToasts';
 import { StudioView } from './components/StudioView';
 import { SystemView } from './components/SystemView';
 import { Button } from './components/ui';
@@ -14,12 +16,12 @@ import { isActive } from './labels';
 import type { NavSection } from './types';
 
 const TITLES: Record<NavSection, string> = {
-  studio: 'Live Studio',
-  chat: 'Group Chat',
-  agents: 'Agents',
+  studio: 'Home',
+  chat: 'Chat',
+  agents: 'My agents',
   history: 'History',
-  safety: 'Safety & Usage',
-  system: 'System',
+  safety: 'Settings',
+  system: 'Help and status',
 };
 
 export default function App() {
@@ -33,9 +35,16 @@ export default function App() {
     localStorage.setItem('panechorus.dark', String(dark));
   }, [dark]);
 
+  const [calm, setCalm] = useState(() => localStorage.getItem('panechorus.calm') === 'true');
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('calm', calm);
+    localStorage.setItem('panechorus.calm', String(calm));
+  }, [calm]);
+
   if (!state || connection !== 'open') {
     return (
-      <main className="min-h-screen grid place-items-center p-6 bg-[#F3F6FA] dark:bg-[#0B1019] text-center">
+      <main className="min-h-screen grid place-items-center p-6 bg-page dark:bg-slate-950 text-center">
         <div className="max-w-md" role="status">
           <PlugZap className="h-8 w-8 mx-auto text-slate-400" />
           <h1 className="mt-4 text-lg font-semibold text-slate-900 dark:text-slate-100">
@@ -56,7 +65,8 @@ export default function App() {
   const allPaused = state.agents.every((a) => a.paused);
 
   return (
-    <div className="min-h-screen flex bg-[#F3F6FA] dark:bg-[#0B1019] text-slate-900 dark:text-slate-100">
+    <Team.Provider value={state}>
+    <div className="min-h-screen flex bg-page dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <Sidebar
         active={section}
         onSelect={setSection}
@@ -73,28 +83,28 @@ export default function App() {
               type="button"
               aria-label="Open navigation menu"
               onClick={() => setMenuOpen(true)}
-              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 dark:border-slate-700"
+              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <h1 className="text-sm font-semibold truncate">{TITLES[section]}</h1>
+            <h1 className="text-lg font-bold truncate">{TITLES[section]}</h1>
           </div>
           <div className="flex items-center gap-2">
             {(working > 0 || allPaused) && (
               <Button onClick={() => run(send('POST', '/agents/all/pause', { paused: !allPaused }))}>
-                {allPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />} {allPaused ? 'Resume all' : 'Pause all'}
+                {allPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />} <span className="max-sm:sr-only">{allPaused ? 'Resume all' : 'Pause all'}</span>
               </Button>
             )}
             {working > 0 && (
               <Button variant="danger" onClick={() => run(send('POST', '/stop-all'))}>
-                <OctagonX className="h-3.5 w-3.5" /> Stop all
+                <OctagonX className="h-3.5 w-3.5" /> <span className="max-sm:sr-only">Stop all</span>
               </Button>
             )}
             <button
               type="button"
               aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
               onClick={() => setDark((d) => !d)}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -103,7 +113,7 @@ export default function App() {
 
         <main className="flex-1 p-4 sm:p-6 max-w-[1360px] w-full mx-auto space-y-5">
           {error && (
-            <div role="alert" className="flex items-start justify-between gap-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs text-rose-800 dark:text-rose-200">
+            <div role="alert" className="flex items-start justify-between gap-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm text-rose-800 dark:text-rose-200">
               <span className="flex items-start gap-2.5">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 {error}
@@ -118,10 +128,12 @@ export default function App() {
           {section === 'chat' && <GroupChatView state={state} run={run} onOpenStudio={() => setSection('studio')} />}
           {section === 'agents' && <AgentsView state={state} run={run} />}
           {section === 'history' && <HistoryView sessions={state.sessions} run={run} />}
-          {section === 'safety' && <SafetyView state={state} run={run} dark={dark} onDark={setDark} />}
+          {section === 'safety' && <SafetyView state={state} run={run} dark={dark} onDark={setDark} calm={calm} onCalm={setCalm} />}
           {section === 'system' && <SystemView state={state} run={run} />}
         </main>
       </div>
+      {section !== 'studio' && <FinishedToasts tasks={state.tasks} onOpen={() => setSection('studio')} />}
     </div>
+    </Team.Provider>
   );
 }

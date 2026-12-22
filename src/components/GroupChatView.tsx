@@ -1,9 +1,11 @@
 import { CornerUpLeft, Play, Plus, Send, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { send, type Run } from '../api';
-import { AGENT_STATUS, completeMention, formatTime, handleOf, initials, mentionMatches } from '../labels';
+import { AGENT_STATUS, completeMention, formatTime, handleOf, mentionMatches, moodOf } from '../labels';
 import type { Chat, ChatMessage, StudioState } from '../types';
-import { Avatar, Button, Card, Field, IconButton, INPUT, Toggle } from './ui';
+import { Buddy } from './Buddy';
+import { RankTag } from './RankTag';
+import { Button, Card, Field, IconButton, INPUT, Toggle } from './ui';
 
 export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState; run: Run; onOpenStudio: () => void }) {
   const [text, setText] = useState('');
@@ -49,7 +51,7 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:h-[calc(100vh-112px)] lg:min-h-[560px]">
-      <div className="lg:col-span-8 flex flex-col min-h-[560px] lg:min-h-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+      <div className="lg:col-span-8 flex flex-col min-h-[560px] lg:min-h-0 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
         <ChatTabs
           chats={state.chats}
           active={chat.id}
@@ -59,12 +61,12 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
           }}
           onNew={() => setCreating(true)}
         />
-        <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-[#FAFBFD] dark:bg-[#0D131F]">
+        <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-page dark:bg-slate-950">
           {messages.length === 0 && !busy && (
             <div className="h-full grid place-items-center text-center">
               <div className="max-w-sm">
                 <p className="text-sm font-semibold">Talk to your agents together</p>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
                   Every answer comes from that agent&apos;s own model. Type @ to choose who answers. Agents can offer tasks, and
                   nothing runs until you launch it.
                 </p>
@@ -83,8 +85,8 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
             const agent = state.agents.find((a) => a.id === id);
             return (
               agent && (
-                <p key={id} className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <Avatar tag={initials(agent.shortTag)} color={agent.cursorColor} size="h-6 w-6 text-[9px]" />
+                <p key={id} className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+                  <Buddy agentId={agent.id} color={agent.cursorColor} size={30} mood="talking" />
                   {agent.name} is thinking
                   {[0, 1, 2].map((i) => (
                     <span key={i} className="typing-dot h-1 w-1 rounded-full bg-slate-400" style={{ animationDelay: `${i * 150}ms` }} />
@@ -107,9 +109,9 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
                       setText(completeMention(text, agent));
                       input.current?.focus();
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="w-full flex items-center gap-2 px-3 py-2 text-sm text-left hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
-                    <Avatar tag={initials(agent.shortTag)} color={agent.cursorColor} size="h-5 w-5 text-[8px]" />
+                    <Buddy agentId={agent.id} color={agent.cursorColor} size={30} />
                     <span className="font-mono">@{handleOf(agent)}</span>
                   </button>
                 </li>
@@ -117,7 +119,7 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
             </ul>
           )}
           {replyTo && (
-            <p className="flex items-center justify-between gap-2 mb-2 text-xs text-slate-500 dark:text-slate-400">
+            <p className="flex items-center justify-between gap-2 mb-2 text-sm text-slate-500 dark:text-slate-400">
               <span className="truncate">
                 Replying to {replyTo.senderName}: {replyTo.text}
               </span>
@@ -162,9 +164,9 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
           <ul className="space-y-3">
             {inChat.map((agent) => (
               <li key={agent.id} className="flex items-center gap-3">
-                <Avatar tag={initials(agent.shortTag)} color={agent.cursorColor} />
-                <div className="min-w-0 flex-1 text-xs">
-                  <p className="font-semibold truncate">{agent.name}</p>
+                <Buddy agentId={agent.id} color={agent.cursorColor} size={34} mood={moodOf(undefined, agent)} />
+                <div className="min-w-0 flex-1 text-sm">
+                  <p className="font-semibold truncate">{agent.name}{agent.rank && agent.rank !== 'helper' && <RankTag rank={agent.rank} />}</p>
                   <p className={AGENT_STATUS[agent.lastStatus].tone}>{AGENT_STATUS[agent.lastStatus].label}</p>
                 </div>
                 <Toggle
@@ -178,7 +180,7 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
         </Card>
         <Card title="Room">
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center justify-between gap-3 text-sm">
               <div>
                 <p className="font-medium">Agents see each other&apos;s answers</p>
                 <p className="text-slate-500 dark:text-slate-400">Off: they answer at the same time, independently.</p>
@@ -226,8 +228,8 @@ function ChatTabs({ chats, active, onSelect, onNew }: { chats: Chat[]; active: s
           type="button"
           aria-pressed={chat.id === active}
           onClick={() => onSelect(chat.id)}
-          className={`h-8 px-3 rounded-md text-xs font-medium whitespace-nowrap ${
-            chat.id === active ? 'bg-[#0067C0]/10 text-[#0067C0] dark:text-sky-300' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+          className={`h-8 px-3 rounded-lg text-sm font-medium whitespace-nowrap ${
+            chat.id === active ? 'bg-brand/10 text-brand dark:text-brand-soft' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           {chat.name}
@@ -259,7 +261,7 @@ function NewChat({ state, onClose, onCreate }: { state: StudioState; onClose: ()
         <ul className="space-y-1.5 max-h-56 overflow-y-auto">
           {state.agents.map((agent) => (
             <li key={agent.id}>
-              <label className="flex items-center gap-2 text-xs">
+              <label className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
                   checked={picked.includes(agent.id)}
@@ -289,38 +291,40 @@ function Message({ message, state, run, onReply, onOpenStudio }: {
   onOpenStudio: () => void;
 }) {
   if (message.senderType === 'system') {
-    return <p className="text-xs text-center text-amber-700 dark:text-amber-400">{message.text}</p>;
+    return <p className="text-sm text-center text-amber-700 dark:text-amber-400">{message.text}</p>;
   }
   const mine = message.senderType === 'user';
   const original = message.replyTo ? state.messages.find((m) => m.id === message.replyTo) : undefined;
   const agent = state.agents.find((a) => a.id === message.senderId);
+  const doer = state.agents.find((a) => a.id === message.proposal?.agentId);
   return (
     <div className={`chat-msg-in group flex gap-3 ${mine ? 'flex-row-reverse' : ''}`}>
-      {!mine && <Avatar tag={initials(agent?.shortTag ?? message.senderName)} color={message.color} />}
+      {!mine && <Buddy agentId={message.senderId} color={message.color ?? '#64748B'} size={40} />}
       <div className="max-w-[85%] min-w-0">
-        <p className={`text-[11px] text-slate-500 dark:text-slate-400 ${mine ? 'text-right' : ''}`}>
+        <p className={`text-xs text-slate-500 dark:text-slate-400 ${mine ? 'text-right' : ''}`}>
           <span className="font-semibold text-slate-700 dark:text-slate-200">
             {message.senderName}
+            {agent?.rank && agent.rank !== 'helper' && <RankTag rank={agent.rank} />}
             {message.to && ` to ${message.to}`}
           </span>
           {message.model && <span className="font-mono"> {message.model}</span>} {formatTime(message.timestamp)}
           {message.tokens !== undefined && ` · ${message.tokens.toLocaleString()} tokens`}
         </p>
         <div
-          className={`mt-1 rounded-xl px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words ${
-            mine ? 'bg-[#0067C0] text-white' : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
+          className={`mt-1 rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words ${
+            mine ? 'bg-brand text-white' : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
           }`}
         >
-          {original && <p className="mb-1.5 text-xs opacity-75 truncate">Reply to {original.senderName}: {original.text}</p>}
+          {original && <p className="mb-1.5 text-sm opacity-75 truncate">Reply to {original.senderName}: {original.text}</p>}
           {message.text}
         </div>
         {message.proposal && (
-          <div className="mt-2 rounded-xl border border-[#0067C0]/40 bg-[#0067C0]/5 px-3.5 py-3 text-xs">
-            <p className="font-semibold">Offers to do this on your PC</p>
+          <div className="mt-2 rounded-2xl border border-brand/40 bg-brand/5 px-3.5 py-3 text-sm">
+            <p className="font-semibold">{doer && doer.id !== message.senderId ? `Wants ${doer.name} to do this` : 'Offers to do this on your PC'}</p>
             <p className="mt-1 break-words">{message.proposal.task}</p>
             {message.proposal.launched ? (
-              <button type="button" onClick={onOpenStudio} className="mt-2 font-semibold text-[#0067C0] dark:text-sky-300 hover:underline">
-                Launched. Watch it in Live Studio
+              <button type="button" onClick={onOpenStudio} className="mt-2 font-semibold text-brand dark:text-brand-soft hover:underline">
+                Launched. Watch it on Home
               </button>
             ) : (
               <Button variant="primary" className="mt-2.5" onClick={() => run(send('POST', `/chat/${message.id}/launch`))}>

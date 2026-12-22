@@ -59,6 +59,10 @@ async def test_settings_and_agents_are_validated(client):
     assert (await put("/api/settings", {"policy": {"confirmFileDelete": "no"}})).status == 400
     assert (await put("/api/settings", {"settings": {"maxStepsPerTask": True}})).status == 400
     assert (await put("/api/settings", {"policy": {"unknown": True}})).status == 400
+    powers = {"submanager": [], "manager": ["file_delete"], "head": ["admin_shell"]}
+    assert (await put("/api/settings", {"settings": {"rankPowers": {**powers, "head": ["everything"]}}})).status == 400
+    assert (await put("/api/settings", {"settings": {"rankPowers": {**powers, "helper": ["file_delete"]}}})).status == 400
+    assert (await put("/api/settings", {"settings": {"rankPowers": powers}})).status == 200
     assert (await put("/api/settings", {"policy": {"confirmFileDelete": False}})).status == 200
     assert client.engine.store.data["policy"]["confirmFileDelete"] is False
 
@@ -66,13 +70,15 @@ async def test_settings_and_agents_are_validated(client):
     assert client.engine.store.agent("agent-ollama")["showPointer"] is False
     assert (await client.post("/api/agents/nobody/pointer", json={"shown": False}, headers=AUTH)).status == 400
 
-    agent = {"name": "Mine", "provider": "openai_compatible", "model": "m", "endpoint": "http://localhost:1/v1", "cursorColor": "#123456"}
+    assert (await client.post("/api/agents/nobody/introduce", json={}, headers=AUTH)).status == 400
+    agent = {"name": "Mine", "pet": "tiger", "rank": "king", "provider": "openai_compatible", "model": "m", "endpoint": "http://localhost:1/v1", "cursorColor": "#123456"}
     assert (await put("/api/agents", {**agent, "model": "--dangerous"})).status == 400
     assert (await put("/api/agents", {**agent, "endpoint": "file:///x"})).status == 400
     assert (await put("/api/agents", {**agent, "shortTag": "Gemini"})).status == 400
     created = (await (await put("/api/agents", agent)).json())["id"]
     assert (await put(f"/api/agents/{created}/key", {"key": "k-123"})).status == 200
     assert client.saved[created] == "k-123"
+    assert client.engine.store.agent(created)["pet"] == "cat" and client.engine.store.agent(created)["rank"] == "helper"
     assert "k-123" not in client.engine.store.path.read_text()
     # Pointing the agent at another server must not take the saved key along.
     assert (await put("/api/agents", {**agent, "id": created, "endpoint": "http://localhost:2/v1"})).status == 200
@@ -118,6 +124,25 @@ async def test_cli_agents_get_the_prompt_on_stdin(monkeypatch, tmp_path):
     assert reply.data == {"action": "wait"} and reply.tokens == 7
     assert "my task" in (tmp_path / "stdin").read_text() and "my task" not in (tmp_path / "args").read_text()
     assert "--restricted" in (tmp_path / "args").read_text()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses a small shell script as the CLI")
+@pytest.mark.parametrize("provider,says,status,part", [
+    ("claude_cli", '{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "max"}', "ready", "max subscription"),
+    ("claude_cli", '{"loggedIn": true, "authMethod": "api_key"}', "ready", "billed per use"),
+    ("claude_cli", '{"loggedIn": false, "authMethod": "none"}', "unconfigured", "claude auth login"),
+    ("claude_cli", "error: unknown command", "ready", "first use"),
+    ("codex_cli", "Logged in using ChatGPT", "ready", "ChatGPT"),
+    ("codex_cli", "Not logged in", "unconfigured", "codex login"),
+])
+async def test_cli_agents_say_whether_somebody_is_signed_in(monkeypatch, tmp_path, provider, says, status, part):
+    script = tmp_path / providers.CLI_PROGRAMS[provider]
+    script.write_text(f"#!/bin/sh\necho '{says}'\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    monkeypatch.delenv("CODEX_API_KEY", raising=False)
+    found, message = await providers.check({"id": "c", "name": "C", "provider": provider, "model": "default"})
+    assert found == status and part in message
 
 
 def test_settings_survive_restart_and_damaged_files_are_kept(tmp_path):
@@ -219,3 +244,73 @@ async def test_other_ai_apps_can_hand_over_tasks_but_not_approve(client, monkeyp
     await call("stop_task", id=started["id"])
     await until(lambda: not engine.running())
     assert engine.store.data["sessions"][0]["source"] == "other_app"
+
+
+def program(path, version, *lines):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(["#!/bin/sh", f'[ "$1" = --version ] && echo "{version} (Claude Code)" && exit', *lines]) + "\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses shell scripts")
+async def test_the_newest_copy_of_a_cli_is_used_also_that_of_a_desktop_app(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
+    with pytest.raises(providers.ProviderError, match="no desktop app"):
+        await providers.find_cli("claude")
+    brought = tmp_path / ".config/Claude/claude-code"
+    app = program(brought / "2.1.9/claude", "2.1.9")
+    assert await providers.find_cli("claude") == app  # not on PATH at all
+    on_path = program(tmp_path / "bin/claude", "2.1.40")
+    assert await providers.find_cli("claude") == on_path
+    updated = program(brought / "2.1.101/claude", "2.1.101")  # the desktop app updated itself
+    assert await providers.find_cli("claude") == updated
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses shell scripts")
+async def test_a_cli_that_lost_a_safety_option_is_not_used_without_it(monkeypatch, tmp_path):
+    program(tmp_path / "claude", "9.0.0", "echo \"error: unknown option '--restricted'\" >&2", "exit 1")
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with pytest.raises(providers.ProviderError, match="keeps it safe"):
+        await providers.ask({"id": "c", "name": "C", "provider": "claude_cli", "model": "default"}, "s", "p", ACTION_SCHEMA)
+
+
+async def test_the_models_that_a_service_offers_now(client):
+    async def offered(_request):
+        return web.json_response({"data": [{"id": "models/new-1"}, {"id": "big-2"}]})
+
+    app = web.Application()
+    app.router.add_get("/v1/models", offered)
+    async with TestServer(app) as service:
+        client.engine.store.agent("agent-ollama")["endpoint"] = str(service.make_url("/v1"))
+        response = await client.get("/api/agents/agent-ollama/models", headers=AUTH)
+        assert await response.json() == ["big-2", "new-1"]
+    assert (await client.get("/api/agents/agent-ollama/models", headers=AUTH)).status == 400  # not running any more
+    assert (await client.get("/api/agents/agent-ollama/models")).status == 401
+    assert (await client.post("/api/agents/agent-ollama/signin", json={}, headers=AUTH)).status == 400
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses shell scripts")
+async def test_signing_in_opens_the_official_program(monkeypatch, tmp_path, client, until):
+    program(tmp_path / "codex", "1.0", f'echo "$@" > "{tmp_path}/args"')
+    monkeypatch.setenv("PATH", str(tmp_path))  # no terminal app here
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert (await client.post("/api/agents/agent-codex/signin", json={}, headers=AUTH)).status == 200
+    await until(lambda: (tmp_path / "args").exists() and (tmp_path / "args").read_text() == "login\n")
+
+
+def test_where_windows_desktop_apps_keep_their_cli(monkeypatch, tmp_path):
+    monkeypatch.setattr(providers.sys, "platform", "win32")
+    monkeypatch.setattr(providers.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(providers.Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    claude, codex = tmp_path / "Roaming/Claude/claude-code/2.1.9/claude.exe", tmp_path / "Local/Programs/OpenAI/Codex/bin/codex.exe"
+    for path in (claude, codex):
+        path.parent.mkdir(parents=True)
+        path.write_text("")
+        path.chmod(0o755)
+    assert providers._installed("claude") == [str(claude)] and providers._installed("codex") == [str(codex)]
+    assert providers._installed("gemini") == []

@@ -26,6 +26,8 @@ export interface AgentPermissions {
   messageAgents: boolean;
 }
 
+export type Rank = 'head' | 'manager' | 'submanager' | 'helper';
+
 export interface AgentProfile {
   id: string;
   name: string;
@@ -41,6 +43,10 @@ export interface AgentProfile {
   paused?: boolean;
   showPointer?: boolean;
   notes: string;
+  /** Missing on agents from before there were pets. */
+  pet?: string;
+  /** Given out by the user. Missing means helper. */
+  rank?: Rank;
   permissions: AgentPermissions;
   lastStatus: AgentStatus;
   lastMessage: string;
@@ -55,6 +61,8 @@ export interface TaskStep {
   app: string;
   riskCategory: RiskCategory;
   status: 'active' | 'awaiting_approval' | 'completed' | 'failed' | 'denied' | 'stopped';
+  /** The agent that answered in place of the user. */
+  answeredBy?: string;
   result: string;
 }
 
@@ -74,6 +82,13 @@ export interface AgentTask {
   tokens: number;
   startedAt: string;
   window: string;
+  /** The same for all parts of one shared goal, else empty. */
+  team: string;
+  goal: string;
+  /** The agents it works together with right now. */
+  partners: string[];
+  /** The agent it asks for permission right now, else empty. */
+  asking: string;
 }
 
 export type TaskSource = 'command' | 'team' | 'proactive' | 'group_chat' | 'other_app';
@@ -125,7 +140,7 @@ export interface ChatMessage {
   text: string;
   timestamp: string;
   tokens?: number;
-  proposal?: { task: string; launched: boolean };
+  proposal?: { task: string; launched: boolean; agentId?: string };
 }
 
 export interface SafetyPolicy {
@@ -148,7 +163,9 @@ export interface StudioSettings {
   allowOtherApps: boolean;
   maxAgentsAtOnce: number;
   showPointers: boolean;
-  askOnScreen: boolean;
+  /** Which steps an agent of each rank may allow for agents below it. */
+  rankPowers: Record<Exclude<Rank, 'helper'>, Exclude<RiskCategory, 'none'>[]>;
+  askStyle: 'card' | 'pet' | 'pointer' | 'hidden';
 }
 
 export interface RoutingConfig {

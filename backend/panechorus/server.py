@@ -12,10 +12,11 @@ from typing import Any
 
 from aiohttp import WSMsgType, web
 
-from . import __version__, secrets_store
+from . import __version__, companion, providers, secrets_store
 from .desktop import DesktopError
 from .engine import Engine, EngineError, new_id
 from .providers import ProviderError
+from .safety import RANKS, RISK_POLICY_KEYS
 from .store import DEFAULT_PERMISSIONS, PROVIDERS
 
 ENGINE = web.AppKey("engine", Engine)
@@ -262,6 +263,7 @@ async def bridge_stop(request):
 
 
 CHOICES = {
+    "askStyle": companion.STYLES,
     "overrideSensitivity": {"low", "medium", "high"},
     "defaultMode": {"co_work", "guide", "control"},
     "snapshotMode": {"ui_tree", "active_window", "full_frame"},
@@ -280,7 +282,10 @@ async def settings(request):
             current = engine.store.data[group].get(key)
             if current is None:
                 raise EngineError(f"Unknown setting: {key}")
-            if key in CHOICES:
+            if key == "rankPowers":
+                valid = isinstance(value, dict) and value.keys() == current.keys() and all(
+                    isinstance(kinds, list) and all(kind in RISK_POLICY_KEYS for kind in kinds) for kinds in value.values())
+            elif key in CHOICES:
                 valid = value in CHOICES[key]
             elif key in LIMITS:
                 valid = type(value) is int and LIMITS[key][0] <= value <= LIMITS[key][1]
@@ -319,7 +324,9 @@ def clean_agent(data: dict[str, Any]) -> dict[str, Any]:
         raise EngineError("The cursor name tag needs at least one letter or digit.")
     given = data.get("permissions") or {}
     permissions = {k: bool(given.get(k, default)) for k, default in DEFAULT_PERMISSIONS.items()}
-    return {**text, "notes": text["notes"][:500], "supportsVision": bool(data.get("supportsVision")), "permissions": permissions}
+    return {**text, "notes": text["notes"][:500], "supportsVision": bool(data.get("supportsVision")), "permissions": permissions,
+            "rank": data["rank"] if data.get("rank") in RANKS else "helper",
+            "pet": data["pet"] if data.get("pet") in companion.PETS else "cat"}
 
 
 @routes.put("/api/agents")
@@ -396,6 +403,29 @@ async def default_agent(request):
 @routes.post("/api/agents/{id}/test")
 async def test_agent(request):
     await request.app[ENGINE].check_agent(request.match_info["id"])
+    return web.json_response({"status": request.app[ENGINE].store.agent(request.match_info["id"])["lastStatus"]})
+
+
+@routes.get("/api/agents/{id}/models")
+async def agent_models(request):
+    agent = request.app[ENGINE].store.agent(request.match_info["id"])
+    if not agent:
+        raise EngineError("That agent no longer exists.")
+    return web.json_response(await providers.models(agent))
+
+
+@routes.post("/api/agents/{id}/signin")
+async def sign_in(request):
+    agent = request.app[ENGINE].store.agent(request.match_info["id"])
+    if not agent:
+        raise EngineError("That agent no longer exists.")
+    await providers.sign_in(agent)
+    return ok()
+
+
+@routes.post("/api/agents/{id}/introduce")
+async def introduce_agent(request):
+    await request.app[ENGINE].introduce(request.match_info["id"])
     return ok()
 
 
@@ -410,7 +440,7 @@ async def save_key(request):
     except Exception as exc:
         raise EngineError("This computer has no place to save keys (Windows Credential Manager or a Linux keyring). Use an environment variable instead.") from exc
     await engine.check_agent(request.match_info["id"])
-    return ok()
+    return web.json_response({"status": engine.store.agent(request.match_info["id"])["lastStatus"]})
 
 
 def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bridge_token: str = "") -> web.Application:

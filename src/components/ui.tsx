@@ -1,12 +1,12 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 
-const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0067C0]';
+const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand';
 const VARIANTS = {
-  primary: 'bg-[#0067C0] text-white hover:bg-[#0055A0]',
+  primary: 'bg-brand text-white shadow-[0_3px_0_var(--color-brand-dark)] hover:brightness-110 active:translate-y-0.5 active:shadow-none',
   dark: 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90',
   outline:
-    'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800',
-  danger: 'bg-rose-600 text-white hover:bg-rose-700',
+    'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 shadow-[0_2px_0_var(--color-slate-200)] dark:shadow-none active:translate-y-0.5 active:shadow-none hover:bg-slate-50 dark:hover:bg-slate-800',
+  danger: 'bg-rose-600 text-white shadow-[0_3px_0_var(--color-rose-800)] hover:brightness-110 active:translate-y-0.5 active:shadow-none',
 };
 
 export function Button({
@@ -18,7 +18,7 @@ export function Button({
     <button
       type="button"
       {...props}
-      className={`inline-flex h-9 items-center justify-center gap-1.5 px-3.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${FOCUS} ${VARIANTS[variant]} ${className}`}
+      className={`inline-flex h-10 items-center justify-center gap-2 px-4 rounded-xl text-sm font-bold transition whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${FOCUS} ${VARIANTS[variant]} ${className}`}
     />
   );
 }
@@ -30,7 +30,7 @@ export function IconButton({ label, className = '', ...props }: ButtonHTMLAttrib
       aria-label={label}
       title={label}
       {...props}
-      className={`inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 ${FOCUS} ${className}`}
+      className={`inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 ${FOCUS} ${className}`}
     />
   );
 }
@@ -44,7 +44,7 @@ export function Toggle({ label, checked, onChange }: { label: string; checked: b
       aria-label={label}
       onClick={() => onChange(!checked)}
       className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors ${FOCUS} ${
-        checked ? 'bg-[#0067C0]' : 'bg-slate-300 dark:bg-slate-700'
+        checked ? 'bg-brand' : 'bg-slate-300 dark:bg-slate-700'
       }`}
     >
       <span
@@ -67,14 +67,14 @@ export function Segmented<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex items-center p-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 max-w-full overflow-x-auto">
+    <div role="group" aria-label={label} className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 max-w-full overflow-x-auto">
       {options.map(([id, text]) => (
         <button
           key={id}
           type="button"
           aria-pressed={value === id}
           onClick={() => onChange(id)}
-          className={`px-3 py-1.5 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${FOCUS} ${
+          className={`px-3 py-1.5 rounded text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${FOCUS} ${
             value === id
               ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
               : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -95,12 +95,12 @@ export function Card({ title, hint, action, children, className = '' }: {
   className?: string;
 }) {
   return (
-    <section className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 ${className}`}>
+    <section className={`rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm ${className}`}>
       {title && (
         <div className="flex items-start justify-between gap-3 mb-3">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{title}</h2>
-            {hint && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{hint}</p>}
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">{title}</h2>
+            {hint && <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">{hint}</p>}
           </div>
           {action}
         </div>
@@ -110,26 +110,14 @@ export function Card({ title, hint, action, children, className = '' }: {
   );
 }
 
-export const INPUT = `w-full h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 ${FOCUS}`;
+export const INPUT = `w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 ${FOCUS}`;
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <label className="block space-y-1.5 text-xs">
-      <span className="font-medium text-slate-700 dark:text-slate-300">{label}</span>
+    <label className="block space-y-1.5 text-sm">
+      <span className="mb-1.5 block font-medium text-slate-700 dark:text-slate-300">{label}</span>
       {children}
-      {hint && <span className="block text-[11px] text-slate-500 dark:text-slate-400">{hint}</span>}
+      {hint && <span className="block text-xs text-slate-500 dark:text-slate-400">{hint}</span>}
     </label>
-  );
-}
-
-export function Avatar({ tag, color, size = 'h-8 w-8 text-[10px]' }: { tag: string; color?: string; size?: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      style={{ backgroundColor: color ?? '#64748B' }}
-      className={`inline-flex items-center justify-center rounded-full font-bold text-white shrink-0 ${size}`}
-    >
-      {tag}
-    </span>
   );
 }

@@ -106,6 +106,11 @@ async def together(folder: Path, names: list[str]) -> bool:
         tasks.append(engine.start_task(f"agent-{name}", f"Switch to the window with shared-notes in its title, then write: {name} brings the {brings}"))
         while tasks[0].window is None and tasks[0] in engine.running() and time.monotonic() - started < 100:
             await asyncio.sleep(0.05)
+        if len(tasks) == 1:  # stands still until the other one arrives, so that they really need it at the same time
+            engine.pause_agent(f"agent-{name}", True)
+    while tasks[1].status != "waiting" and tasks[1].window is None and tasks[1] in engine.running() and time.monotonic() - started < 160:
+        await asyncio.sleep(0.05)
+    engine.pause_agent("all", False)
     while engine.running() and time.monotonic() - started < 240:
         await asyncio.sleep(0.05)
     await engine.close()
