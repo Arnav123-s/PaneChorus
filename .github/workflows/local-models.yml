@@ -15,6 +15,11 @@ concurrency:
 
 jobs:
   models:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/2, 2/2]
+        model: [{ name: Qwen, id: "qwen2.5:3b" }, { name: Llama, id: "llama3.2:3b" }]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -23,5 +28,5 @@ jobs:
         with: { python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements*.txt }
       - run: pip install -r backend/requirements-dev.txt
       - run: curl -fsSL https://ollama.com/install.sh | sh
-      - run: for m in qwen2.5:3b llama3.2:3b; do ollama pull "$m" > /dev/null 2>&1; done; ollama list
-      - run: python demo/model_check.py
+      - run: ollama pull ${{ matrix.model.id }} > /dev/null 2>&1; ollama list
+      - run: python demo/model_check.py ${{ matrix.model.name }} ${{ matrix.part }}

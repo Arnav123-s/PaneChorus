@@ -1,6 +1,6 @@
 """Do real local models finish everyday tasks? Quick to run, because only the desktop is simulated.
 
-Needs Ollama with the models named below: python demo/model_check.py
+Needs Ollama with the models named below: python demo/model_check.py [Qwen|Llama] [part/parts]
 """
 
 from __future__ import annotations
@@ -91,9 +91,11 @@ async def run(folder: Path, name: str, text: str, mode: str, good) -> bool:
 
 async def main() -> None:
     os.environ.setdefault("PANECHORUS_HOME", tempfile.mkdtemp())
+    names = [n for n in MODELS if n in sys.argv[1:]] or list(MODELS)
+    part, parts = next((map(int, a.split("/")) for a in sys.argv[1:] if "/" in a), (1, 1))
     results = []
-    for name in MODELS:
-        for text, mode, good in CASES:
+    for name in names:
+        for text, mode, good in CASES[part - 1 :: parts]:
             with tempfile.TemporaryDirectory() as folder:
                 results.append(await run(Path(folder), name, text, mode, good))
     print(f"{sum(results)} of {len(results)} tasks passed")
