@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { send, type Run } from '../api';
 import { AGENT_STATUS, CURSOR_PALETTE, DEFAULT_PERMISSIONS, filterAgents, isActive, moodOf, PROVIDER_LABELS, RANK_LABELS } from '../labels';
 import type { AgentPermissions, AgentProfile, AgentProvider, Rank, RoutingConfig, StudioState } from '../types';
-import { Buddy, PetPicker } from './Buddy';
+import { Buddy, CursorPicker, PetPicker } from './Buddy';
 import { Setup } from './Setup';
 import { Button, Card, Field, IconButton, INPUT, Segmented, Toggle } from './ui';
 
@@ -32,7 +32,7 @@ const SERVICES: [string, string, string][] = [
 ];
 
 const EMPTY: Draft = {
-  name: '', shortTag: '', accountLabel: '', pet: 'cat', cursorColor: CURSOR_PALETTE[0], provider: 'openai_compatible', notes: '',
+  name: '', shortTag: '', accountLabel: '', pet: 'cat', cursor: 'pet', cursorColor: CURSOR_PALETTE[0], provider: 'openai_compatible', notes: '',
   model: 'qwen2.5:7b', endpoint: 'http://127.0.0.1:11434/v1', envVarName: '', supportsVision: false, permissions: DEFAULT_PERMISSIONS,
 };
 
@@ -294,6 +294,10 @@ function AgentForm({ initial, onClose }: { initial: Draft; onClose: () => void }
           <fieldset className="sm:col-span-2">
             <legend className="text-sm font-medium mb-1.5">Pet</legend>
             <PetPicker value={form.pet ?? 'cat'} color={form.cursorColor} onChange={(pet) => set({ pet })} />
+          </fieldset>
+          <fieldset className="sm:col-span-2">
+            <legend className="text-sm font-medium mb-1.5">Cursor on the screen</legend>
+            <CursorPicker value={form.cursor ?? 'pet'} pet={form.pet ?? 'cat'} color={form.cursorColor} onChange={(cursor) => set({ cursor })} />
           </fieldset>
           <fieldset className="sm:col-span-2 flex items-center gap-2">
             <legend className="text-sm font-medium mb-1.5">Color</legend>

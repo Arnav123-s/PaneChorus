@@ -71,7 +71,7 @@ async def test_settings_and_agents_are_validated(client):
     assert (await client.post("/api/agents/nobody/pointer", json={"shown": False}, headers=AUTH)).status == 400
 
     assert (await client.post("/api/agents/nobody/introduce", json={}, headers=AUTH)).status == 400
-    agent = {"name": "Mine", "pet": "tiger", "rank": "king", "provider": "openai_compatible", "model": "m", "endpoint": "http://localhost:1/v1", "cursorColor": "#123456"}
+    agent = {"name": "Mine", "pet": "tiger", "cursor": "sword", "rank": "king", "provider": "openai_compatible", "model": "m", "endpoint": "http://localhost:1/v1", "cursorColor": "#123456"}
     assert (await put("/api/agents", {**agent, "model": "--dangerous"})).status == 400
     assert (await put("/api/agents", {**agent, "endpoint": "file:///x"})).status == 400
     assert (await put("/api/agents", {**agent, "shortTag": "Gemini"})).status == 400
@@ -79,6 +79,7 @@ async def test_settings_and_agents_are_validated(client):
     assert (await put(f"/api/agents/{created}/key", {"key": "k-123"})).status == 200
     assert client.saved[created] == "k-123"
     assert client.engine.store.agent(created)["pet"] == "cat" and client.engine.store.agent(created)["rank"] == "helper"
+    assert client.engine.store.agent(created)["cursor"] == "pet"
     assert "k-123" not in client.engine.store.path.read_text()
     # Pointing the agent at another server must not take the saved key along.
     assert (await put("/api/agents", {**agent, "id": created, "endpoint": "http://localhost:2/v1"})).status == 200

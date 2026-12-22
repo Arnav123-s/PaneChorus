@@ -673,6 +673,23 @@ async def test_pointers_can_be_switched_off_for_one_agent_or_all(make_engine, de
     await until(done(task))
 
 
+async def test_the_pointer_shows_what_the_agent_really_does(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[
+        step("open_app", "notepad"), step("write_text", element=1, text="Milk and eggs"), step("run_command", "rm old.txt"), step("wait"), step("finish"),
+    ])
+    task = engine.start_task("agent-ollama", "Write milk and eggs, then run rm old.txt")
+    await until(lambda: engine.approvals)
+    assert engine.overlay.shown[-1] == ("ask", "")
+    engine.pause_agent("agent-ollama", True)
+    engine.decide(next(iter(engine.approvals)), True)
+    await until(lambda: engine.overlay.shown[-1] == ("nap", ""))
+    engine.pause_agent("agent-ollama", False)
+    await until(done(task))
+    did = [doing for doing, _ in engine.overlay.shown]
+    assert ("type", "Milk") in engine.overlay.shown
+    assert [d for i, d in enumerate(did) if d != "think" and d != (did[i - 1] if i else "")] == ["type", "ask", "nap", "run"]
+
+
 async def test_guide_mode_points_even_with_pointers_off(make_engine, desktop, until):
     engine = make_engine(agent_ollama=[step("focus_window", "w1"), step("click", element=1)])
     desktop.add("Paint", "mspaint.exe", [("Button", "Brush", "")])

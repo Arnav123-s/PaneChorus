@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Callable
 
-from . import card, companion
+from . import card, companion, cursors
 
 
 @functools.cache
@@ -41,7 +41,9 @@ def _work_area(x: int, y: int) -> tuple[int, int, int, int]:
 
 
 class NullOverlay:
-    def show(self, *_args, **_kwargs) -> None: ...
+    def show(self, *_args, **_kwargs) -> float:
+        return 0.0
+
     def hide(self, *_args, **_kwargs) -> None: ...
     def ask(self, *_args, **_kwargs) -> None: ...
     def close(self) -> None: ...
@@ -64,18 +66,21 @@ def create_overlay():
 KEY = "#010203"  # drawn as transparent
 
 
-class Overlay:
+def _solid(picture):
+    """Windows shows one exact color as transparent, so there can be nothing half transparent."""
+    from PIL import Image
+
+    whole = Image.new("RGB", picture.size, KEY)
+    whole.paste(picture.convert("RGB"), mask=picture.getchannel("A").point(lambda a: 255 if a > 127 else 0))
+    return whole
+
+
+class Overlay(cursors.Pointers):
     def __init__(self) -> None:
+        super().__init__()
         self._queue: queue.Queue = queue.Queue()
         self._thread = threading.Thread(target=self._run, name="overlay", daemon=True)
         self._thread.start()
-
-    def show(self, agent_id: str, label: str, color: str, rect: tuple[int, int, int, int], outline: bool = False, window: int = 0) -> None:
-        """``window``: only draw while that window can be seen there, so agents behind the user's windows stay out of the way."""
-        self._queue.put(("show", agent_id, label, color, rect, outline, window))
-
-    def hide(self, agent_id: str) -> None:
-        self._queue.put(("hide", agent_id))
 
     def ask(self, request: dict | None, answer: Callable[[str, str], None]) -> None:
         """Show this request, or none, in its "style": a card, pet or pointer. ``answer`` gets its id and "no", "yes" or "always", on the overlay thread."""
@@ -97,7 +102,7 @@ class Overlay:
         self._outlines: dict[str, object] = {}
         self._card, self._asked, self._answer = None, None, None
         self._friend, self._follower, self._frame = None, None, -1
-        self._ticks = 0
+        self._looked = 0.0
         self._root.after(15, self._tick)
         self._root.mainloop()
 
@@ -153,14 +158,8 @@ class Overlay:
         return self._tk.PhotoImage(master=window, data=base64.b64encode(png.getvalue()))
 
     def _companion(self, frame: int, pose: tuple[str, int, int]):
-        from PIL import Image
-
         scale = card.scale_for(self._root.winfo_screenheight())
-        picture = companion.draw(self._asked["style"], self._asked["agentName"], self._asked["color"], scale, frame, pose, self._asked.get("pet", "cat"))
-        # Windows shows one exact color as transparent, so there can be nothing half transparent.
-        whole = Image.new("RGB", picture.size, KEY)
-        whole.paste(picture.convert("RGB"), mask=picture.getchannel("A").point(lambda a: 255 if a > 127 else 0))
-        return whole
+        return _solid(companion.draw(self._asked["style"], self._asked["agentName"], self._asked["color"], scale, frame, pose, self._asked.get("pet", "cat")))
 
     def _follow(self) -> None:
         """The pet or pointer goes after the mouse, and its card opens and closes."""
@@ -203,18 +202,37 @@ class Overlay:
 
         label.bind("<Button-1>", clicked)
 
-    def _make_cursor(self, label: str, color: str) -> dict:
+    def _make_cursor(self, its: cursors.Cursor) -> dict:
         window = self._window()
-        canvas = self._tk.Canvas(window, bg=KEY, highlightthickness=0, bd=0)
-        text = canvas.create_text(33, 33, text=label, anchor="nw", fill="white", font=("Segoe UI", 10, "bold"))
-        left, top, right, bottom = canvas.bbox(text)
-        pill = canvas.create_rectangle(left - 8, top - 4, right + 8, bottom + 4, fill=color, outline="white", width=2)
-        canvas.tag_lower(pill)
-        canvas.create_polygon(2, 2, 2, 28, 9, 22, 14, 32, 19, 30, 14, 20, 23, 20, fill=color, outline="white", width=2)
-        canvas.configure(width=right + 12, height=bottom + 8)
-        canvas.pack()
+        window.label = self._tk.Label(window, bg=KEY, bd=0, highlightthickness=0, takefocus=0)
+        window.label.pack()
+        window.geometry("+-9000+-9000")
         self._never_active(window)
-        return {"window": window, "label": label, "color": color, "x": None, "y": None, "to": (0, 0), "behind": 0, "seen": True}
+        return {"is": its, "window": window, "shown": None, "frame": None, "photos": {}, "behind": 0, "seen": True}
+
+    def _leave(self, agent_id: str, cheer: bool) -> None:
+        cursor = self._cursors.get(agent_id)
+        if not cheer or not cursor or not cursor["seen"]:
+            return self._drop(agent_id)
+        cursor["is"].leave(time.monotonic())
+
+    def _move(self, look: bool) -> None:
+        now = time.monotonic()
+        for agent_id in [name for name, c in self._cursors.items() if c["is"].gone(now)]:
+            self._drop(agent_id)
+        for cursor in self._cursors.values():
+            its = cursor["is"]
+            if look:
+                cursor["seen"] = self._can_be_seen(cursor["behind"], its.glide.goal)
+            place = its.place(now) if cursor["seen"] else (-9000, -9000)
+            if place != cursor["shown"]:
+                cursor["window"].geometry("+%d+%d" % place)
+                cursor["shown"] = place
+            if cursor["seen"] and (frame := its.frame(now)) != cursor["frame"]:
+                cursor["frame"] = frame
+                if frame not in cursor["photos"]:
+                    cursor["photos"][frame] = self._photo(cursor["window"], _solid(its.picture(now)))
+                cursor["window"].label.configure(image=cursor["photos"][frame])
 
     def _drop(self, agent_id: str) -> None:
         cursor = self._cursors.pop(agent_id, None)
@@ -232,7 +250,7 @@ class Overlay:
                     self._root.quit()
                     return
                 if command[0] == "hide":
-                    self._drop(command[1])
+                    self._leave(*command[1:])
                 elif command[0] == "ask":
                     self._show_card(*command[1:])
                 else:
@@ -240,19 +258,12 @@ class Overlay:
         except queue.Empty:
             pass
         self._follow()
-        for cursor in self._cursors.values():
-            goal_x, goal_y = cursor["to"]
-            if cursor["x"] is None:
-                cursor["x"], cursor["y"] = goal_x, goal_y
-            else:
-                cursor["x"] += (goal_x - cursor["x"]) * 0.18
-                cursor["y"] += (goal_y - cursor["y"]) * 0.18
-            if self._ticks % 10 == 0:
-                cursor["seen"] = self._can_be_seen(cursor["behind"], cursor["to"])
-            x, y = (round(cursor["x"]), round(cursor["y"])) if cursor["seen"] else (-9000, -9000)
-            cursor["window"].geometry(f"+{x}+{y}")
-        self._ticks += 1
-        self._root.after(15, self._tick)
+        now = time.monotonic()
+        look = now - self._looked > 0.15
+        self._move(look)
+        self._looked = now if look else self._looked
+        # Fast only while something moves.
+        self._root.after(15 if self._friend or any(c["is"].moves(now) for c in self._cursors.values()) else 40, self._tick)
 
     @staticmethod
     def _can_be_seen(window: int, point: tuple[int, int]) -> bool:
@@ -266,28 +277,27 @@ class Overlay:
         there = user32.WindowFromPoint(wintypes.POINT(*(round(v) for v in point)))
         return bool(there) and int(user32.GetAncestor(there, 3) or 0) == window  # the window itself or one of its dialogs
 
-    def _place(self, agent_id: str, label: str, color: str, rect: tuple[int, int, int, int], outline: bool, window: int) -> None:
-        cursor = self._cursors.get(agent_id)
-        if cursor and (cursor["label"], cursor["color"]) != (label, color):
+    def _place(self, agent_id: str, look: tuple[str, str, str, str], goal: tuple[int, int], doing: str, word: str, outline: tuple | None, window: int) -> None:
+        now, cursor = time.monotonic(), self._cursors.get(agent_id)
+        if cursor and cursor["is"].look != look:
             self._drop(agent_id)
             cursor = None
         if cursor is None:
-            cursor = self._cursors[agent_id] = self._make_cursor(label, color)
-        left, top, right, bottom = rect
-        # Large areas such as a document: point near the top left, where text starts.
-        cursor["to"] = (min((left + right) // 2, left + 160), min((top + bottom) // 2, top + 70))
+            cursor = self._cursors[agent_id] = self._make_cursor(cursors.Cursor(*look, card.scale_for(self._root.winfo_screenheight()), goal, now))
+        cursor["is"].go(goal, doing, word, now)
         cursor["behind"] = window
-        cursor["seen"] = self._can_be_seen(window, cursor["to"])
+        cursor["seen"] = self._can_be_seen(window, goal)
         cursor["window"].lift()
 
         old = self._outlines.pop(agent_id, None)
         if old:
             old.destroy()
-        if outline and right > left and bottom > top:
+        if outline:
+            left, top, right, bottom = outline
             frame = self._window()
             width, height = right - left + 8, bottom - top + 8
             canvas = self._tk.Canvas(frame, width=width, height=height, bg=KEY, highlightthickness=0)
-            canvas.create_rectangle(2, 2, width - 3, height - 3, outline=color, width=4)
+            canvas.create_rectangle(2, 2, width - 3, height - 3, outline=look[1], width=4)
             canvas.pack()
             frame.geometry(f"{width}x{height}+{left - 4}+{top - 4}")
             self._never_active(frame)

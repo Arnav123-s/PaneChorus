@@ -15,6 +15,7 @@ from typing import Any, Callable
 from . import providers
 from .actions import ACTIONS, Action, FINISHED_SCHEMA, InvalidAction, exact_schema, parse_action, schema_for
 from .companion import PETS
+from .cursors import first_word
 from .desktop import Desktop, DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window
 from .safety import RANKS, SAFE, Risk, classify, may_answer, needs_approval
 from .store import Store
@@ -22,6 +23,7 @@ from .store import Store
 APPS = ["notepad", "calculator", "paint", "wordpad", "explorer", "settings", "browser"]
 ALSO_CALLED = {"notepad": "text editor|editor|gedit|kate|mousepad", "calculator": "calc", "explorer": "file manager|nautilus|dolphin", "browser": "firefox|chrome|chromium|edge"}
 OVERRIDE_PX = {"high": 14, "medium": 28, "low": 56}
+SHOWN_AS = {"click": "click", "write_text": "type", "press_keys": "type", "run_command": "run", "open_app": "open", "open_url": "open", "message_agent": "talk"}
 DESKTOP_ACTIONS = {"open_app", "open_url", "click", "write_text", "press_keys", "run_command"}
 TERMINAL_WORDS = re.compile(r"\b(powershell|bash|shell|terminal|command line|script|disk (?:space|usage)|process(?:es)?|services?)\b", re.I)
 
@@ -262,6 +264,7 @@ class Task:
     allowed: set[tuple[str, str]] = field(default_factory=set)  # app and kind of step that the user allowed for this task
     always_borrow: bool = False  # the user lent their mouse and keyboard for the whole task
     pointer: tuple | None = None  # where its pointer is, also while it is switched off
+    doing: str = "think"  # what its pointer shows
     may_borrow: bool = True  # False once the user kept their mouse and keyboard to themselves
     resume: asyncio.Event = field(default_factory=asyncio.Event)
     runner: asyncio.Task | None = None
@@ -427,10 +430,12 @@ class Engine:
         if not task.agent.get("paused"):
             return
         task.status, task.paused_by = "paused", "you"
+        self._show_doing(task, "nap")
         self.on_change()
         while task.agent.get("paused"):
             await asyncio.sleep(0.1)
         task.status = "thinking"
+        self._show_doing(task, "think")
         self.on_change()
 
     def clear_finished(self) -> None:
@@ -466,7 +471,7 @@ class Engine:
                 self.approvals.pop(approval["id"], None)
                 self._decisions.pop(approval["id"], None)
             self._show_request()
-            self.overlay.hide(task.id)
+            self.overlay.hide(task.id, task.status == "completed")
             for other in self.running():
                 if other is not task:
                     other.others |= task.opened
@@ -827,6 +832,9 @@ class Engine:
         step["status"], task.status = "active", "acting"
         self.on_change()
         borrow = task.mode == "control"
+        there = self._show_doing(task, SHOWN_AS.get(action.action, "think"), first_word(action.text) if action.action == "write_text" else "")
+        if not borrow and action.action in ("click", "write_text", "press_keys"):
+            await asyncio.sleep(there)  # its pointer gets there first, so that you see what it is about to do
         while True:
             try:
                 if borrow and action.action in ("click", "write_text", "press_keys"):
@@ -847,6 +855,7 @@ class Engine:
                 task.overrides += 1
                 task.status, task.paused_by, step["result"] = "paused", "mouse", str(exc)
                 task.resume.clear()
+                self._show_doing(task, "nap")
                 self.on_change()
                 await task.resume.wait()
                 task.status = "acting"
@@ -931,6 +940,7 @@ class Engine:
             if self._users(chosen.handle, task):
                 raise DesktopError("The user is working in that window. Open your own.")
             task.window = chosen
+            self._point(task, None)
             return f"Now working in {chosen.title!r}."
         if kind == "message_agent":
             return self._message(task, action)
@@ -967,15 +977,21 @@ class Engine:
                 place = [t.id for t in self.running() if t.window and t.window.handle == behind].index(task.id)
                 rect = (rect[0] + 110 * place, rect[1], rect[2] + 110 * place, rect[3])
             task.pointer = (rect, pointing, behind)
-            self._draw_pointer(task)
+            self._show_doing(task, "think")
 
-    def _draw_pointer(self, task: Task) -> None:
+    def _show_doing(self, task: Task, doing: str, word: str = "") -> float:
+        """What its pointer shows, see cursors.py. Returns in how many seconds the pointer is where it should be."""
+        task.doing = doing
+        return self._draw_pointer(task, word) if task.pointer else 0.0
+
+    def _draw_pointer(self, task: Task, word: str = "") -> float:
         rect, pointing, behind = task.pointer
         shown = self.store.data["settings"]["showPointers"] and task.agent.get("showPointer", True)
         if shown or pointing:  # in Guide mode the pointer is the answer itself
-            self.overlay.show(task.id, task.tag, task.agent["cursorColor"], rect, pointing, behind)
-        else:
-            self.overlay.hide(task.id)
+            style, pet = task.agent.get("cursor", "pet"), task.agent.get("pet", "cat")
+            return self.overlay.show(task.id, task.tag, task.agent["cursorColor"], rect, pointing, behind, style, pet, task.doing, word)
+        self.overlay.hide(task.id)
+        return 0.0
 
     def show_pointer(self, agent_id: str, shown: bool) -> None:
         """Like "Show my pointer" in Google Slides, for one agent. It works on either way."""
@@ -1067,6 +1083,7 @@ class Engine:
         self._decisions[approval["id"]] = future
         self._events = asyncio.get_running_loop()
         self._show_request()
+        self._show_doing(task, "ask")
         self.on_change()
         reviewer = self.store.agent(self.store.data["routing"]["safetyReviewAgentId"])
         if kind == "risk" and reviewer and reviewer["id"] != task.agent["id"]:
@@ -1083,6 +1100,7 @@ class Engine:
             self.approvals.pop(approval["id"], None)
             self._decisions.pop(approval["id"], None)
             self._show_request()
+            self._show_doing(task, "think")
             self.on_change()
 
     def _show_request(self) -> None:

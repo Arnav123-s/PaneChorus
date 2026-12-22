@@ -251,3 +251,35 @@ export function PetPicker({ value, color, onChange }: { value: string; color: st
     </div>
   );
 }
+
+const CURSORS = shapes.cursors as unknown as {
+  colors: Record<string, string>; keyboard: Sprite; styles: Record<string, Partial<Sprite> & { label: string; says: string }>;
+};
+
+/** How the agent appears on the screen while it works. The pictures come from the same file as the real ones. */
+export function CursorPicker({ value, pet, color, onChange }: { value: string; pet: string; color: string; onChange: (style: string) => void }) {
+  const fur = PETS[pet]?.colors ?? {};
+  return (
+    <div role="radiogroup" aria-label="Cursor on the screen" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      {Object.entries(CURSORS.styles).map(([id, { label, says, rows }]) => (
+        <label
+          key={id}
+          className={`cursor-choice flex cursor-pointer flex-col items-center gap-1 rounded-xl border-2 p-2.5 text-center text-xs transition has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-brand ${
+            value === id ? 'border-brand bg-brand/10' : 'border-slate-200 dark:border-slate-700 hover:border-slate-400'
+          }`}
+        >
+          <input type="radio" name="cursor" className="sr-only" checked={value === id} onChange={() => onChange(id)} />
+          <span className="cursor-try grid h-16 place-items-center">
+            {rows ? (
+              <svg aria-hidden="true" width={rows[0].length * 2.5} height={rows.length * 2.5} viewBox={`0 0 ${rows[0].length} ${rows.length}`} shapeRendering="crispEdges">
+                <Picture of={{ x: 0, y: 0, rows }} paint={(letter) => letter === 'r' ? color : letter === 'R' ? `color-mix(in srgb, ${color} 72%, black)` : (id === 'paw' && fur[letter]) || CURSORS.colors[letter]} />
+              </svg>
+            ) : <Buddy pet={pet} color={color} size={48} />}
+          </span>
+          <span className="font-semibold">{label}</span>
+          <span className="text-slate-500 dark:text-slate-400">{says}</span>
+        </label>
+      ))}
+    </div>
+  );
+}

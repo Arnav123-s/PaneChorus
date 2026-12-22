@@ -17,6 +17,49 @@
     "rows": ["ollllllllllllo", "olLLLLLLLLLLlo", "olLLLLddLLLLlo", "olLLLLddLLLLlo", "olLLLLLLLLLLlo", "ollllllllllllo", "oooooooooooooo"]
   },
   "heart": {"x": 8, "y": -7, "rows": ["qq...qq", "qwq.qqq", "qqqqqqq", ".qqqqq.", "..qqq..", "...q..."]},
+  "cursors": {
+    "about": "How an agent can appear on the screen, see cursors.py. To add a style, draw it under styles: the square x, y is its point, r and R are the color of the agent, b, h, s and p the fur of its pet, g and G light and shaded paper. To change what an action looks like, draw its pictures under props: they are shown one after the other beside the cursor.",
+    "colors": {"o": "#33211a", "g": "#fff6e4", "G": "#e3cfae", "y": "#f0b64a", "k": "#3b2c24", "q": "#e2705f", "w": "#ffd9c7"},
+    "keyboard": {"x": 1, "y": 20, "rows": ["oooooooooooooooooooooo", "oGgGgGgGgGgGgGgGgGgGGo", "oGGGGGGGGGGGGGGGGGGGGo", "oGgGgGgGgGgGgGgGgGgGGo", "oGGGGGGGGGGGGGGGGGGGGo", "oGgGggggggggggggGgGgGo", "oooooooooooooooooooooo"]},
+    "props": {
+      "think": [
+        {"x": 0, "y": 8, "rows": ["oo", "go"]},
+        {"x": 0, "y": 8, "rows": ["oo...oo", "go...go"]},
+        {"x": 0, "y": 3, "rows": [".....ooooo..", "....ogggggo.", "...oggggggGo", "...ogogogogo", "....ogggGGo.", ".....ooooo..", "oo.oo.......", "go.oo......."]},
+        {"x": 0, "y": 3, "rows": [".....ooooo..", "....ogggggo.", "...oggggggGo", "...oggogogGo", "....ogggGGo.", ".....ooooo..", "oo.oo.......", "go.oo......."]}
+      ],
+      "talk": [
+        {"x": 0, "y": 1, "rows": ["..ooooooooo.", ".ogggggggggo", "ogrrrrrrgggo", "ogggggggggGo", "ogrrrrggggGo", ".ogggggggGo.", "..oogoooooo.", "..ogo.......", "..oo........"]},
+        {"x": 0, "y": 1, "rows": ["..ooooooooo.", ".ogggggggggo", "ogrrrrrrrrgo", "ogggggggggGo", "ogrrrrrrrgGo", ".ogggggggGo.", "..oogoooooo.", "..ogo.......", "..oo........"]}
+      ],
+      "run": [
+        {"x": 0, "y": 1, "rows": ["oooooooooooo", "oRrRrrrrrrro", "okkkkkkkkkko", "okykkkkkkkko", "okkykggkkkko", "okykkkkkkkko", "okkkkkkkkkko", "oooooooooooo"]},
+        {"x": 0, "y": 1, "rows": ["oooooooooooo", "oRrRrrrrrrro", "okkkkkkkkkko", "okykkkkkkkko", "okkykggkkkko", "okykkkkkkkko", "okgggggkkkko", "oooooooooooo"]}
+      ],
+      "open": [
+        {"x": 3, "y": 4, "rows": ["oooooo", "orrrro", "oggggo", "oooooo"]},
+        {"x": 0, "y": 1, "rows": ["ooooooooooo", "orrrrrrrRro", "ogggggggggo", "ogGGGGGgggo", "ogggggggggo", "ogGGGgggggo", "ogggggggggo", "ooooooooooo"]}
+      ],
+      "ask": [
+        {"x": 3, "y": 0, "rows": [".ooooo.", "oyyyyyo", "oyoooyo", "oooyyyo", ".oyyoo.", ".ooooo.", ".oyyo..", ".oooo.."]},
+        {"x": 3, "y": 1, "rows": [".ooooo.", "oyyyyyo", "oyoooyo", "oooyyyo", ".oyyoo.", ".ooooo.", ".oyyo..", ".oooo.."]}
+      ],
+      "nap": [
+        {"x": 0, "y": 6, "rows": ["oooo", "..o.", ".o..", "oooo"]},
+        {"x": 0, "y": 1, "rows": ["....ooooo", "......oo.", ".....oo..", "....ooooo", ".........", "oooo.....", "..o......", ".o.......", "oooo....."]}
+      ],
+      "cheer": [
+        {"x": 1, "y": 2, "rows": ["qq...qq", "qwq.qqq", "qqqqqqq", ".qqqqq.", "..qqq..", "...q..."]},
+        {"x": 1, "y": 0, "rows": ["qq...qq", "qwq.qqq", "qqqqqqq", ".qqqqq.", "..qqq..", "...q..."]}
+      ]
+    },
+    "styles": {
+      "pet": {"label": "The pet itself", "says": "It runs to its work, carries the words and types them."},
+      "arrow": {"label": "Pixel arrow", "says": "A plain mouse pointer.", "x": 0, "y": 0, "rows": ["o..........", "oo.........", "oro........", "orro.......", "orrro......", "orrrro.....", "orrrrro....", "orrrrrro...", "orrrrrrro..", "orrrrrrrro.", "orrrrrooooo", "orroRRo....", "oro.oRRo...", "oo..oRRo...", "o....oRRo..", ".....oRRo..", "......oo..."]},
+      "hand": {"label": "Touch hand", "says": "It taps like a finger on a phone.", "x": 3, "y": 0, "rows": ["...oo.........", "..oggo........", "..oggo........", "..oggo........", "..oggooo......", "..oggoggooo...", "..oggoggoggoo.", "ooogGogGogGoGo", "oggogggggggogo", "oggggggggggggo", ".ogggggggggggo", "..oggggggggggo", "..oGgggggggGo.", "...oGgggggGGo.", "...orrrrrrrro.", "...oRRRRRRRRo.", "...oooooooooo."]},
+      "paw": {"label": "Paw", "says": "The paw of the pet, in its own fur.", "x": 7, "y": 0, "rows": ["....ooo.ooo....", "...ohhbobhbo...", ".ooobpbobpbooo.", "obbobpbobpbobbo", "obpobbbbbbbopbo", "obpbbbbbbbbbpbo", ".obbbbpppbbbbo.", ".obbbpppppbbbo.", ".osbbpppppbbso.", "..osbbpppbbso..", "..osbbbbbbbso..", "..orrrrrrrrro..", "..oRRRRRRRRRo..", "...ooooooooo..."]}
+    }
+  },
   "colors": {"l": "#8d7a68", "L": "#a8937d", "d": "#fbe3b0", "q": "#e2705f", "w": "#ffd9c7"},
   "pets": {
     "cat": {

@@ -45,6 +45,8 @@ export interface AgentProfile {
   notes: string;
   /** Missing on agents from before there were pets. */
   pet?: string;
+  /** How it appears on the screen while it works, see cursors.py. */
+  cursor?: string;
   /** Given out by the user. Missing means helper. */
   rank?: Rank;
   permissions: AgentPermissions;

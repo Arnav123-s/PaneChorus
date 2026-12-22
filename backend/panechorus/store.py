@@ -31,6 +31,7 @@ def _agent(**values: Any) -> dict[str, Any]:
         "isDefault": False,
         "notes": "",
         "pet": "cat",
+        "cursor": "pet",  # how it appears on the screen, see cursors.py
         "rank": "helper",
         "permissions": dict(DEFAULT_PERMISSIONS),
         "lastStatus": "unknown",

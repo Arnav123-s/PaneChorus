@@ -12,7 +12,7 @@ from typing import Any
 
 from aiohttp import WSMsgType, web
 
-from . import __version__, companion, providers, secrets_store
+from . import __version__, companion, cursors, providers, secrets_store
 from .desktop import DesktopError
 from .engine import Engine, EngineError, new_id
 from .providers import ProviderError
@@ -326,7 +326,8 @@ def clean_agent(data: dict[str, Any]) -> dict[str, Any]:
     permissions = {k: bool(given.get(k, default)) for k, default in DEFAULT_PERMISSIONS.items()}
     return {**text, "notes": text["notes"][:500], "supportsVision": bool(data.get("supportsVision")), "permissions": permissions,
             "rank": data["rank"] if data.get("rank") in RANKS else "helper",
-            "pet": data["pet"] if data.get("pet") in companion.PETS else "cat"}
+            "pet": data["pet"] if data.get("pet") in companion.PETS else "cat",
+            "cursor": data["cursor"] if data.get("cursor") in cursors.STYLES else "pet"}
 
 
 @routes.put("/api/agents")

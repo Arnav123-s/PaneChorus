@@ -23,6 +23,7 @@ FRAME = 0.3  # seconds between two pictures
 _FINE = 4  # the pointer is drawn larger first, for smooth edges
 _SHAPES = json.loads(Path(__file__).with_name("pets.json").read_text(encoding="utf-8"))
 PETS = tuple(_SHAPES["pets"])
+CURSORS = _SHAPES["cursors"]
 
 
 class Follower:
@@ -121,13 +122,18 @@ def draw(style: str, name: str, color: str, scale: float, frame: int, pose: tupl
     return image
 
 
-def _pet(pet: str, color: str, frame: int, doing: str, right: int, down: int) -> Image.Image:
-    """The pixel pet: it waves, walks along, blinks, looks at the mouse, and is happy when the mouse visits it."""
+def _pet(pet: str, color: str, frame: int, doing: str, right: int, down: int, edge: bool = True) -> Image.Image:
+    """The pixel pet: it waves, walks along, blinks, looks at the mouse, and is happy when the mouse visits it.
+
+    As the pointer of an agent it also types, thinks and naps, see cursors.py.
+    """
     its = _SHAPES["pets"].get(pet) or _SHAPES["pets"]["cat"]
     wide, high = _SHAPES["size"]
     figure = Image.new("RGBA", (wide + 2, high + 3))
     pen = ImageDraw.Draw(figure)
-    beat, up = frame % 2, 1 if doing != "wave" and frame % 2 else 0  # it bounces while it walks and when it is happy
+    beat, up = frame % 2, 1 if doing in ("walk", "happy") and frame % 2 else 0  # it bounces while it walks and when it is happy
+    if doing in ("think", "nap") and frame % 8 > 3:
+        up = -1  # it breathes, slowly
     paint = {**_SHAPES["colors"], **its["colors"], "r": color, "R": tuple(round(part * 0.72) for part in ImageColor.getrgb(color)[:3])}
     paint["f"] = paint[its["feet"]]
 
@@ -144,20 +150,34 @@ def _pet(pet: str, color: str, frame: int, doing: str, right: int, down: int) ->
     if doing == "wave":
         picture(_SHAPES["paw"][beat])
     pixels(0, 0, its["body"])
-    picture(_SHAPES["feet"][1 + beat if doing == "walk" else 0])
+    if up >= 0:
+        picture(_SHAPES["feet"][1 + beat if doing == "walk" else 0])
     paint["i"], paint["w"] = its["eye"], "white"
     left, other, top = its["eyes"]
     for x in (left, other):
         if doing == "happy":
             pixels(x - 1, top, ["..i..", ".i.i.", "i...i"])
+        elif doing == "nap":
+            pixels(x - 1, top + 2, ["i...i", ".iii."])
         elif frame % 13 == 11:
             pixels(x, top + 2, ["iii"])
         else:
             pixels(x + 2 * right - 1, top + down, ["wii", "wii", "iii", "iii"])
-    # A light edge around it, so that it can be seen on every background.
-    solid = figure.getchannel("A")
+    if doing == "type":
+        own, paint = paint, {**CURSORS["colors"], "r": color}
+        picture(CURSORS["keyboard"])
+        key = frame * 7 % 18 // 2 * 2 + 1  # another key lights up each time
+        pixels(CURSORS["keyboard"]["x"] + 1 + key, CURSORS["keyboard"]["y"] + 1 + frame % 2 * 2, ["r"])
+        paint = own
+        for x, lifted in (3, beat), (16, 1 - beat):
+            pixels(x + frame % 3 - 1, 17 + 2 * (1 - lifted), [".oo.", "obbo", "obbo", ".oo."])
+    return edged(figure) if edge else figure
+
+
+def edged(figure: Image.Image) -> Image.Image:
+    """With a light edge around it, so that it can be seen on every background."""
     image = Image.new("RGBA", figure.size)
-    image.paste("#fffaf0", mask=solid.filter(ImageFilter.MaxFilter(3)))
+    image.paste("#fffaf0", mask=figure.getchannel("A").filter(ImageFilter.MaxFilter(3)))
     image.alpha_composite(figure)
     return image
 
