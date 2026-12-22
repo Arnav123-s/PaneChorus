@@ -348,6 +348,24 @@ def test_the_stop_keys_work_everywhere(desktop, user):
         overlay.close()
 
 
+def test_the_menu_at_the_top_of_the_screen(desktop):
+    overlay, chosen = create_overlay(), []
+    try:
+        for name in ("open", "stop", "quit"):
+            setattr(overlay, f"on_{name}", lambda name=name: chosen.append(name))
+        assert wait_for(lambda: overlay.area)
+        extras = lambda: mac.ask(mac.app(overlay._program.pid), "AXExtrasMenuBar")  # noqa: E731
+        assert wait_for(extras)
+        item = mac.children(extras())[0]
+        mac.do(item, "AXPress")
+        entries = lambda: {mac.ask(e, "AXTitle"): e for part in mac.children(item) for e in mac.children(part)}  # noqa: E731
+        assert wait_for(lambda: "Stop all agents" in entries()), entries()
+        mac.do(entries()["Stop all agents"], "AXPress")
+        assert wait_for(lambda: chosen == ["stop"]), chosen
+    finally:
+        overlay.close()
+
+
 def test_agents_keep_working_behind_other_windows_and_minimized(desktop, notepad, user):
     mac.put(desktop._frames[notepad.handle][1], "AXMinimized", True)
     time.sleep(1.5)

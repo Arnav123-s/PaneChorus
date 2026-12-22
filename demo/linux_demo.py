@@ -6,6 +6,7 @@ program, GNOME's own accessibility library, not through PaneChorus. The only
 staging is that new windows are moved next to the app so they are visible.
 
 Run it in a desktop session of its own, see .github/workflows/linux-demo.yml.
+``mac_demo.py`` plays the same scenes on a Mac, with its own ``COMPUTER``.
 """
 
 from __future__ import annotations
@@ -67,11 +68,6 @@ def xdo(*words: object) -> str:
     return subprocess.run(["xdotool", *map(str, words)], capture_output=True, text=True, check=False).stdout.strip()
 
 
-def mouse() -> tuple[int, int]:
-    x, y = re.findall(r"[xy]:(\d+)", xdo("getmouselocation"))
-    return int(x), int(y)
-
-
 def editors() -> list[str]:
     return xdo("search", "--onlyvisible", "--class", "mousepad").split()
 
@@ -97,29 +93,100 @@ print(json.dumps(found))
 """
 
 
-def texts() -> dict[str, str]:
-    """What every open editor contains, by window title."""
-    done = subprocess.run([SYSTEM_PYTHON, "-c", READ], capture_output=True, text=True, timeout=30, check=False)
-    return dict(json.loads(done.stdout)) if done.returncode == 0 else {"could not read": done.stderr[-300:]}
+class Linux:
+    """What the demo does on this desktop, and what it reads from it, without PaneChorus."""
+
+    name, size, caption, ui = "Linux", (1920, 1080), 64, UI
+    color_error = 0  # how far a color on the screen can be from the one that was drawn
+
+    def mouse(self) -> tuple[int, int]:
+        x, y = re.findall(r"[xy]:(\d+)", xdo("getmouselocation"))
+        return int(x), int(y)
+
+    def move(self, x: int, y: int) -> None:
+        xdo("mousemove", x, y)
+
+    def press(self) -> None:
+        xdo("click", 1)
+
+    def key(self, letter: str) -> None:
+        xdo("key", "space" if letter == " " else "period" if letter == "." else letter)
+
+    def my_window(self, saved: Path) -> subprocess.Popen:
+        return subprocess.Popen([SYSTEM_PYTHON, "-c", MY_WINDOW, str(saved)])
+
+    def go_to_my_window(self) -> bool:
+        window = (wait_for(lambda: xdo("search", "--name", "^My own work$").split(), 20) or [""])[0]
+        return bool(window) and bool(wait_for(lambda: xdo("windowactivate", window) or xdo("getactivewindow") == window, 10))
+
+    def picture(self, file: Path, box: tuple[int, int, int, int]):
+        """This part of the real screen."""
+        from PIL import Image
+
+        left, top, right, bottom = box
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-video_size", f"{right - left}x{bottom - top}", "-i", f"{os.environ['DISPLAY']}+{left},{top}", "-frames:v", "1", str(file)], check=True)
+        return Image.open(file).convert("RGB")
+
+    def open_document(self, file: Path) -> None:
+        subprocess.Popen(["mousepad", "--opening-mode", "window", str(file)])
+
+    def minimize_editor(self):
+        """The newest editor. Returns what the next two need to know it by."""
+        window = (editors() or [""])[-1]
+        xdo("windowminimize", window)
+        return window
+
+    def is_minimized(self, window) -> bool:
+        return bool(window) and window not in editors()
+
+    def bring_back(self, window) -> None:
+        xdo("windowmap", window, "windowactivate", window)
+
+    def close_editors(self) -> None:
+        subprocess.run(["pkill", "-x", "mousepad"], check=False)  # this desktop belongs to the demo alone
+
+    def close_browsers(self) -> None:
+        for window in xdo("search", "--onlyvisible", "--class", "chrom").split():
+            if not xdo("getwindowname", window).startswith("PaneChorus"):
+                xdo("windowclose", window)
+
+    def texts(self) -> dict[str, str]:
+        """What every open editor contains, by window title."""
+        done = subprocess.run([SYSTEM_PYTHON, "-c", READ], capture_output=True, text=True, timeout=30, check=False)
+        return dict(json.loads(done.stdout)) if done.returncode == 0 else {"could not read": done.stderr[-300:]}
+
+    def wallpaper(self) -> str:
+        """What the desktop really shows, from the tool that this small desktop uses for it."""
+        saved = Path.home() / ".fehbg"
+        return saved.read_text().splitlines()[-1] if saved.exists() and "_XROOTPMAP_ID" in subprocess.run(["xprop", "-root"], capture_output=True, text=True, check=False).stdout else ""
+
+    def arrange_windows(self, stop: threading.Event) -> None:
+        """Move each newly opened window to a free place on the right of the app."""
+        seen, slot = set(), 0
+        while not stop.is_set():
+            for kind, size in ("mousepad", (740, 400)), ("gnome-calculator", (400, 420)), ("chrom", (740, 440)):
+                for window in xdo("search", "--onlyvisible", "--class", kind).split():
+                    if window not in seen and (kind != "chrom" or "Kite Shop" in xdo("getwindowname", window)):  # a browser that still opens goes back to its own place
+                        seen.add(window)
+                        xdo("windowsize", window, *size, "windowmove", window, 1150, 20 + 450 * (slot % 2))
+                        slot += 1
+            time.sleep(0.15)
+
+    def prepare(self) -> None:
+        # Closing the editor between scenes looks like a crash to it; it should not ask about that.
+        subprocess.run(["gsettings", "set", "org.xfce.mousepad.preferences.file", "session-restore", "never"], check=False)
+
+    def show_caption(self, file: Path) -> subprocess.Popen:
+        return subprocess.Popen([SYSTEM_PYTHON, "-c", CAPTION, str(file)])
+
+    def recorder(self) -> list[str]:
+        return ["-f", "x11grab", "-framerate", "12", "-draw_mouse", "1", "-video_size", "1920x1080", "-i", os.environ["DISPLAY"]]
+
+    def browser(self) -> dict:
+        return {"executable_path": shutil.which(os.environ.get("CHROME", "google-chrome")), "chromium_sandbox": os.getuid() != 0}
 
 
-def wallpaper() -> str:
-    """What the desktop really shows, from the tool that this small desktop uses for it."""
-    saved = Path.home() / ".fehbg"
-    return saved.read_text().splitlines()[-1] if saved.exists() and "_XROOTPMAP_ID" in subprocess.run(["xprop", "-root"], capture_output=True, text=True, check=False).stdout else ""
-
-
-def arrange_windows(stop: threading.Event) -> None:
-    """Move each newly opened window to a free place on the right of the app."""
-    seen, slot = set(), 0
-    while not stop.is_set():
-        for kind, size in ("mousepad", (740, 400)), ("gnome-calculator", (400, 420)), ("chrom", (740, 440)):
-            for window in xdo("search", "--onlyvisible", "--class", kind).split():
-                if window not in seen and (kind != "chrom" or "Kite Shop" in xdo("getwindowname", window)):  # a browser that still opens goes back to its own place
-                    seen.add(window)
-                    xdo("windowsize", window, *size, "windowmove", window, 1150, 20 + 450 * (slot % 2))
-                    slot += 1
-        time.sleep(0.15)
+COMPUTER = Linux()
 
 
 def tasks(count: int) -> list[dict]:
@@ -171,7 +238,7 @@ class Me:
     def __init__(self, folder: Path) -> None:
         self.saved = folder / "my-own-work.txt"
         self.saved.unlink(missing_ok=True)
-        self.process = subprocess.Popen([SYSTEM_PYTHON, "-c", MY_WINDOW, str(self.saved)])
+        self.process = COMPUTER.my_window(self.saved)
         self.typed, self.pushed = "", 0
         self.resting = threading.Event()  # the keyboard is needed for something else
         self.busy_hand = threading.Event()  # the mouse is needed for something else, such as answering a card
@@ -180,8 +247,7 @@ class Me:
 
     def start(self) -> None:
         """Go to my own window and type there, until ``rest``."""
-        window = wait_for(lambda: self.saved.exists() and xdo("search", "--name", "^My own work$").split(), 20)[0]
-        if not wait_for(lambda: xdo("windowactivate", window) or xdo("getactivewindow") == window, 10):
+        if not wait_for(self.saved.exists, 20) or not COMPUTER.go_to_my_window():
             raise RuntimeError("My own window did not come to the front.")
         time.sleep(0.5)
         self.resting.clear()
@@ -205,11 +271,11 @@ class Me:
                 if self.busy_hand.is_set():
                     at = None
                 else:
-                    now = mouse()
+                    now = COMPUTER.mouse()
                     self.pushed += at is not None and now != at
-                    at = (round(560 + 220 * math.sin(tick / 14)), round(860 + 60 * math.cos(tick / 9)))
-                    xdo("mousemove", *at)
-                xdo("key", "space" if letter == " " else "period" if letter == "." else letter)
+                    at = (round(COMPUTER.size[0] * 0.29 + 220 * math.sin(tick / 14)), COMPUTER.size[1] - 220 + round(60 * math.cos(tick / 9)))
+                    COMPUTER.move(*at)
+                COMPUTER.key(letter)
                 self.typed += letter
                 time.sleep(0.08)
 
@@ -225,6 +291,10 @@ class Me:
     def close(self) -> None:
         self.stop.set()
         self.process.kill()
+
+
+def same(color: tuple[int, int, int], wanted: tuple[int, int, int]) -> bool:
+    return all(abs(a - b) <= COMPUTER.color_error for a, b in zip(color, wanted))
 
 
 class Demo:
@@ -248,30 +318,26 @@ class Demo:
 
     def look(self):
         """A picture of the real screen."""
-        from PIL import Image
-
-        picture = self.out / "look.png"
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-video_size", "1920x1016", "-i", os.environ["DISPLAY"], "-frames:v", "1", str(picture)], check=True)
-        return Image.open(picture).convert("RGB")
+        return COMPUTER.picture(self.out / "look.png", (0, 0, COMPUTER.size[0], COMPUTER.size[1] - COMPUTER.caption))
 
     def find(self, color: tuple[int, int, int], left: int, top: int, right: int, bottom: int, before=None) -> tuple[int, int, int, int] | None:
         """Where this color is on the real screen. With `before`, only where it was not yet on that picture."""
-        left, top = max(left, 0), max(top, 0)
-        area = (left, top, min(right, 1920), min(bottom, 1016))
-        image, old = self.look().crop(area), before and before.crop(area)
+        image = self.look()
+        area = (max(left, 0), max(top, 0), min(right, image.width), min(bottom, image.height))
+        image, old = image.crop(area), before and before.crop(area)
         there = [
             (x, y) for y in range(image.height) for x in range(image.width)
-            if image.getpixel((x, y)) == color and not (old and old.getpixel((x, y)) == color)
+            if same(image.getpixel((x, y)), color) and not (old and same(old.getpixel((x, y)), color))
         ]
         if len(there) < 200:
             return None
-        return left + min(x for x, _ in there), top + min(y for _, y in there), left + max(x for x, _ in there), top + max(y for _, y in there)
+        return area[0] + min(x for x, _ in there), area[1] + min(y for _, y in there), area[0] + max(x for x, _ in there), area[1] + max(y for _, y in there)
 
     @staticmethod
     def glide(x: int, y: int) -> None:
-        start = mouse()
+        start = COMPUTER.mouse()
         for part in range(1, 31):
-            xdo("mousemove", *(round(a + (b - a) * part / 30) for a, b in zip(start, (x, y))))
+            COMPUTER.move(*(round(a + (b - a) * part / 30) for a, b in zip(start, (x, y))))
             time.sleep(0.03)
 
     def answer(self, me: Me, button: str, pet: bool) -> bool:
@@ -279,10 +345,10 @@ class Demo:
         me.busy_hand.set()
         try:
             time.sleep(1.2)  # the card does not take clicks right after it appeared
-            area, before = (1480, 700, 1920, 1016), None
+            area, before = (COMPUTER.size[0] - 440, COMPUTER.size[1] - 380, *COMPUTER.size), None
             if pet:
-                x, y = mouse()
-                cat = self.find(QWEN, x - 200, max(y - 200, 760), x + 200, y + 200)  # only inside my own window
+                x, y = COMPUTER.mouse()
+                cat = self.find(QWEN, x - 200, max(y - 200, COMPUTER.size[1] - 320), x + 200, y + 200)  # only inside my own window
                 if not cat:
                     return False
                 before = self.look()  # the window behind has such buttons too
@@ -294,7 +360,7 @@ class Demo:
                 return False
             # "Deny" is just left of the green button.
             self.glide((main[0] + main[2]) // 2 if button == "allow" else main[0] - 35, (main[1] + main[3]) // 2)
-            xdo("click", 1)
+            COMPUTER.press()
             time.sleep(0.4)
             return True
         finally:
@@ -302,7 +368,7 @@ class Demo:
 
     # -- scenes -----------------------------------------------------------
     def parallel(self) -> None:
-        self.say("1. Linux: two agents and me, at the same time on the same screen. Each agent has its own pointer with its name.")
+        self.say(f"1. {COMPUTER.name}: two agents and me, at the same time on the same screen. Each agent has its own pointer with its name.")
         me = Me(self.out)
         try:
             self.give("Qwen", "Open Notepad and write a shopping list with milk, eggs and bread")
@@ -315,7 +381,7 @@ class Demo:
         finally:
             me.close()
         report("I keep typing and using my mouse while two agents work", kept, detail)
-        found = texts()
+        found = COMPUTER.texts()
         good = bool(both) and all(t["status"] == "completed" for t in done)
         good &= any(all(word in t.lower() for word in ("milk", "eggs", "bread")) for t in found.values())
         good &= any("hello from the second agent" in t.lower() for t in found.values())
@@ -328,12 +394,8 @@ class Demo:
 
         def drawn() -> bool:
             """Whether this agent's color is on the part of the screen where its editor is."""
-            picture = self.out / "pointer.png"
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-video_size", "790x1010", "-i", f"{os.environ['DISPLAY']}+1130,0", "-frames:v", "1", str(picture)], check=True)
-            from PIL import Image
-
-            colors = Image.open(picture).convert("RGB").getcolors(800_000)
-            return sum(count for count, color in colors if color == QWEN) > 300
+            picture = COMPUTER.picture(self.out / "pointer.png", (COMPUTER.ui[2] + 10, 0, COMPUTER.size[0], COMPUTER.size[1] - COMPUTER.caption))
+            return sum(count for count, color in picture.getcolors(2_000_000) if same(color, QWEN)) > 300
 
         before = wait_for(drawn, 120)
         self.page.get_by_role("button", name="Hide Qwen's pointer").first.click()
@@ -345,7 +407,7 @@ class Demo:
         time.sleep(1)
         again = drawn() or tasks(1)[0]["status"] in DONE
         done = finished(1)
-        found = texts()
+        found = COMPUTER.texts()
         report("A pointer can be hidden and shown while its agent works on",
                bool(before) and hidden and again and running and done[0]["status"] == "completed" and any("thank" in t.lower() for t in found.values()),
                f"Seen: {bool(before)}, hidden: {hidden}, back: {again}, still running meanwhile: {running}\n{story(done)}\n{found}")
@@ -354,7 +416,7 @@ class Demo:
     def together(self) -> None:
         shared = self.out.parent / "shared-notes.txt"
         shared.write_text("")
-        subprocess.Popen(["mousepad", "--opening-mode", "window", str(shared)])
+        COMPUTER.open_document(shared)
         self.say("3. A document is open, and both agents need that same window.")
         task = "Switch to the window with shared-notes in its title, then write: "
 
@@ -372,7 +434,7 @@ class Demo:
         self.go("Chat")
         done = finished(2)
         said = [f"{m['senderName']} to {m['to']}: {m['text']}" for m in api("GET", "/state")["messages"] if m.get("to")]
-        found = texts()
+        found = COMPUTER.texts()
         both = any("drinks" in t and "brings the cake" in t for t in found.values())
         report("Agents that need the same document agree, and both write in it", bool(asked) and both and len(said) >= 2 and not any("when you are done" in line for line in said) and all(t["status"] == "completed" for t in done),
                story(done) + "\n" + "\n".join(said) + f"\n{found}")
@@ -448,17 +510,16 @@ class Demo:
         self.give("Llama", "Open Notepad and write a thank-you note to a neighbour who fed my cat")
         opened = wait_for(lambda: any(s["action"] == "open_app" and s["status"] == "completed" for s in tasks(1)[0]["steps"]), 120)
         api("POST", f"/agents/{tasks(1)[0]['agentId']}/pause", {"paused": True})
-        window = (editors() or [""])[-1]
-        xdo("windowminimize", window)
+        window = COMPUTER.minimize_editor()
         time.sleep(2)
         api("POST", "/agents/all/pause", {"paused": False})
         done = finished(1)
-        hidden = bool(window) and window not in editors()
-        found = texts()
+        hidden = COMPUTER.is_minimized(window)
+        found = COMPUTER.texts()
         report("An agent works in a minimized window", bool(opened) and hidden and done[0]["status"] == "completed" and any("thank" in t.lower() for t in found.values()),
                f"Still minimized: {hidden}\n{story(done)}\n{found}")
         self.say("Done, and the window never popped up. I open it to check.", 1)
-        xdo("windowmap", window, "windowactivate", window)
+        COMPUTER.bring_back(window)
         time.sleep(4)
 
     def browser(self) -> None:
@@ -475,15 +536,13 @@ class Demo:
             kept, detail = me.finish()
         finally:
             me.close()
-        found = list(texts().values())
+        found = list(COMPUTER.texts().values())
         good = all(t["status"] == "completed" for t in done) and any("falcon" in t.lower() and "42" in t for t in found)
         report("An agent searches a website, opens a result and writes down what it says", good, f"{story(done[:1])}\nThe editors contain: {found}")
         report("An agent finds an answer further down a page", "45" in done[-1]["summary"], story(done[1:]))
         report("I keep typing while both use browsers", kept, detail)
         self.say("Both did it in their own browser windows, and every letter I typed stayed in mine." if good and "45" in done[-1]["summary"] and kept else "That did not work this time.", 5)
-        for window in xdo("search", "--onlyvisible", "--class", "chrom").split():
-            if not xdo("getwindowname", window).startswith("PaneChorus"):
-                xdo("windowclose", window)
+        COMPUTER.close_browsers()
 
     def big_task(self) -> None:
         """Several kinds of work in one sentence, then everything back with one button."""
@@ -498,9 +557,9 @@ class Demo:
                            "then look up the Eiffel Tower on Wikipedia and write a short summary in Notepad")
         self.give("Qwen", "Tidy up my downloads folder")
         done = finished(2, 300)
-        found = list(texts().values())
+        found = list(COMPUTER.texts().values())
         pictures = list((Path.home() / "Pictures" / "PaneChorus").glob("*.png"))
-        shown = wallpaper()
+        shown = COMPUTER.wallpaper()
         good = all(t["status"] == "completed" for t in done) and (desktop / "Trip").is_dir() and len(pictures) == 1 and pictures[0].name in shown
         good &= any("eiffel" in t.lower() and len(t) > 60 for t in found)
         report("One task with five different steps", good, f"{story(done[:1])}\nPictures: {pictures}\nWallpaper: {shown}\nThe editors contain: {found}")
@@ -512,7 +571,7 @@ class Demo:
             self.page.get_by_role("button", name="Undo changes").first.click()
             time.sleep(2)
         back = all((downloads / name).is_file() for name in mine) and not (desktop / "Trip").exists() and not any(p.exists() for p in pictures)
-        report("Undo brings the files back to where they were", back, f"{sorted(p.name for p in downloads.iterdir())}, Trip: {(desktop / 'Trip').exists()}, pictures: {pictures and pictures[0].exists()}\nWallpaper: {wallpaper()}")
+        report("Undo brings the files back to where they were", back, f"{sorted(p.name for p in downloads.iterdir())}, Trip: {(desktop / 'Trip').exists()}, pictures: {pictures and pictures[0].exists()}\nWallpaper: {COMPUTER.wallpaper()}")
         time.sleep(3)
 
         self.say("End of the demo.", 2)
@@ -527,8 +586,7 @@ def main() -> None:
     out = Path(options.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
-    # Closing the editor between scenes looks like a crash to it; it should not ask about that.
-    subprocess.run(["gsettings", "set", "org.xfce.mousepad.preferences.file", "session-restore", "never"], check=False)
+    COMPUTER.prepare()
 
     # Load both models first, so the video does not start with a long wait.
     for model in MODELS.values():
@@ -563,22 +621,22 @@ def main() -> None:
         ready = [a["name"] for a in api("GET", "/state")["agents"] if a["lastStatus"] == "ready"]
         report("Two different models are ready", len(ready) == 2, ", ".join(ready))
 
-        (out / "caption.txt").write_text("PaneChorus on Linux")
-        started.append(subprocess.Popen([SYSTEM_PYTHON, "-c", CAPTION, str(out / "caption.txt")]))
+        (out / "caption.txt").write_text(f"PaneChorus on {COMPUTER.name}")
+        started.append(COMPUTER.show_caption(out / "caption.txt"))
         recorder = subprocess.Popen(
-            ["ffmpeg", "-y", "-f", "x11grab", "-framerate", "12", "-draw_mouse", "1", "-video_size", "1920x1080", "-i", os.environ["DISPLAY"],
-             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-threads", "1", "-movflags", "+faststart", str(out / "panechorus-linux-demo.mp4")],
+            ["ffmpeg", "-y", *COMPUTER.recorder(),
+             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-threads", "1", "-movflags", "+faststart", str(out / f"panechorus-{COMPUTER.name.lower()}-demo.mp4")],
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=open(out / "ffmpeg.log", "w"),
         )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch_persistent_context(
-                str(out.parent / "demo-browser"), executable_path=shutil.which(os.environ.get("CHROME", "google-chrome")), headless=False, chromium_sandbox=os.getuid() != 0, no_viewport=True, ignore_default_args=["--enable-automation"],
-                args=[f"--app={BASE}/#token={TOKEN}", f"--window-position={UI[0]},{UI[1]}", f"--window-size={UI[2]},{UI[3]}", "--no-first-run"],
+                str(out.parent / "demo-browser"), headless=False, **COMPUTER.browser(), no_viewport=True, ignore_default_args=["--enable-automation"],
+                args=[f"--app={BASE}/#token={TOKEN}", f"--window-position={COMPUTER.ui[0]},{COMPUTER.ui[1]}", f"--window-size={COMPUTER.ui[2]},{COMPUTER.ui[3]}", "--no-first-run"],
             )
             page = wait_for(lambda: next((p for p in browser.pages if str(PORT) in p.url), None), 20) or browser.pages[0]
             page.set_default_timeout(30_000)
             page.get_by_label("Task").wait_for(timeout=30_000)
-            threading.Thread(target=arrange_windows, args=(stop,), daemon=True).start()
+            threading.Thread(target=COMPUTER.arrange_windows, args=(stop,), daemon=True).start()
             demo = Demo(page, out)
             for scene in (demo.parallel, demo.pointers, demo.together, demo.permission, demo.ranks, demo.background, demo.browser, demo.big_task):
                 if options.only and scene.__name__ not in options.only.split(","):
@@ -588,7 +646,7 @@ def main() -> None:
                     api("POST", "/agents/all/pause", {"paused": False})
                     wait_for(lambda: all(t["status"] in DONE for t in api("GET", "/state")["tasks"]), 20)
                     api("POST", "/tasks/clear")
-                    subprocess.run(["pkill", "-x", "mousepad"], check=False)  # this desktop belongs to the demo alone
+                    COMPUTER.close_editors()
                     time.sleep(1)
                     demo.go("Home")
                     scene()

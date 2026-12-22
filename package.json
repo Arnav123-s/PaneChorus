@@ -26,5 +26,5 @@
     "typescript": "^7.0.2",
     "vite": "^8.3.0"
   },
-  "description": "Multi-agent desktop studio for Windows 10 and 11"
+  "description": "Several AI agents working on your Windows, Linux or Mac desktop"
 }

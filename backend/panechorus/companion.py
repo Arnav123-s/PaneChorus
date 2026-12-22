@@ -189,3 +189,23 @@ def _pointer(color: str, frame: int) -> Image.Image:
     arrow = [(3, 2), (3, 28), (10, 22), (15, 32), (20, 30), (15, 20), (24, 20)]
     ImageDraw.Draw(image).polygon([(x * k, y * k + low) for x, y in arrow], fill=color, outline="white", width=2 * k)
     return image
+
+
+def icon(size: int, ground: str = "#fbf3df") -> Image.Image:
+    """The cat as the picture of the app, on a rounded square or on nothing."""
+    cat = _pet("cat", "#5b7f3f", 0, "wave", 0, 0)
+    cat = cat.crop(cat.getbbox())
+    image, room = Image.new("RGBA", (size, size)), size * (0.62 if ground else 1)
+    if ground:
+        edge = size // 10
+        ImageDraw.Draw(image).rounded_rectangle((edge, edge, size - edge, size - edge), size * 0.18, fill=ground)
+    times = max(int(room / max(cat.size)), 1)
+    cat = cat.resize((cat.width * times, cat.height * times), Image.Resampling.NEAREST)
+    image.alpha_composite(cat, ((size - cat.width) // 2, (size - cat.height) // 2))
+    return image
+
+
+if __name__ == "__main__":
+    import sys
+
+    icon(1024).save(sys.argv[1])

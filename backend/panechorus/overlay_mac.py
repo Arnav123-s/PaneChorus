@@ -3,8 +3,10 @@
 A Mac only lets the main thread of a program draw windows, and that thread is
 busy with the service here. So the cursors have a small program of their own,
 ``--overlay``: ``MacOverlay`` tells it what to show, and it answers with what
-was pressed on the approval card. It also waits for the keys that stop all agents. Its windows let the mouse through and never
-become active, so the user's keyboard stays where it is.
+was pressed on the approval card. It also waits for the keys that stop all
+agents and has the menu at the top of the screen, as the service itself shows
+nothing. Its windows let the mouse through and never become active, so the
+user's keyboard stays where it is.
 
 Everything is measured in points. Pictures are drawn with as many pixels as the
 screen has for each point, so that they are sharp.
@@ -51,7 +53,9 @@ class MacOverlay(cursors.Pointers):
         super().__init__()
         self._queue: queue.Queue = queue.Queue()
         self._answer: Callable[[str, str], None] | None = None
-        self.on_stop: Callable[[], None] = lambda: None  # Ctrl+Option+Esc was pressed
+        self.on_stop: Callable[[], None] = lambda: None  # Ctrl+Option+Esc was pressed, or that entry of the menu
+        self.on_open: Callable[[], None] = lambda: None
+        self.on_quit: Callable[[], None] = lambda: None
         command = [sys.executable, "--overlay"] if getattr(sys, "frozen", False) else [sys.executable, "-m", "panechorus", "--overlay"]
         self._program = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         for work in (self._tell, self._listen):
@@ -81,8 +85,8 @@ class MacOverlay(cursors.Pointers):
         while message := _receive(self._program.stdout):
             if message[0] == "area":
                 self.area, self.fine = message[1:]
-            elif message[0] == "stop":
-                self.on_stop()
+            elif message[0] in ("stop", "open", "quit"):
+                getattr(self, f"on_{message[0]}")()
             elif self._answer:
                 self._answer(*message[1:])
 
@@ -123,6 +127,24 @@ class _Screen:
         self._friend, self._follower, self._frame = None, None, None
         self._measure()
         _on_stop_keys(lambda: tell("stop"))
+        self._menu = self._menu_at_the_top()
+
+    def _menu_at_the_top(self) -> tuple:
+        kit, target = self._kit, _menu_class().alloc().init()
+        target.tell = self._tell
+        item = kit.NSStatusBar.systemStatusBar().statusItemWithLength_(kit.NSVariableStatusItemLength)
+        cat = companion.icon(144, "")
+        photo = self._photo(cat.resize((36, 36)), 2)
+        item.button().setImage_(photo)
+        item.button().setToolTip_("PaneChorus")
+        menu = kit.NSMenu.alloc().init()
+        for title, action in (("Open PaneChorus", "open:"), ("Stop all agents", "stop:"), ("", ""), ("Quit PaneChorus", "quit:")):
+            if title:
+                menu.addItemWithTitle_action_keyEquivalent_(title, action, "").setTarget_(target)
+            else:
+                menu.addItem_(kit.NSMenuItem.separatorItem())
+        item.setMenu_(menu)
+        return item, target  # both are gone when nothing holds them
 
     def _measure(self) -> None:
         first = self._kit.NSScreen.screens()[0]
@@ -375,11 +397,33 @@ def _on_stop_keys(stop: Callable[[], None]) -> None:
 
 
 _kept: list[Any] = []
-_made: Any = None
+_made: Any = None  # a class of the Mac can only be made once
+_made_menu: Any = None
+
+
+def _menu_class() -> Any:
+    global _made_menu
+    if _made_menu is None:
+        import AppKit
+
+        class PaneChorusMenu(AppKit.NSObject):
+            tell = None
+
+            def open_(self, _entry: Any) -> None:
+                self.tell("open")
+
+            def stop_(self, _entry: Any) -> None:
+                self.tell("stop")
+
+            def quit_(self, _entry: Any) -> None:
+                self.tell("quit")
+
+        _made_menu = PaneChorusMenu
+    return _made_menu
 
 
 def _view_class() -> Any:
-    """Shows a picture, and says where it was pressed, also while another app is active. A class of the Mac can only be made once."""
+    """Shows a picture, and says where it was pressed, also while another app is active."""
     global _made
     if _made is None:
         import AppKit

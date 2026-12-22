@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import secrets
+import signal
 import shutil
 import socket
 import subprocess
@@ -166,6 +167,8 @@ def main() -> None:
         listen = listen_for_stop_key if sys.platform == "win32" else listen_for_stop_key_x11 if has_x11() else None
         if sys.platform == "darwin":
             overlay.on_stop = lambda: loop.call_soon_threadsafe(engine.stop_all)
+            overlay.on_open = lambda: open_window(url)
+            overlay.on_quit = lambda: os.kill(os.getpid(), signal.SIGTERM)  # the server then ends as with Ctrl+C
         if listen:
             threading.Thread(target=listen, args=(lambda: loop.call_soon_threadsafe(engine.stop_all),), daemon=True).start()
         if options.no_window:
@@ -173,7 +176,7 @@ def main() -> None:
             if options.dev:
                 print(f"Dev UI: http://127.0.0.1:5173/#token={token}", flush=True)
         else:
-            print("PaneChorus is running. Keep this window open; close it to quit.", flush=True)
+            print("PaneChorus is running. " + ("Quit it with its icon at the top of the screen." if sys.platform == "darwin" else "Keep this window open; close it to quit."), flush=True)
             loop.call_later(0.5, open_window, url)
 
     async def gone(_app):

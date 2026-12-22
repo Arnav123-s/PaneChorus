@@ -1,7 +1,7 @@
 import pytest
 
 from panechorus.actions import Action, InvalidAction, extract_json, parse_action
-from panechorus.safety import classify, is_read_only_bash, is_read_only_powershell, needs_approval
+from panechorus.safety import SAFE, classify, is_read_only_bash, is_read_only_powershell, needs_approval
 
 ON = {k: True for k in ("confirmFileDelete", "confirmAdminShell", "confirmExternalMessage", "confirmSystemConfig")}
 OFF = dict.fromkeys(ON, False)
@@ -120,3 +120,22 @@ def test_linux_programs_get_the_same_care():
     assert classify(Action("press_keys", target="ctrl+alt+t"), process="gedit", system="linux").category == "system_config"
     assert classify(Action("click", element=1), element_name="run.sh", element_type="ListItem", process="nautilus", system="linux").category == "admin_shell"
     assert classify(Action("click", element=1), element_name="Move to Trash", element_type="Button", process="nautilus", system="linux").category == "file_delete"
+
+
+@pytest.mark.parametrize("keys, process, category", [
+    ("cmd+s", "textedit", "none"), ("ctrl+s", "textedit", "none"), ("cmd+q", "textedit", "system_config"), ("ctrl+w", "textedit", "system_config"), ("ctrl+q", "pages", "system_config"),
+    ("cmd+space", "textedit", "system_config"), ("cmd+backspace", "finder", "file_delete"), ("backspace", "textedit", "none"), ("cmd+o", "finder", "admin_shell"),
+    ("cmd+down", "finder", "admin_shell"), ("enter", "safari", "external_message"), ("enter", "mail", "external_message"), ("a", "terminal", "admin_shell"),
+])
+def test_keys_on_a_mac(keys, process, category):
+    assert classify(Action("press_keys", target=keys), process=process, system="mac").category == category
+
+
+def test_programs_and_commands_of_a_mac():
+    def click(name, process, kind="Button"):
+        return classify(Action("click", element=1), process=process, element_name=name, element_type=kind, system="mac").category
+
+    assert click("report.txt", "finder", "ListItem") == "admin_shell" and click("Edit > Move to Trash", "finder", "MenuItem") == "file_delete"
+    assert click("Bluetooth", "system settings", "CheckBox") == "system_config" and click("File > New", "textedit", "MenuItem") == "none"
+    assert classify(Action("run_command", target="sw_vers"), system="mac") is SAFE and classify(Action("run_command", target="rm -rf x"), system="mac").category == "file_delete"
+

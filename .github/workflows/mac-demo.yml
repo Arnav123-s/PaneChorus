@@ -1,0 +1,69 @@
+name: Mac app and demo
+
+# Builds PaneChorus.app, then uses it on a real Mac with real local models,
+# checks the results independently, and records the screen.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [backend/**, demo/linux_demo.py, demo/mac_demo.py, demo/requirements.txt, src/**, package-lock.json, .github/workflows/mac-demo.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-demo-${{ github.ref }}
+  cancel-in-progress: false # let a recording finish; the newest push waits its turn
+
+jobs:
+  demo:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    env:
+      OLLAMA_KEEP_ALIVE: 60m
+      OLLAMA_CONTEXT_LENGTH: "6144"
+      OLLAMA_MAX_LOADED_MODELS: "2"
+      OLLAMA_NUM_PARALLEL: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements*.txt }
+
+      - name: Build the app
+        run: |
+          npm ci
+          npm run build
+          pip install -r backend/requirements-dev.txt -r demo/requirements.txt
+          (cd backend && python -m panechorus.companion ../icon.png)
+          pyinstaller --noconfirm --windowed --name PaneChorus --icon icon.png --osx-bundle-identifier io.github.arnav123-s.panechorus --paths backend \
+            --add-data "$PWD/dist:ui" --add-data "$PWD/backend/panechorus/pets.json:panechorus" --hidden-import keyring.backends.macOS \
+            --distpath release backend/app.py
+          app=release/PaneChorus.app
+          plutil -insert LSUIElement -bool true $app/Contents/Info.plist  # it shows itself at the top of the screen, not in the Dock
+          for folder in Desktop Documents Downloads; do
+            plutil -insert NS${folder}FolderUsageDescription -string "Agents work with files here when you ask them to." $app/Contents/Info.plist
+          done
+          codesign --force --deep --sign - $app
+          codesign --verify --deep --strict $app
+          ditto -c -k --keepParent $app release/PaneChorus-mac.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: PaneChorus-mac, path: release/PaneChorus-mac.zip, retention-days: 14 }
+
+      - name: Install the models
+        run: |
+          which ffmpeg || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q ffmpeg | tail -1
+          curl -fsSL --retry 3 https://github.com/ollama/ollama/releases/latest/download/ollama-darwin.tgz -o ollama.tgz
+          mkdir ollama && tar -xf ollama.tgz -C ollama && rm ollama.tgz
+          nohup nice -n 10 ollama/ollama serve > ollama.log 2>&1 &
+          for i in $(seq 30); do curl -fsS localhost:11434 && break; sleep 1; done
+          for model in qwen2.5:1.5b llama3.2:3b; do ollama/ollama pull $model > pull.log 2>&1 || (tail -c 600 pull.log ollama.log; exit 1); done
+          for model in qwen2.5:1.5b llama3.2:3b; do curl -fsS localhost:11434/api/generate -d "{\"model\":\"$model\",\"prompt\":\"Say hello.\",\"stream\":false}" | tail -c 400; done
+          sudo xattr -dr com.apple.quarantine '/Applications/Google Chrome.app'  # or macOS asks about it first
+
+      - name: Use the app on the real desktop and record it
+        run: python demo/mac_demo.py --app release/PaneChorus.app/Contents/MacOS/PaneChorus --out demo-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac-demo-video, path: demo-output, retention-days: 14 }

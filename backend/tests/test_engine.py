@@ -7,7 +7,7 @@ from fakes import step
 from panechorus.actions import InvalidAction, exact_schema, parse_action
 from panechorus.companion import PETS
 from panechorus.desktop import DesktopError, Element, NotAnswering, UnavailableDesktop, Window
-from panechorus.engine import EngineError, Task, _joined, all_done, described, finished_question, given_command
+from panechorus.engine import EngineError, Task, _joined, all_done, described, finished_question, given_command, named_apps
 from panechorus.providers import ProviderError
 from panechorus.safety import SAFE
 
@@ -1255,3 +1255,28 @@ async def test_a_desktop_that_is_ready_later_is_found_without_a_restart(make_eng
     engine.desktop = UnavailableDesktop("Desktop control needs Windows 10 or 11, or Linux.")
     await asyncio.wait_for(engine.find_desktop(pause=0.01), 1)  # nothing to wait for
     assert not engine.desktop.available
+
+
+async def test_agents_on_a_mac_hear_about_its_own_apps_and_keys(make_engine, desktop, until):
+    desktop.system = "mac"
+    engine, heard = make_engine(agent_ollama=[step("finish")]), []
+    ask = engine.ask
+
+    async def listen(agent, system, prompt, schema, image=None):
+        heard.append(system)
+        return await ask(agent, system, prompt, schema, image)
+
+    engine.ask = listen
+    await until(done(engine.start_task("agent-ollama", "Think about something")))
+    assert not any(word in heard[0] for word in ("Windows PC", "PowerShell", "ctrl+s")) and "a real Mac" in heard[0] and "TextEdit" in heard[0] and "cmd+s" in heard[0]
+    assert named_apps("Write it in TextEdit, then open the Finder and Safari") == ["notepad", "explorer", "browser"]
+
+
+async def test_a_mac_works_soon_after_the_user_allowed_it(make_engine):
+    engine = make_engine()
+    allowed = engine.desktop
+    engine.desktop = UnavailableDesktop("Not allowed yet.")
+    engine.desktop.again, engine.desktop.longest = lambda: tries.pop(0), 0.01
+    tries = [engine.desktop, engine.desktop, engine.desktop, allowed]
+    await asyncio.wait_for(engine.find_desktop(pause=0.01, longest=60), 1)
+    assert engine.desktop is allowed and not tries

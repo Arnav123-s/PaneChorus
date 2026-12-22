@@ -166,8 +166,12 @@ def classify(
         parts = set(keys.split("+"))
         if process in TERMINALS:
             return Risk("admin_shell", "Types into a terminal window.")
-        if "delete" in parts or "del" in parts:
+        if system == "mac" and "ctrl" in parts:
+            parts = parts - {"ctrl"} | {"cmd"}  # what it is pressed as there
+        if "delete" in parts or "del" in parts or (process == "finder" and "backspace" in parts):
             return Risk("file_delete", "Presses Delete.")
+        if process == "finder" and parts & {"cmd", "command"} and parts & {"o", "down"}:
+            return Risk("admin_shell", "Can open or run a file here.")
         if parts & {"win", "super", "f4"} or (parts & {"cmd", "command"} and parts & {"q", "w", "tab", "space", "ctrl", "control", "alt", "option"}) or {"alt", "f2"} <= parts or ("alt" in parts and parts & {"ctrl", "control"}):
             return Risk("system_config", "Uses a system or close-window shortcut.")
         if "enter" in parts or "return" in parts:
