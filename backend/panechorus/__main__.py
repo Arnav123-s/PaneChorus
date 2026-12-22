@@ -79,7 +79,7 @@ def listen_for_stop_key_x11(stop) -> None:
 
 def open_window(url: str) -> None:
     """Show the UI as an app window. Every Windows 10/11 PC has Edge; on Linux any browser of the Chrome family can do it."""
-    for name in ("google-chrome", "chromium", "chromium-browser", "brave-browser", "microsoft-edge") if sys.platform != "win32" else ():
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "microsoft-edge") if sys.platform != "win32" else ():
         if path := shutil.which(name):
             subprocess.Popen([path, f"--app={url}", "--window-size=1320,900", "--no-first-run"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             return

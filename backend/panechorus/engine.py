@@ -1720,14 +1720,14 @@ class Engine:
             key = (handle, f"{element.type} {element.name}" if element else "")
             if handle in task.shared and element:
                 # Look again: a teammate may have written since the agent last looked.
-                for wait in (0.2, 0.5, 0):  # a field can be missing for a moment while the teammate writes in it
+                for wait in (0.2, 0.4, 0.8, 1.6, 0):  # a field can be missing for a moment while the teammate writes in it
                     task.snapshot = await self._on_ui(self.desktop.snapshot, handle, task.id)
                     now = next((e for e in task.snapshot.elements if (e.type, e.name) == (element.type, element.name)), None)
                     if now:
                         break
                     await asyncio.sleep(wait)
                 if not now:
-                    raise DesktopError("That field is gone.")
+                    raise DesktopError(f"That field is gone. There is: {', '.join(f'{e.type} {e.name!r}' for e in task.snapshot.elements[:12]) or 'nothing to read'}.")
                 index = now.index
                 text, mine = _joined(now, task.parts.get(key, ""), action.text.strip())
             written = None

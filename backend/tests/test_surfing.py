@@ -114,6 +114,20 @@ async def test_the_price_of_the_last_kite_in_the_list(engine, desktop, until, wi
     assert task.status == "completed" and task.summary.startswith("65 euros"), engine.asked
 
 
+@pytest.mark.parametrize("wish", ["Open shop.example.com and search for kites, then open the second result", "Open shop.example.com/help and tell me how long I can send things back"])
+async def test_firefox_is_said_and_nothing_else_is_tried(engine, desktop, until, monkeypatch, wish):
+    open_url = desktop.open_url
+
+    def in_firefox(url, agents=frozenset(), window=0):
+        found = open_url(url, agents, window)
+        desktop.pages.discard(found.handle)
+        found.process = "firefox"
+        return found
+    monkeypatch.setattr(desktop, "open_url", in_firefox)
+    task = await run(engine(), until, wish)
+    assert task.status == "failed" and "Firefox" in task.summary and {s["action"] for s in task.steps} <= {"open_url", "wait"}, task.steps
+
+
 async def test_an_answer_behind_a_link(engine, desktop, until):
     engine = engine(on_page=lambda prompt: {"on_page": True, "answer": "Within 45 days." if "45 days" in prompt else "Within 30 days."}, words={"words": "returns"}, link={"link": "Help"})
     task = await run(engine, until, "How long can I send things back at shop.example.com?")

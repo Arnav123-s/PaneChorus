@@ -30,7 +30,7 @@ import uiautomation as auto
 import winreg
 from PIL import Image
 
-from ..safety import BROWSERS, TERMINALS
+from ..safety import BROWSERS, TERMINALS, is_search
 from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address
 from .pages import on_lines
 from .rooms import Rooms
@@ -81,7 +81,7 @@ NO_WELCOME = ["--no-first-run", "--no-default-browser-check"]  # a browser that 
 MAX_PAGE = 5000  # parts of a web page
 WM_KEYDOWN, WM_KEYUP, WM_CHAR, VK_RETURN = 0x0100, 0x0101, 0x0102, 0x0D
 WM_ACTIVATE, WM_SETFOCUS, WM_KILLFOCUS = 0x0006, 0x0007, 0x0008
-_LOOKS = re.compile(r"^\W*(?:search|find|go|submit|look up)\b", re.I)
+_LOOKS = re.compile(r"^\W*(?:search|find|go|submit|look up)\b(?! (?:back|home|to|up|down|for)\b)", re.I)
 ONE_WINDOW = {"settings"}  # starting these again only brings their window to the front
 STORE_HOST = "applicationframehost.exe"  # Windows draws the frame of every Store app with this process
 APP_ALIASES = {
@@ -112,19 +112,19 @@ CHROMIUM = {"msedge.exe", "chrome.exe", "brave.exe", "vivaldi.exe", "opera.exe"}
 
 
 def _browser() -> str:
-    """The program that the user has chosen for web pages, or else Edge."""
+    """The program that the user has chosen for web pages, or else Edge. Agents cannot work quietly in Firefox yet, so it is only for a PC that has nothing else."""
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice") as key:
             chosen = winreg.QueryValueEx(key, "ProgId")[0]
         with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"{chosen}\shell\open\command") as key:
             command = winreg.QueryValueEx(key, "")[0]
         path = command.split('"')[1] if command.startswith('"') else command.split(" ")[0]
-        if os.path.basename(path).lower() in CHROMIUM | {"firefox.exe"} and os.path.isfile(path):
+        if os.path.basename(path).lower() in CHROMIUM and os.path.isfile(path):
             return path
     except (OSError, IndexError):
         pass
-    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
-        for name in ("msedge.exe", "chrome.exe", "firefox.exe"):
+    for name in ("msedge.exe", "chrome.exe", "firefox.exe"):
+        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
             try:
                 with winreg.OpenKey(hive, rf"Software\Microsoft\Windows\CurrentVersion\App Paths\{name}") as key:
                     path = winreg.QueryValueEx(key, "")[0].strip('"')
@@ -240,7 +240,7 @@ def _user_keeps_focus(is_agents: Callable[[int], bool], linger: float = 0.0) -> 
     if not previous or is_agents(previous):
         yield  # the user is not in a window of their own
         return
-    done, there = threading.Event(), set()
+    done, there, taken = threading.Event(), set(), [0.0]  # when an agent's window last took the focus
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def visit(handle, _):
@@ -254,6 +254,7 @@ def _user_keeps_focus(is_agents: Callable[[int], bool], linger: float = 0.0) -> 
         while not done.is_set():
             now = _front()
             if now and is_agents(now):
+                taken[0] = time.monotonic()
                 if user32.IsWindow(wintypes.HWND(users)):
                     _give_focus_back(users)
             elif now in there:  # the user went to another window of theirs. A new one may be the agent's that is still coming up
@@ -265,6 +266,9 @@ def _user_keeps_focus(is_agents: Callable[[int], bool], linger: float = 0.0) -> 
     try:
         yield
         time.sleep(linger)  # dialogs can open a moment later
+        limit = time.monotonic() + 2
+        while time.monotonic() < min(limit, taken[0] + 0.3):  # one that took it just now often tries again, a browser up to four times
+            time.sleep(0.02)
     finally:
         done.set()
         watcher.join()
@@ -612,7 +616,15 @@ class WindowsDesktop:
 
     def _enter(self, handle: int, field: auto.Control | None = None) -> bool:
         """Enter for this window alone, in the field that was just written into. True if it went to another page then."""
-        return self._enter_by_keys(handle, field) or bool(field and self._enter_by_button(handle, field))
+        try:
+            search = bool(field and is_search(field.Name or ""))
+        except Exception:  # it was on a page before this one
+            field, search = None, False
+        # With the button first where there is one: the browser does not even try to come to the front then.
+        went = search and self._enter_by_button(handle, field) or self._enter_by_keys(handle, field) or bool(field and not search and self._enter_by_button(handle, field))
+        if went:
+            self._wrote.pop(handle, None)
+        return went
 
     def _enter_by_keys(self, handle: int, field: auto.Control | None = None) -> bool:
         """A browser drops keys while it is not the active window. So it is told that it is, and only it: the user's window stays active."""
@@ -638,7 +650,7 @@ class WindowsDesktop:
                 tell(WM_ACTIVATE, 0)
 
     def _enter_by_button(self, handle: int, field: auto.Control) -> bool:
-        """The button right after a search field does the same as Enter in it."""
+        """The button right after a field does the same as Enter in it, if it says so."""
         was, page = self._face(handle), self._page(handle)
         stack, after, left = [page] if page else [], False, 8
         while stack and left:
@@ -877,11 +889,11 @@ class WindowsDesktop:
                 if attempt == "value":
                     if not pattern or read_only:
                         continue
-                    with _user_keeps_focus(lambda front: _pid(front) == pid):
+                    page = self.types_quietly(handle)
+                    with _user_keeps_focus(lambda front: _pid(front) == pid, linger=0.3 if page else 0):
                         pattern.SetValue(text, waitTime=0.2)
-                        if self.types_quietly(handle):
-                            control.SetFocus()  # inside of the page, so that Enter means this field
-                            self._wrote = {handle: control}
+                    if page:
+                        self._wrote[handle] = control  # Enter means this field
                 elif attempt == "replace":
                     if read_only:
                         continue

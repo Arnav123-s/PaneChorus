@@ -320,6 +320,10 @@ async def _answered(engine: Any, task: Any, part: str) -> Step | None:
 async def next_step(engine: Any, task: Any) -> Step | None:
     """The next step of this part, if it is about a web page and clear."""
     part, here = " ".join(task.text.split()), on_page(engine, task)
+    if not here and task.window and "firefox" in task.window.process.lower() and not parts.direct(part) and (
+            _NTH.fullmatch(part) or _SCROLL.fullmatch(part) or _BACK.fullmatch(part) or _ASKS.match(part) or any(m and (not m.groupdict().get("site") or _done(task, "open_url")) for m in (r.fullmatch(part) for r in _SEARCHES))):
+        # A small model would try anything else then, such as commands.
+        return {"action": "fail", "text": "I cannot work on pages in Firefox yet. Please install Chrome, Chromium or Edge. Firefox can stay your own browser."}, True
     for rule in _SEARCHES:
         if not (match := rule.fullmatch(part)):
             continue

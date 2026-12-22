@@ -54,8 +54,9 @@ APPS: dict[str, list[list[str]]] = {
     "wordpad": [["libreoffice", "--writer"], ["abiword"]],
     "explorer": [["nautilus", "--new-window"], ["dolphin", "--new-window"], ["nemo"], ["thunar"], ["caja"], ["pcmanfm-qt"], ["pcmanfm"]],
     "settings": [["gnome-control-center"], ["systemsettings"], ["cinnamon-settings"], ["xfce4-settings-manager"], ["mate-control-center"]],
-    "browser": [["firefox", "--new-window"], *([name, "--new-window", "--force-renderer-accessibility", "--no-first-run"] for name in (
-        "google-chrome", "chromium", "chromium-browser", "brave-browser", "microsoft-edge"))],
+    # Firefox comes last: agents cannot type in it yet while the user goes on in another window.
+    "browser": [*([name, "--new-window", "--force-renderer-accessibility", "--no-first-run"] for name in (
+        "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "microsoft-edge")), ["firefox", "--new-window"]],
 }
 APP_ALIASES = {
     "text editor": "notepad", "editor": "notepad", "gedit": "notepad", "kate": "notepad", "mousepad": "notepad", "calc": "calculator",

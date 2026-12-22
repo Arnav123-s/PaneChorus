@@ -13,7 +13,7 @@ import pytest
 from shop import Shop
 from test_linux import close, desktop, user, wait_for  # noqa: F401  (skips this file as well where there is no desktop)
 
-from panechorus.desktop import DesktopError
+from panechorus.desktop import DesktopError, Window
 from panechorus.desktop.linux import _Screen
 from panechorus.providers import Reply
 
@@ -103,6 +103,18 @@ def go_through_the_shop(desktop, window, shop):
     before = {w.handle for w in desktop.windows()}
     assert desktop.open_url(f"{shop}/search?q=big%20ball&sort=size", frozenset(), window.handle).handle == window.handle
     assert see(desktop, window).window.title.startswith("big ball by size") and {w.handle for w in desktop.windows()} == before
+
+
+@pytest.mark.parametrize("installed, used", [({"firefox", "google-chrome"}, "google-chrome"), ({"firefox", "chromium"}, "chromium"), ({"firefox"}, "firefox")])
+def test_agents_use_a_browser_that_they_can_work_in(desktop, monkeypatch, installed, used):
+    started = []
+    monkeypatch.setattr("panechorus.desktop.linux.shutil.which", lambda name: f"/usr/bin/{name}" if name in installed else None)
+    monkeypatch.setattr(desktop, "_launch", lambda command, agents: started.append(command) or desktop.windows()[0])
+    monkeypatch.setattr(desktop, "windows", lambda: [Window(1, "x", "x", (0, 0, 1, 1))])
+    monkeypatch.setattr(desktop, "_window", lambda handle: desktop.windows()[0])
+    monkeypatch.setattr(desktop, "_in_browser", lambda handle: False)
+    desktop.open_url("https://shop.example.com")
+    assert started[0][0] == used
 
 
 @pytest.mark.parametrize("place", ["beside", "covered", "minimized"])
