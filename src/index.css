@@ -1,9 +1,61 @@
 @import "tailwindcss";
+@import "./looks.css";
 @custom-variant dark (&:where(.dark, .dark *));
+
+/* Honey paper, cocoa and moss: warm, and darker than white, so it is easy on the eyes. */
+@theme {
+  --font-sans: "Nunito", "Segoe UI", system-ui, sans-serif;
+  --color-white: #fbf4e4;
+  --color-slate-50: #f5ebd5;
+  --color-slate-100: #ecdfc4;
+  --color-slate-200: #dccaa8;
+  --color-slate-300: #c4ad85;
+  --color-slate-400: #b39b76;
+  --color-slate-500: #6f5b40;
+  --color-slate-600: #5a4932;
+  --color-slate-700: #4a3a2a;
+  --color-slate-800: #3e2f23;
+  --color-slate-900: #2f231a;
+  --color-slate-950: #221912;
+  --color-page: #e6d6b8;
+  --color-brand: #4d6b35;
+  --color-brand-dark: #3a5227;
+  --color-brand-soft: #c5d69a;
+  --color-rose-50: #fae6da;
+  --color-rose-200: #efc3b3;
+  --color-rose-400: #e8927f;
+  --color-rose-500: #c04f42;
+  --color-rose-600: #a83a32;
+  --color-rose-700: #8f2f2a;
+  --color-rose-800: #74251f;
+  --color-rose-900: #5a1f1a;
+  --color-rose-950: #3a1512;
+  --color-emerald-50: #ebf0d6;
+  --color-emerald-200: #cfdcab;
+  --color-emerald-400: #a9c983;
+  --color-emerald-600: #4f7a3a;
+  --color-emerald-700: #3f652e;
+  --color-emerald-900: #2c4420;
+  --color-emerald-950: #1d2e16;
+  --color-amber-50: #fbefd0;
+  --color-amber-100: #f6e2b4;
+  --color-amber-200: #eccd8a;
+  --color-amber-300: #e5bd6c;
+  --color-amber-400: #e9ab45;
+  --color-amber-500: #c98419;
+  --color-amber-600: #95590b;
+  --color-amber-700: #824c0b;
+  --color-amber-800: #6b3f0d;
+  --color-amber-900: #54320e;
+  --color-amber-950: #33200b;
+  --radius-lg: 0.8rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.4rem;
+  --radius-3xl: 2rem;
+}
 
 @layer base {
   :root {
-    --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 
@@ -22,14 +74,6 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
-}
-
-.text-balance {
-  text-wrap: balance;
-}
-
-.agent-cursor-glide {
-  transition: transform 620ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease;
 }
 
 @keyframes chatMsgIn {
@@ -63,9 +107,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-cursor-glide {
-    transition: none;
-  }
   .chat-msg-in,
   .typing-dot {
     animation: none;
@@ -80,7 +121,7 @@
   }
 }
 
-/* Subtle slim scrollbars matching Windows 11 studio surfaces */
+/* Slim scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -91,10 +132,112 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.32);
+  background: rgba(111, 91, 64, 0.32);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.5);
+  background: rgba(111, 91, 64, 0.5);
 }
+
+/* The pixel pets move in steps, like old games: two pictures that take turns. That costs next to nothing. */
+.buddy .flip-b { opacity: 0; }
+.buddy .flip-a, .buddy .flip-b { animation: flipOut 1.6s step-end infinite; }
+.buddy .flip-b { animation-name: flipIn; }
+.buddy .fast { animation-duration: 0.6s; }
+.buddy .tap { animation-duration: 0.3s; }
+.buddy:hover .flip-a, .buddy:hover .flip-b { animation-duration: 0.4s; }
+.buddy-breath { animation: buddyBob 2.8s step-end infinite; }
+.buddy-nap .buddy-breath { animation-duration: 4s; }
+.buddy-working .buddy-breath, .buddy-walk .buddy-breath { animation: none; }
+.buddy-walk .buddy-all { animation: buddyBob 0.3s step-end infinite; }
+.buddy-walk .fast { animation-duration: 0.3s; }
+.buddy-hop .buddy-all, .buddy-eat .buddy-all { animation: buddyHop 0.5s steps(4) infinite; }
+.buddy-eat .buddy-all { animation-name: buddyBob; }
+.buddy-play .buddy-all { animation: buddyHop 0.6s steps(4) infinite; }
+.buddy-again { animation-iteration-count: infinite !important; animation-duration: 1.4s !important; }
+.buddy-sleeping .flip-a, .buddy-sleeping .flip-b, .buddy-away .flip-a, .buddy-away .flip-b { animation: none; }
+.buddy-blink { opacity: 0; animation: buddyBlink 4.6s step-end infinite; }
+.buddy-open { animation: buddyOpen 4.6s step-end infinite; }
+.buddy-tear { animation: buddyTear 1.8s steps(4) infinite; }
+.buddy-working .buddy-all { animation: buddyBob 0.6s step-end infinite; }
+.buddy-sleeping .buddy-all { animation: buddyBob 2.4s step-end infinite; }
+.buddy-happy .buddy-all { animation: buddyHop 0.5s steps(4) 2; }
+.buddy-petted .buddy-all { transform-box: fill-box; transform-origin: center bottom; animation: buddyHop 0.4s steps(4) 2; }
+.buddy-trick-2 .buddy-all { animation: buddySpin 0.8s step-end 1; }
+.buddy-trick-0 .buddy-all { animation: buddyDance 0.4s step-end 2; }
+.buddy-heart { animation: buddyHeart 0.9s steps(6) both; }
+.buddy-dot { animation: flipOut 0.75s step-end infinite; }
+.buddy-z { animation: buddyZ 2.4s steps(6) infinite; }
+.buddy-spark {
+  position: absolute; left: 50%; top: 45%; width: var(--px); height: var(--px); opacity: 0;
+  animation: buddySpark 0.8s steps(7) 1;
+}
+@keyframes flipOut { 0% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes flipIn { 0% { opacity: 0; } 50% { opacity: 1; } }
+@keyframes buddyBlink { 0% { opacity: 0; } 96% { opacity: 1; } }
+@keyframes buddyOpen { 0% { opacity: 1; } 96% { opacity: 0; } }
+@keyframes buddyTear { from { transform: translateY(0); } to { transform: translateY(4px); opacity: 0; } }
+@keyframes buddyBob { 0% { transform: none; } 50% { transform: translateY(1px); } }
+@keyframes buddyHop { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+.cursor-choice:hover .cursor-try { animation: cursorTry 0.9s steps(12) infinite; }
+@keyframes cursorTry { 0%, 100% { transform: none; } 40% { transform: translate(7px, -5px); } 55% { transform: translate(7px, -2px); } 70% { transform: translate(7px, -5px); } }
+@keyframes buddySpin { 0%, 50% { transform: none; } 25%, 75% { transform: scaleX(-1); } 100% { transform: none; } }
+@keyframes buddyDance { 0%, 100% { transform: none; } 25% { transform: translate(-2px, -1px); } 75% { transform: translate(2px, -1px); } }
+@keyframes buddyHeart { from { opacity: 1; transform: translateY(1px); } to { opacity: 0; transform: translateY(-5px); } }
+@keyframes buddyZ { from { opacity: 1; transform: translate(0, 4px); } to { opacity: 0; transform: translate(6px, -8px); } }
+@keyframes buddySpark { from { opacity: 1; transform: rotate(var(--turn)) translateX(8px); } to { opacity: 0; transform: rotate(var(--turn)) translateX(38px); } }
+
+.pop-in { animation: popIn 260ms cubic-bezier(0.2, 1.2, 0.4, 1) both; }
+@keyframes popIn { from { opacity: 0; transform: translateY(10px) scale(0.98); } to { opacity: 1; transform: none; } }
+
+/* The meadow on the home page: the same drawing by day, in the evening and at night. s1 to s5 is the sky from top to bottom. */
+.meadow {
+  --s1: #7fb0ad; --s2: #9bc0ae; --s3: #bdd0a8; --s4: #e2d8a1; --s5: #f3dda2; --hello: #20302a; --sun: #fff0c0; --halo: #ffe39a; --cloud: #fbf0d6;
+  --far: #93b293; --mid: #6b9160; --mid-light: #7da46c; --hill: #84a452; --hill-light: #98b761; --grass: #6f9443; --grass-dark: #5b7d38; --grass-light: #87a951;
+  --leaf: #4f7a3c; --leaf-dark: #3b6033; --leaf-light: #79a04c; --trunk: #7a5236; --trunk-dark: #5d3d2a; --blossom: #e5978a; --blossom-light: #f5bfa9;
+  --roof: #b7583a; --roof-dark: #96432e; --wall: #f0d9ad; --wall-dark: #d9bb88; --window: #ffe3a0; --path: #d4b67c; --path-dark: #bd9d64;
+  --water: #6fa7a8; --water-light: #a3cbbd; --petal: #f7e6bd; --petal-2: #e88f6f; --fire: transparent;
+  background: var(--grass);
+}
+.meadow[data-time="evening"] {
+  --s1: #5f4569; --s2: #985a6b; --s3: #cf755c; --s4: #ea9d62; --s5: #f7c57b; --hello: #fdf0d8; --sun: #ffd98a; --halo: #f9b56b; --cloud: #e2906c;
+  --far: #96606b; --mid: #6d5652; --mid-light: #80655a; --hill: #737346; --hill-light: #8a854f; --grass: #5c683a; --grass-dark: #4a5631; --grass-light: #737e46;
+  --leaf: #4c5c34; --leaf-dark: #39482d; --leaf-light: #747a42; --trunk: #5e4030; --trunk-dark: #463025; --blossom: #b9655f; --blossom-light: #d98a72;
+  --roof: #974835; --roof-dark: #7a382d; --wall: #d9ab7c; --wall-dark: #b98960; --window: #ffd982; --path: #b08d5c; --path-dark: #94744c;
+  --water: #a9695f; --water-light: #eba56d; --petal: #ecc992; --petal-2: #d3785a; --fire: #ffe08a;
+}
+.meadow[data-time="night"], .dark .meadow {
+  --s1: #211d36; --s2: #2c2846; --s3: #3c3657; --s4: #514768; --s5: #6b5873; --hello: #f8ecd4; --sun: #f7ebc6; --halo: #8a7a8a; --cloud: #4b4264;
+  --far: #3d3954; --mid: #2d3b3d; --mid-light: #374848; --hill: #31483a; --hill-light: #3d5742; --grass: #2b3f32; --grass-dark: #223329; --grass-light: #3c5543;
+  --leaf: #29442f; --leaf-dark: #1e3427; --leaf-light: #3f5f3d; --trunk: #43322a; --trunk-dark: #33261f; --blossom: #6d4652; --blossom-light: #85586080;
+  --roof: #633a34; --roof-dark: #4d2d2a; --wall: #8f7657; --wall-dark: #735d46; --window: #ffd577; --path: #6d5d48; --path-dark: #57493a;
+  --water: #35435f; --water-light: #6f7a92; --petal: #a49a80; --petal-2: #8a5a4c; --fire: #ffe08a;
+}
+.meadow .hello { color: var(--hello); }
+.meadow .stars { display: none; }
+.meadow[data-time="night"] .stars, .dark .meadow .stars { display: block; }
+.meadow .drift { animation: drift 90s steps(60) infinite alternate; }
+.meadow .smoke { animation: smoke 3s steps(4) infinite; }
+.meadow .ripple { animation: flipOut 2.6s step-end infinite; }
+.meadow .treat { animation: treat 0.35s steps(5) both; }
+.meadow .flutter { animation: flutter 14s steps(70) infinite alternate; }
+.meadow .flutter-1 { animation-duration: 19s; animation-delay: -6s; }
+.meadow .flutter-2 { animation-duration: 16s; animation-delay: -11s; }
+.meadow .flap-a { animation: flipOut 0.4s step-end infinite; }
+.meadow .flap-b { opacity: 0; animation: flipIn 0.4s step-end infinite; }
+.meadow[data-time="night"] .flutter, .dark .meadow .flutter { display: none; }
+.meadow .fall { display: none; }
+.meadow:is([data-look="blossom"], [data-look="autumn"], [data-look="snow"]) .fall { display: block; }
+.meadow .fall path { animation: fall 12s steps(90) infinite; }
+.calm .meadow .fall { display: none; }
+.meadow .fire { opacity: 0; animation: glow 4.8s steps(8) infinite; }
+@keyframes drift { from { transform: translateX(0); } to { transform: translateX(-60px); } }
+@keyframes smoke { from { opacity: 0.8; transform: translateY(1px); } to { opacity: 0; transform: translateY(-4px); } }
+@keyframes treat { from { transform: translateY(-40px); } to { transform: none; } }
+@keyframes flutter { 0% { transform: none; } 20% { transform: translate(14px, -9px); } 40% { transform: translate(30px, 3px); } 60% { transform: translate(22px, 14px); } 80% { transform: translate(44px, 6px); } 100% { transform: translate(58px, -6px); } }
+@keyframes fall { from { transform: translate(var(--x), -4px); } 50% { transform: translate(calc(var(--x) - 9px), 48px); } to { transform: translate(calc(var(--x) - 4px), 104px); } }
+@keyframes glow { 0%, 100% { opacity: 0; transform: none; } 50% { opacity: 1; transform: translate(3px, -3px); } }
+
+/* Switched off in Settings */
+.calm *, .calm *::before, .calm *::after { animation: none !important; transition: none !important; }

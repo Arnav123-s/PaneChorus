@@ -1,0 +1,66 @@
+name: Windows app and demo
+
+# Builds PaneChorus.exe, then uses that exe on a real Windows desktop with real
+# local models, checks the results independently, and records the screen.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [backend/**, demo/**, src/**, package-lock.json, .github/workflows/windows-demo.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-${{ github.ref }}
+  cancel-in-progress: false # let a recording finish; the newest push waits its turn
+
+jobs:
+  demo:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    env:
+      OLLAMA_MODELS: ${{ github.workspace }}\ollama-models
+      OLLAMA_KEEP_ALIVE: 60m
+      OLLAMA_CONTEXT_LENGTH: "6144"
+      OLLAMA_MAX_LOADED_MODELS: "2"
+      OLLAMA_NUM_PARALLEL: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements*.txt }
+
+      - name: Build the app
+        run: |
+          npm ci
+          npm run build
+          pip install -r backend/requirements-dev.txt -r demo/requirements.txt
+          pyinstaller --noconfirm --onefile --name PaneChorus --paths backend `
+            --add-data "$pwd\dist;ui" --add-data "$pwd\backend\panechorus\pets.json;panechorus" --collect-all uiautomation --hidden-import keyring.backends.Windows `
+            --distpath release backend\app.py
+      - uses: actions/upload-artifact@v4
+        with: { name: PaneChorus-windows, path: release/PaneChorus.exe, retention-days: 14 }
+
+      - name: Cache models
+        uses: actions/cache@v4
+        with: { path: ollama-models, key: "models-qwen2.5-1.5b-llama3.2-3b" }
+      - name: Install Ollama and get the models
+        run: |
+          curl.exe -fsSL --retry 3 -o ollama.zip https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip
+          7z x ollama.zip -oollama -y -xr!cuda* -xr!rocm* | Out-Null
+          Remove-Item ollama.zip
+          $server = Start-Process ollama\ollama.exe serve -WindowStyle Hidden -PassThru
+          $server.PriorityClass = 'BelowNormal' # two models on four cores must not freeze the desktop
+          Start-Sleep 5
+          ollama\ollama.exe pull qwen2.5:1.5b
+          ollama\ollama.exe pull llama3.2:3b
+
+      - name: Use the app on the real desktop and record it
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python demo\run_demo.py --app release\PaneChorus.exe --out demo-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: demo-video, path: demo-output, retention-days: 14 }

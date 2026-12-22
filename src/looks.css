@@ -1,0 +1,84 @@
+/* The looks to choose from in Settings: each one is a set of colors for the app and for its meadow by day, in the evening and at night.
+   Every look keeps the lightness of the first one, and with it how well everything can be read. A new look is one more block here and in looks.ts. */
+
+[data-look="honey"] {
+  --color-white: #fbf4e4; --color-slate-50: #f5ebd5; --color-slate-100: #ecdfc4; --color-slate-200: #dccaa8; --color-slate-300: #c4ad85; --color-slate-400: #b39b76; --color-slate-500: #6f5b40; --color-slate-600: #5a4932; --color-slate-700: #4a3a2a; --color-slate-800: #3e2f23; --color-slate-900: #2f231a; --color-slate-950: #221912; --color-page: #e6d6b8; --color-brand: #4d6b35; --color-brand-dark: #3a5227; --color-brand-soft: #c5d69a;
+}
+
+[data-look="blossom"] {
+  --color-white: #fff1f2; --color-slate-50: #fbe6e8; --color-slate-100: #f3d9db; --color-slate-200: #e3c3c6; --color-slate-300: #cba5a9; --color-slate-400: #b89498; --color-slate-500: #755558; --color-slate-600: #5f4447; --color-slate-700: #4c3739; --color-slate-800: #3f2d2f; --color-slate-900: #302223; --color-slate-950: #231819; --color-page: #edd0d2; --color-brand: #8f426a; --color-brand-dark: #752a52; --color-brand-soft: #feb4d6;
+}
+.meadow[data-look="blossom"] {
+  --s1: #c4a399; --s2: #d4b3b1; --s3: #ebc3ca; --s4: #fccee2; --s5: #ffd9ec; --cloud: #fff4fa; --leaf: #e393b2; --leaf-dark: #be8096; --leaf-light: #fec3dc; --blossom: #eba1c4; --blossom-light: #fec9db; --mid: #c294a5; --mid-light: #d7a6b9; --far: #debec8; --hill: #9cac69; --hill-light: #afbf79; --grass: #869c5f; --grass-dark: #718551; --grass-light: #9cb270; --petal: #feddeb; --petal-2: #da85dc; --roof: #9c6289; --roof-dark: #7e4d6f; --fall: #f7c3cf;
+}
+.meadow[data-look="blossom"][data-time="evening"] {
+  --s1: #604761; --s2: #8d5f76; --s3: #c37889; --s4: #e7989d; --s5: #ffbbb4; --cloud: #d9909c; --leaf: #966879; --leaf-dark: #7a5863; --leaf-light: #be85a0; --blossom: #bb6d93; --blossom-light: #df8fac; --mid: #706065; --mid-light: #836e73; --far: #906f82; --hill: #6c7553; --hill-light: #7f885f; --grass: #5b6747; --grass-dark: #4a553b; --grass-light: #707e56; --petal: #feb6d7; --petal-2: #c96cc2; --roof: #805171; --roof-dark: #66405b; --fall: #e8a0b0;
+}
+.meadow[data-look="blossom"][data-time="night"], .dark .meadow[data-look="blossom"] {
+  --s1: #30191f; --s2: #3f232a; --s3: #503138; --s4: #634449; --s5: #755858; --cloud: #5e3e44; --leaf: #6e4c59; --leaf-dark: #594048; --leaf-light: #906276; --blossom: #7a5466; --blossom-light: #926677; --mid: #433b3e; --mid-light: #50464b; --far: #523d36; --hill: #404432; --hill-light: #4e523b; --grass: #363c2e; --grass-dark: #2c3125; --grass-light: #4a513e; --petal: #b48e9f; --petal-2: #815685; --roof: #563e4e; --roof-dark: #43303d; --fall: #a8788a;
+}
+
+[data-look="lake"] {
+  --color-white: #ecf7f8; --color-slate-50: #e1eff1; --color-slate-100: #d2e4e6; --color-slate-200: #bad1d4; --color-slate-300: #9bb6b9; --color-slate-400: #8ba5a7; --color-slate-500: #456569; --color-slate-600: #365255; --color-slate-700: #2c4244; --color-slate-800: #243638; --color-slate-900: #1a292a; --color-slate-950: #121d1f; --color-page: #c8dcdf; --color-brand: #076c7f; --color-brand-dark: #005362; --color-brand-soft: #92dbed;
+}
+.meadow[data-look="lake"] {
+  --s1: #90a7c6; --s2: #9dbad2; --s3: #a0d1e5; --s4: #9ee4f1; --s5: #9eeef8; --cloud: #d6f8fc; --mid: #538f9e; --mid-light: #5fa3b2; --far: #89b0bb; --hill: #65a78b; --hill-light: #76bb9c; --grass: #41997e; --grass-dark: #34816a; --grass-light: #56af90; --leaf: #2c7d5f; --leaf-dark: #24624c; --leaf-light: #4aa67c; --roof: #467daa; --roof-dark: #32648b; --water: #66b1c8; --water-light: #97d7e0; --petal: #f3e8bd; --petal-2: #d89c4f;
+}
+.meadow[data-look="lake"][data-time="evening"] {
+  --s1: #1a5c55; --s2: #217d89; --s3: #1aa0c8; --s4: #5cbdf2; --s5: #a4d5ff; --cloud: #50b5df; --mid: #4d6065; --mid-light: #587079; --far: #477c81; --hill: #577969; --hill-light: #668d7a; --grass: #406c5d; --grass-dark: #34594d; --grass-light: #508471; --leaf: #34604d; --leaf-dark: #2a4a3e; --leaf-light: #4f8265; --roof: #3a678c; --roof-dark: #2c5370; --water: #0e8aa7; --water-light: #53c3fe; --petal: #dfcf91; --petal-2: #bf882f;
+}
+.meadow[data-look="lake"][data-time="night"], .dark .meadow[data-look="lake"] {
+  --s1: #002632; --s2: #023241; --s3: #134252; --s4: #2a5365; --s5: #466578; --cloud: #224f60; --mid: #303a3d; --mid-light: #3a4749; --far: #313e51; --hill: #35463e; --hill-light: #40554a; --grass: #2b3e37; --grass-dark: #23322d; --grass-light: #3c544b; --leaf: #254437; --leaf-dark: #1d342b; --leaf-light: #35604b; --roof: #34495c; --roof-dark: #283947; --water: #095466; --water-light: #5d8b9a; --petal: #a29b80; --petal-2: #82613c;
+}
+
+[data-look="forest"] {
+  --color-white: #f3f7e9; --color-slate-50: #e9efdc; --color-slate-100: #dde4cd; --color-slate-200: #c8d0b4; --color-slate-300: #acb593; --color-slate-400: #9ba483; --color-slate-500: #5b6344; --color-slate-600: #495036; --color-slate-700: #3b402c; --color-slate-800: #303524; --color-slate-900: #24281a; --color-slate-950: #1a1d12; --color-page: #d5dcc2; --color-brand: #346f4b; --color-brand-dark: #1a5735; --color-brand-soft: #a6ddb8;
+}
+.meadow[data-look="forest"] {
+  --s1: #7fa9a1; --s2: #96b9aa; --s3: #abccb0; --s4: #bedab0; --s5: #c8e2b1; --cloud: #e3efd8; --mid: #427c58; --mid-light: #518f66; --far: #739a83; --hill: #498b4c; --hill-light: #5b9e5c; --grass: #447c37; --grass-dark: #33652a; --grass-light: #589146; --leaf: #2b6e3e; --leaf-dark: #1f5430; --leaf-light: #4c9655; --blossom: #a2a45b; --blossom-light: #bac390;
+}
+.meadow[data-look="forest"][data-time="evening"] {
+  --s1: #52542b; --s2: #5e794b; --s3: #5ea46e; --s4: #6fc69a; --s5: #8ae3c5; --cloud: #73ba8a; --mid: #47594c; --mid-light: #506b5c; --far: #50744e; --hill: #4d6e4e; --hill-light: #5d825a; --grass: #44633e; --grass-dark: #365032; --grass-light: #577a4c; --leaf: #355a3d; --leaf-dark: #294531; --leaf-light: #527b51; --blossom: #85862f; --blossom-light: #9eaa5c;
+}
+.meadow[data-look="forest"][data-time="night"], .dark .meadow[data-look="forest"] {
+  --s1: #122716; --s2: #1b341f; --s3: #27432d; --s4: #385641; --s5: #4a6859; --cloud: #33513b; --mid: #313b34; --mid-light: #3c483e; --far: #1b4545; --hill: #354736; --hill-light: #41563e; --grass: #303e2d; --grass-dark: #263225; --grass-light: #42543d; --leaf: #29442f; --leaf-dark: #1f3426; --leaf-light: #3c5f3f; --blossom: #555630; --blossom-light: #666b42;
+}
+
+[data-look="autumn"] {
+  --color-white: #fff2e7; --color-slate-50: #ffe7d3; --color-slate-100: #fad9be; --color-slate-200: #edc3a0; --color-slate-300: #d6a57b; --color-slate-400: #c3946c; --color-slate-500: #795637; --color-slate-600: #63452b; --color-slate-700: #4f3823; --color-slate-800: #412e1c; --color-slate-900: #312215; --color-slate-950: #24180e; --color-page: #f5d0b1; --color-brand: #954726; --color-brand-dark: #7a2f0a; --color-brand-soft: #febca2;
+}
+.meadow[data-look="autumn"] {
+  --s1: #aca781; --s2: #c3b594; --s3: #e1c2a0; --s4: #fdcba9; --s5: #ffd5bd; --cloud: #ffede3; --mid: #bb7852; --mid-light: #d3885f; --far: #d1a387; --hill: #c19a42; --hill-light: #d6ad53; --grass: #a58a2f; --grass-dark: #8b7526; --grass-light: #bd9e42; --leaf: #d2723c; --leaf-dark: #aa6136; --leaf-light: #fd996d; --blossom: #df7b6f; --blossom-light: #eda593; --petal: #ffe1ca; --petal-2: #ff7e5c; --fall: #c9622c;
+}
+.meadow[data-look="autumn"][data-time="evening"] {
+  --s1: #71423b; --s2: #96613f; --s3: #bf8334; --s4: #d8a851; --s5: #eacc79; --cloud: #d19c52; --mid: #6e5649; --mid-light: #816552; --far: #9d5f4c; --hill: #877349; --hill-light: #9f8553; --grass: #6f6134; --grass-dark: #5b502b; --grass-light: #887640; --leaf: #9b6243; --leaf-dark: #7b533c; --leaf-light: #c97c5e; --blossom: #c75a4f; --blossom-light: #e88067; --petal: #fec08e; --petal-2: #e86838; --fall: #d9803f;
+}
+.meadow[data-look="autumn"][data-time="night"], .dark .meadow[data-look="autumn"] {
+  --s1: #301d05; --s2: #3e270b; --s3: #4f3618; --s4: #60492a; --s5: #6e5e40; --cloud: #5c4324; --mid: #42352e; --mid-light: #514039; --far: #483c18; --hill: #504630; --hill-light: #625337; --grass: #403926; --grass-dark: #332e1f; --grass-light: #564d34; --leaf: #7c513c; --leaf-dark: #644634; --leaf-light: #a3664b; --blossom: #804b44; --blossom-light: #975e52; --petal: #b49379; --petal-2: #965243; --fall: #8a5638;
+}
+
+[data-look="lavender"] {
+  --color-white: #f6f2fe; --color-slate-50: #eee9f9; --color-slate-100: #e3ddf0; --color-slate-200: #cfc8e0; --color-slate-300: #b4abc8; --color-slate-400: #a29ab5; --color-slate-500: #635976; --color-slate-600: #504760; --color-slate-700: #40394d; --color-slate-800: #352f40; --color-slate-900: #282330; --color-slate-950: #1c1923; --color-page: #dbd4ea; --color-brand: #695099; --color-brand-dark: #52387f; --color-brand-soft: #d3c2fe;
+}
+.meadow[data-look="lavender"] {
+  --s1: #c19fbc; --s2: #cbb2d2; --s3: #d5c6f3; --s4: #d9d9fe; --s5: #e0e3fe; --cloud: #f6f7ff; --mid: #9d8eba; --mid-light: #afa0d1; --far: #c1b5d3; --hill: #b79bd9; --hill-light: #caaeee; --grass: #7b9265; --grass-dark: #677c54; --grass-light: #91a876; --leaf: #56774f; --leaf-dark: #435d3f; --leaf-light: #799e6a; --blossom: #c3a5e6; --blossom-light: #e3c7f5; --petal: #ebe2ff; --petal-2: #93a1fe; --roof: #7770a3; --roof-dark: #5e5985; --water: #8d9ac1; --water-light: #aec2df;
+}
+.meadow[data-look="lavender"][data-time="evening"] {
+  --s1: #395178; --s2: #6868a4; --s3: #9e7dd5; --s4: #cb99ef; --s5: #f1b5ff; --cloud: #b893e6; --mid: #5e5969; --mid-light: #70677a; --far: #706d92; --hill: #7d6e8e; --hill-light: #8f80a7; --grass: #5a674e; --grass-dark: #4a5541; --grass-light: #6f7d5f; --leaf: #485c44; --leaf-dark: #384737; --leaf-light: #687c5b; --blossom: #9675bb; --blossom-light: #bd95d7; --petal: #dccbfe; --petal-2: #898bfe; --roof: #625c86; --roof-dark: #4d4a6c; --water: #697aaf; --water-light: #afadfa;
+}
+.meadow[data-look="lavender"][data-time="night"], .dark .meadow[data-look="lavender"] {
+  --s1: #251b36; --s2: #312646; --s3: #413457; --s4: #544569; --s5: #6a5876; --cloud: #4f4065; --mid: #39363f; --mid-light: #45434d; --far: #4b3643; --hill: #4b4354; --hill-light: #585067; --grass: #363c31; --grass-dark: #2b3027; --grass-light: #4a5142; --leaf: #334130; --leaf-dark: #273226; --leaf-light: #4a5c42; --blossom: #6b5c7e; --blossom-light: #826e93; --petal: #b9abd6; --petal-2: #6b7abf; --roof: #464459; --roof-dark: #363545; --water: #38425f; --water-light: #717992;
+}
+
+[data-look="snow"] {
+  --color-white: #f0f5fa; --color-slate-50: #e5edf4; --color-slate-100: #d8e2ea; --color-slate-200: #c2ced9; --color-slate-300: #a4b2bf; --color-slate-400: #93a1ad; --color-slate-500: #506170; --color-slate-600: #404e5a; --color-slate-700: #343f49; --color-slate-800: #2a343c; --color-slate-900: #20272d; --color-slate-950: #161c21; --color-page: #cfd9e3; --color-brand: #326494; --color-brand-dark: #194c7b; --color-brand-soft: #a8d2fe;
+}
+.meadow[data-look="snow"] {
+  --s1: #acb4cd; --s2: #b9c7dc; --s3: #c1ddf1; --s4: #c7eeff; --s5: #d8f5ff; --cloud: #f3fcff; --mid: #9fb3c0; --mid-light: #b0c7d4; --far: #cad7e0; --hill: #c1daea; --hill-light: #d4efff; --grass: #c7dff0; --grass-dark: #b2c6d6; --grass-light: #e5f4ff; --leaf: #4c7572; --leaf-dark: #3c5c5a; --leaf-light: #6b9d97; --blossom: #c6d8e3; --blossom-light: #ebf6ff; --petal: #e9f7ff; --petal-2: #93bfc5; --water: #8db1c3; --water-light: #b6d7e1; --fall: #ffffff;
+}
+.meadow[data-look="snow"][data-time="evening"] {
+  --s1: #2f585b; --s2: #477789; --s3: #6098bf; --s4: #89b6e5; --s5: #b3d0ff; --cloud: #7dadd5; --mid: #676e73; --mid-light: #777f85; --far: #74878f; --hill: #98a5ad; --hill-light: #a9bac3; --grass: #9eabb5; --grass-dark: #8d98a0; --grass-light: #b3c4cf; --leaf: #3e5553; --leaf-dark: #304140; --leaf-light: #587671; --blossom: #95a8b4; --blossom-light: #b9cad7; --petal: #d4eefb; --petal-2: #89b6be; --water: #50849d; --water-light: #86bdeb; --fall: #f3f0fa;
+}
+.meadow[data-look="snow"][data-time="night"], .dark .meadow[data-look="snow"] {
+  --s1: #12232f; --s2: #1a303e; --s3: #283f4e; --s4: #3b5061; --s5: #536273; --cloud: #354b5c; --mid: #424648; --mid-light: #4e5355; --far: #484a54; --hill: #575e63; --hill-light: #646d72; --grass: #52585c; --grass-dark: #474c4f; --grass-light: #666e73; --leaf: #2f413f; --leaf-dark: #253131; --leaf-light: #435b58; --blossom: #6e777c; --blossom-light: #828b92; --petal: #b0bcc2; --petal-2: #738a8c; --water: #314d5b; --water-light: #6e8490; --fall: #c9d2e6;
+}

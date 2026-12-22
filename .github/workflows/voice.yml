@@ -1,0 +1,29 @@
+name: Voice
+
+# The voice extra with its real downloads and recordings of real people, on every system.
+on:
+  pull_request:
+    paths: [backend/panechorus/voice.py, demo/voice_check.py, .github/workflows/voice.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: voice-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  voice:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install aiohttp
+      - run: python demo/voice_check.py languages

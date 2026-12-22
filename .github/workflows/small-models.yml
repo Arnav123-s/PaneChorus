@@ -1,0 +1,36 @@
+name: Small models compared
+
+# Which small open models are good at this? Shows a score for each, and passes whatever the score is.
+on:
+  pull_request:
+    paths: [demo/model_check.py, .github/workflows/small-models.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: small-models-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen2.5:1.5b", "qwen2.5:3b", "qwen2.5:7b", "llama3.2:1b", "llama3.2:3b", "qwen3:1.7b", "qwen3:4b", "qwen3.5:2b", "qwen3.5:4b",
+                "granite4:1b", "granite4:3b", "gemma3:4b", "gemma4:e2b", "ministral-3:3b", "phi4-mini", "smollm2:1.7b", "nemotron-3-nano:4b"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements*.txt }
+      - run: pip install -r backend/requirements-dev.txt
+      - run: curl -fsSL https://ollama.com/install.sh | sh
+      - name: Start Ollama and get the model
+        run: |
+          curl -fsS localhost:11434 || (nohup ollama serve > ollama.log 2>&1 &)
+          for i in $(seq 30); do curl -fsS localhost:11434 && break; sleep 1; done
+          ollama pull ${{ matrix.model }} > pull.log 2>&1 || (tail -c 600 pull.log; exit 1)
+      - run: python demo/model_check.py compare ${{ matrix.model }}

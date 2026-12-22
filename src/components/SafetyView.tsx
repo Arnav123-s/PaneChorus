@@ -1,403 +1,175 @@
-import { Moon, Sun } from 'lucide-react';
-import type { EfficiencySettings, SafetyPolicy } from '../types';
-import { estimateTokenSavingsPercent, getOverrideThresholdPx } from '../utils/agentLogic';
+import { send, type Run } from '../api';
+import { MODE_LABELS, RANK_LABELS } from '../labels';
+import type { DesktopMode, SafetyPolicy, SettingsPatch, StudioSettings, StudioState } from '../types';
+import type { Look } from '../looks';
+import { LookPicker } from './LookPicker';
+import { VoiceCard } from './VoiceCard';
+import { Card, Field, INPUT, Toggle } from './ui';
 
-interface SafetyViewProps {
-  policy: SafetyPolicy;
-  onChangePolicy: (next: SafetyPolicy) => void;
-  efficiency: EfficiencySettings;
-  onChangeEfficiency: (next: EfficiencySettings) => void;
-  darkMode: boolean;
-  onToggleDarkMode: () => void;
-}
-
-const CONFIRM_TOGGLES: {
-  key: keyof Pick<
-    SafetyPolicy,
-    | 'confirmFileDelete'
-    | 'confirmAdminShell'
-    | 'confirmExternalMessage'
-    | 'confirmSystemConfig'
-  >;
-  title: string;
-  description: string;
-}[] = [
-  {
-    key: 'confirmFileDelete',
-    title: 'Pause before deleting files',
-    description: 'Require explicit approval before removing files, folders, or emptying Recycle Bin.',
-  },
-  {
-    key: 'confirmAdminShell',
-    title: 'Pause before elevated PowerShell commands',
-    description: 'Hold cleanup scripts, firewall edits, or package uninstalls for review.',
-  },
-  {
-    key: 'confirmExternalMessage',
-    title: 'Pause before sending external messages',
-    description: 'Confirm emails, chats, or file uploads before leaving your Windows PC.',
-  },
-  {
-    key: 'confirmSystemConfig',
-    title: 'Pause before changing Windows settings',
-    description: 'Guard DNS, network adapters, startup items, and security preferences.',
-  },
+const CONFIRM: [keyof SafetyPolicy, string, string][] = [
+  ['confirmFileDelete', 'Deleting or replacing', 'Delete, discard, overwrite, or replace text the agent did not write.'],
+  ['confirmAdminShell', 'Running commands', 'Any command outside a short read-only list, and typing into a terminal.'],
+  ['confirmExternalMessage', 'Sending something out', 'Send, submit, share, pay, sign in, or open a site you did not name.'],
+  ['confirmSystemConfig', 'Changing the system', 'Install, uninstall, or change a system setting.'],
 ];
 
-export function SafetyView({
-  policy,
-  onChangePolicy,
-  efficiency,
-  onChangeEfficiency,
-  darkMode,
-  onToggleDarkMode,
-}: SafetyViewProps) {
-  const savingsPct = estimateTokenSavingsPercent(
-    efficiency.snapshotMode,
-    efficiency.contextWindow,
-  );
+const KINDS = {
+  confirmFileDelete: 'file_delete', confirmAdminShell: 'admin_shell', confirmExternalMessage: 'external_message', confirmSystemConfig: 'system_config',
+} as const;
+const BOSSES = ['submanager', 'manager', 'head'] as const;
+
+export function SafetyView({ state, run, look, dark, change }: {
+  state: StudioState; run: Run; look: Look; dark: boolean; change: (part: Partial<Look>) => void;
+}) {
+  const { policy, settings } = state;
+  const save = (patch: SettingsPatch) => void run(send('PUT', '/settings', patch));
 
   return (
-    <div className="space-y-6 max-w-3xl">
-      <div>
-        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-          Safety guardrails & token efficiency
-        </h2>
-        <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
-          Control permissions across all virtual agent cursors, avoid repeated probing, and cut subscription token usage.
+    <div className="space-y-5 max-w-3xl">
+      <LookPicker look={look} dark={dark} change={change} />
+      <VoiceCard state={state} run={run} save={save} />
+      <Card title="Ask me before" hint="Checked by PaneChorus itself, from what is really on screen. A model cannot switch this off or talk its way past it.">
+        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          {CONFIRM.map(([key, title, hint]) => (
+            <Row key={key} title={title} hint={hint}>
+              <Toggle label={title} checked={policy[key] as boolean} onChange={(on) => save({ policy: { [key]: on } })} />
+            </Row>
+          ))}
+        </div>
+        <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
+          An agent with “Always ask before risky steps” still asks, even if a rule here is off.
         </p>
+      </Card>
+
+      <Card
+        title="Who may say yes for you"
+        hint="A higher-ranked agent can answer lower-ranked ones, so you are asked less. You give out ranks under My agents."
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-120 text-sm">
+            <thead>
+              <tr>
+                <td />
+                {BOSSES.map((rank) => <th key={rank} scope="col" className="px-2 pb-2 font-semibold">{RANK_LABELS[rank]}</th>)}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {CONFIRM.map(([key, title]) => (
+                <tr key={key}>
+                  <th scope="row" className="py-3 text-left font-medium">{title}</th>
+                  {BOSSES.map((rank) => {
+                    const kind = KINDS[key as keyof typeof KINDS];
+                    const has = settings.rankPowers[rank];
+                    return (
+                      <td key={rank} className="py-3 text-center">
+                        <Toggle
+                          label={`${RANK_LABELS[rank]} may allow: ${title}`}
+                          checked={has.includes(kind)}
+                          onChange={(on) => save({ settings: { rankPowers: { ...settings.rankPowers, [rank]: on ? [...has, kind] : has.filter((k) => k !== kind) } } })}
+                        />
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
+          Agents can be wrong or be tricked by text on the screen, so only hand over what you can undo. Payments, passwords, signing in and
+          your real mouse always come to you. Every answer is in the chat “Everyone”.
+        </p>
+      </Card>
+
+      <Card title="Working">
+        <div className="grid sm:grid-cols-2 gap-4">
+          <Field label="Mode when the app opens">
+            <select value={policy.defaultMode} onChange={(e) => save({ policy: { defaultMode: e.target.value as DesktopMode } })} className={INPUT}>
+              {Object.entries(MODE_LABELS).map(([id, label]) => (
+                <option key={id} value={id}>{label}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="When you move the mouse in “Use my mouse”">
+            <select
+              value={policy.overrideSensitivity}
+              onChange={(e) => save({ policy: { overrideSensitivity: e.target.value as SafetyPolicy['overrideSensitivity'] } })}
+              className={INPUT}
+            >
+              <option value="high">Pause at a slight movement</option>
+              <option value="medium">Pause at a normal movement</option>
+              <option value="low">Pause only at a large movement</option>
+            </select>
+          </Field>
+          <Field label="How agents ask for permission" hint="None of these takes your keyboard. Rest the mouse on the pet or pointer to open its card.">
+            <select value={settings.askStyle} onChange={(e) => save({ settings: { askStyle: e.target.value as StudioSettings['askStyle'] } })} className={INPUT}>
+              <option value="card">A small card in the corner of the screen</option>
+              <option value="pet">The agent's pet, following your mouse</option>
+              <option value="pointer">A simple pointer that follows your mouse</option>
+              <option value="hidden">Hidden: requests wait in this window</option>
+            </select>
+          </Field>
+          <Field label="Most agents working at once" hint="Protects this computer. New agents also wait when memory is nearly full.">
+            <select value={settings.maxAgentsAtOnce} onChange={(e) => save({ settings: { maxAgentsAtOnce: Number(e.target.value) } })} className={INPUT}>
+              {[1, 2, 3, 4, 6, 8].map((n) => <option key={n}>{n}</option>)}
+            </select>
+          </Field>
+        </div>
+        <div className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
+          <Row title="Show the agents' pointers" hint="Each with its name, on top of your screen. Agents work on either way, and “Show me how” always points.">
+            <Toggle label="Show the agents' pointers" checked={settings.showPointers} onChange={(on) => save({ settings: { showPointers: on } })} />
+          </Row>
+          <Row title="Work by hand" hint="You see each pointer look for an app, press it and write bit by bit. It uses no tokens. Off is a second or two faster.">
+            <Toggle label="Work by hand" checked={settings.byHand} onChange={(on) => save({ settings: { byHand: on } })} />
+          </Row>
+          <Row title="Show the model on the pointers" hint="Behind the name, so you see which model works where.">
+            <Toggle label="Show the model on the pointers" checked={settings.showModels} onChange={(on) => save({ settings: { showModels: on } })} />
+          </Row>
+          <Row title="Start tasks straight after dictation" hint="Off: you can read the text first.">
+            <Toggle label="Start tasks straight after dictation" checked={policy.voiceAutoSend} onChange={(on) => save({ policy: { voiceAutoSend: on } })} />
+          </Row>
+        </div>
+      </Card>
+
+      <Card title="Usage" hint="Token counts in the app are the ones your providers report.">
+        <div className="grid sm:grid-cols-2 gap-4">
+          <Field label="What agents see" hint="Pictures go only to models marked as understanding them.">
+            <select value={settings.snapshotMode} onChange={(e) => save({ settings: { snapshotMode: e.target.value as typeof settings.snapshotMode } })} className={INPUT}>
+              <option value="ui_tree">Text of the window (fewest tokens)</option>
+              <option value="active_window">Text and a picture of the window</option>
+              <option value="full_frame">Text and a picture of the whole screen</option>
+            </select>
+          </Field>
+          <Field label="How much agents remember">
+            <select value={settings.contextWindow} onChange={(e) => save({ settings: { contextWindow: e.target.value as typeof settings.contextWindow } })} className={INPUT}>
+              <option value="compact">Last 8 steps, 6 chat messages</option>
+              <option value="balanced">Last 16 steps, 12 chat messages</option>
+            </select>
+          </Field>
+          <Field label="Most steps per task">
+            <select value={settings.maxStepsPerTask} onChange={(e) => save({ settings: { maxStepsPerTask: Number(e.target.value) } })} className={INPUT}>
+              {[10, 20, 40, 60].map((n) => <option key={n}>{n}</option>)}
+            </select>
+          </Field>
+          <Field label="Token limit per task">
+            <select value={settings.maxTokensPerTask} onChange={(e) => save({ settings: { maxTokensPerTask: Number(e.target.value) } })} className={INPUT}>
+              {[50_000, 200_000, 1_000_000].map((n) => <option key={n} value={n}>{n.toLocaleString()}</option>)}
+            </select>
+          </Field>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function Row({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="py-3 flex items-center justify-between gap-4">
+      <div className="text-sm">
+        <p className="text-sm font-medium">{title}</p>
+        {hint && <p className="mt-0.5 text-slate-500 dark:text-slate-400">{hint}</p>}
       </div>
-
-      {/* Confirmation rules */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-        {CONFIRM_TOGGLES.map((item) => {
-          const checked = policy[item.key];
-          return (
-            <div key={item.key} className="p-4 flex items-center justify-between gap-4">
-              <div>
-                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                  {item.title}
-                </p>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                  {item.description}
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={checked}
-                aria-label={item.title}
-                onClick={() => onChangePolicy({ ...policy, [item.key]: !checked })}
-                className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors ${
-                  checked ? 'bg-[#0067C0]' : 'bg-slate-300 dark:bg-slate-700'
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform ${
-                    checked ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-                />
-              </button>
-            </div>
-          );
-        })}
-      </section>
-
-      {/* Token Efficiency & Probe Caching */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Speed, caching & token savings
-            </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums">
-              Estimated reduction vs. sending full screenshots each step: ~{savingsPct}%
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-          <label className="block space-y-1.5">
-            <span className="font-medium text-slate-700 dark:text-slate-300">
-              Screen reading method
-            </span>
-            <select
-              value={efficiency.snapshotMode}
-              onChange={(e) =>
-                onChangeEfficiency({
-                  ...efficiency,
-                  snapshotMode: e.target.value as EfficiencySettings['snapshotMode'],
-                })
-              }
-              className="w-full h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-3 pr-8 text-slate-900 dark:text-slate-100"
-            >
-              <option value="ui_delta">UI-tree delta (fastest & fewest tokens)</option>
-              <option value="dxgi_game">DXGI Desktop Duplication (games & live UI)</option>
-              <option value="active_window">Cropped active window</option>
-              <option value="full_frame">Full screen frame</option>
-            </select>
-          </label>
-
-          <label className="block space-y-1.5">
-            <span className="font-medium text-slate-700 dark:text-slate-300">
-              Input engine
-            </span>
-            <select
-              value={efficiency.inputTransport}
-              onChange={(e) =>
-                onChangeEfficiency({
-                  ...efficiency,
-                  inputTransport: e.target.value as EfficiencySettings['inputTransport'],
-                })
-              }
-              className="w-full h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-3 pr-8 text-slate-900 dark:text-slate-100"
-            >
-              <option value="auto_adaptive">Auto-adaptive (UIA + DirectInput for games)</option>
-              <option value="uia_postmessage">Non-hijacking UIA + PostMessage</option>
-              <option value="sendinput_scancode">SendInput hardware scancodes (DirectX games)</option>
-            </select>
-          </label>
-
-          <label className="block space-y-1.5">
-            <span className="font-medium text-slate-700 dark:text-slate-300">
-              Capture cadence (games / live screen)
-            </span>
-            <select
-              value={efficiency.targetFps}
-              onChange={(e) =>
-                onChangeEfficiency({
-                  ...efficiency,
-                  targetFps: Number(e.target.value) as 15 | 60 | 120 | 240,
-                })
-              }
-              className="w-full h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-3 pr-8 text-slate-900 dark:text-slate-100 tabular-nums"
-            >
-              <option value={15}>15 FPS (low usage)</option>
-              <option value={60}>60 FPS (smooth)</option>
-              <option value={120}>120 FPS (fast action)</option>
-              <option value={240}>240 FPS (competitive games)</option>
-            </select>
-          </label>
-
-          <label className="block space-y-1.5">
-            <span className="font-medium text-slate-700 dark:text-slate-300">
-              Context history window
-            </span>
-            <select
-              value={efficiency.contextWindow}
-              onChange={(e) =>
-                onChangeEfficiency({
-                  ...efficiency,
-                  contextWindow: e.target.value as EfficiencySettings['contextWindow'],
-                })
-              }
-              className="w-full h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-3 pr-8 text-slate-900 dark:text-slate-100"
-            >
-              <option value="compact">Compact (last 6 messages)</option>
-              <option value="balanced">Balanced (last 12 messages)</option>
-            </select>
-          </label>
-        </div>
-
-        <div className="flex items-center justify-between gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              Adaptive model self-tuning
-            </p>
-            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-              Let models cache improved UI anchors, switch between UI-tree and DXGI capture per app, and save hints locally in adaptive_hints.json.
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={efficiency.adaptiveOptimization}
-            aria-label="Adaptive model self-tuning"
-            onClick={() =>
-              onChangeEfficiency({
-                ...efficiency,
-                adaptiveOptimization: !efficiency.adaptiveOptimization,
-              })
-            }
-            className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors ${
-              efficiency.adaptiveOptimization ? 'bg-[#0067C0]' : 'bg-slate-300 dark:bg-slate-700'
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform ${
-                efficiency.adaptiveOptimization ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
-          <div>
-            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              Skip repeated agent probing
-            </p>
-            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums">
-              Reuse verified connection status for {efficiency.cacheTtlMinutes} minutes unless an error occurs.
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <select
-              aria-label="Probe cache duration"
-              value={efficiency.cacheTtlMinutes}
-              onChange={(e) =>
-                onChangeEfficiency({
-                  ...efficiency,
-                  cacheTtlMinutes: Number(e.target.value) as 15 | 60 | 240,
-                })
-              }
-              className="h-8 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-2 pr-7 text-xs text-slate-900 dark:text-slate-100"
-            >
-              <option value={15}>15m</option>
-              <option value={60}>1h</option>
-              <option value={240}>4h</option>
-            </select>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={efficiency.skipRepeatProbes}
-              aria-label="Skip repeated agent probing"
-              onClick={() =>
-                onChangeEfficiency({
-                  ...efficiency,
-                  skipRepeatProbes: !efficiency.skipRepeatProbes,
-                })
-              }
-              className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors ${
-                efficiency.skipRepeatProbes ? 'bg-[#0067C0]' : 'bg-slate-300 dark:bg-slate-700'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform ${
-                  efficiency.skipRepeatProbes ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
-          <div>
-            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              Keep agent sessions warm
-            </p>
-            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-              Avoid cold-starting CLI/MCP bridges on every turn.
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={efficiency.keepSessionsWarm}
-            aria-label="Keep agent sessions warm"
-            onClick={() =>
-              onChangeEfficiency({
-                ...efficiency,
-                keepSessionsWarm: !efficiency.keepSessionsWarm,
-              })
-            }
-            className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors ${
-              efficiency.keepSessionsWarm ? 'bg-[#0067C0]' : 'bg-slate-300 dark:bg-slate-700'
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform ${
-                efficiency.keepSessionsWarm ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
-        </div>
-      </section>
-
-      {/* Override & Defaults */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              Control mode pointer override sensitivity
-            </p>
-            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums">
-              Applies only in single-cursor Control mode ({getOverrideThresholdPx(policy.overrideSensitivity)} px). Co-Work cursors never hijack your mouse.
-            </p>
-          </div>
-          <div className="inline-flex items-center p-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800">
-            {(['high', 'medium', 'low'] as const).map((level) => (
-              <button
-                key={level}
-                type="button"
-                onClick={() => onChangePolicy({ ...policy, overrideSensitivity: level })}
-                className={`px-3 py-1.5 rounded text-xs font-medium capitalize transition-colors ${
-                  policy.overrideSensitivity === level
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {level}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
-          <div>
-            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              Default startup mode
-            </p>
-            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-              Start in multi-cursor Co-Work, Guide highlights, or single-cursor Control.
-            </p>
-          </div>
-          <div className="inline-flex items-center p-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800">
-            {(
-              [
-                ['co_work', 'Co-Work'],
-                ['guide', 'Guide'],
-                ['control', 'Control'],
-              ] as const
-            ).map(([m, label]) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => onChangePolicy({ ...policy, defaultMode: m })}
-                className={`px-3 py-1.5 rounded text-xs font-medium transition-colors ${
-                  policy.defaultMode === m
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
-          <div>
-            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              Workspace theme
-            </p>
-            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-              Switch between light studio surfaces and dark mode.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onToggleDarkMode}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            {darkMode ? 'Light mode' : 'Dark mode'}
-          </button>
-        </div>
-      </section>
+      {children}
     </div>
   );
 }

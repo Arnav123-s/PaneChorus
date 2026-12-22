@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  service:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run: { working-directory: backend }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements*.txt }
+      - run: pip install -r requirements-dev.txt pytest-github-actions-annotate-failures
+      # On Windows this includes tests against a real Notepad and a real desktop.
+      - run: python -m pytest -v
+        if: runner.os == 'Windows'
+      - name: Install a small Linux desktop
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb openbox mousepad gnome-calculator at-spi2-core dbus-x11 xdotool > /dev/null
+      - name: pytest, with tests against real Linux apps
+        if: runner.os == 'Linux'
+        env: { PANECHORUS_MUST_HAVE_DESKTOP: "1", GDK_BACKEND: x11 }
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24" dbus-run-session -- bash -c 'openbox & sleep 1; python -m pytest -v'
