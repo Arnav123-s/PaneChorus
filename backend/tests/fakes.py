@@ -26,6 +26,7 @@ class FakeDesktop:
         self.memory_is_low = False
         self.single_window = ""
         self.rooms = None
+        self.aliases = {"calc": "calculator"}
 
     def add(self, title: str, process: str, elements: list[tuple[str, str, str]]) -> int:
         handle = 100 + len(self.open)
@@ -69,8 +70,10 @@ class FakeDesktop:
         self.calls.append(("click", self.open[self.owners[owner]]["elements"][index - 1][1], real_mouse))
         return "Clicked."
 
-    def write_text(self, owner, index, text, borrow=False):
+    def write_text(self, owner, index, text, borrow=False, after=None):
         elements = self.open[self.owners[owner]]["elements"]
+        if after is not None and elements[index - 1][2] != after:
+            raise DesktopError("Somebody else wrote there at the same moment.")
         kind, name, _ = elements[index - 1]
         elements[index - 1] = (kind, name, text)
         self.calls.append(("write_text", text))
@@ -106,12 +109,20 @@ class FakeOverlay:
         self.shown: list[tuple[str, str]] = []  # what the pointers did, and the word they carried
         self.labels: list[str] = []
         self.card, self.answer = None, None
+        self.menus: list[tuple[str, bool] | None] = []
 
     def show(self, agent_id, *rest):
         self.pointers[agent_id] = rest
         self.shown.append(rest[7:])
         self.labels.append(rest[0])
         return 0.0
+
+    def menu(self, agent_id, by, color, apps, typed, pressed=False):
+        self.menus.append((typed, pressed))
+        return (10, 10, 200, 40), (10, 50, 200, 70)
+
+    def close_menu(self, agent_id):
+        self.menus.append(None)
 
     def hide(self, agent_id, cheer=False):
         self.pointers.pop(agent_id, None)

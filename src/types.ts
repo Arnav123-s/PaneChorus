@@ -173,6 +173,8 @@ export interface StudioSettings {
   allowOtherApps: boolean;
   maxAgentsAtOnce: number;
   showPointers: boolean;
+  /** Open apps and write in a way that you can follow. */
+  byHand: boolean;
   /** The model next to the name on the pointer. */
   showModels: boolean;
   /** Which steps an agent of each rank may allow for agents below it. */

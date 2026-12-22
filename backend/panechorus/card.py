@@ -88,6 +88,38 @@ def draw(request: dict, scale: float = 1.0) -> tuple[Image.Image, dict[str, tupl
     return image, places
 
 
+def menu(by: str, color: str, apps: list[str], typed: str, pressed: bool = False, scale: float = 1.0) -> tuple[Image.Image, tuple[int, int, int, int], tuple[int, int, int, int]]:
+    """A small menu in which an agent looks for an app, and the places of its search field and of the first app in the list.
+
+    The Start menu of the system would take the user's keyboard away, this one does not.
+    """
+    def px(value: float) -> int:
+        return round(value * scale)
+
+    width, pad, row, rows = px(250), px(12), px(27), 4
+    big, small = font(px(13)), font(px(12))
+    image = Image.new("RGB", (width, px(80) + rows * row), PAPER)
+    pen = ImageDraw.Draw(image)
+    pen.rectangle((0, 0, width - 1, image.height - 1), outline="#937c5a")
+    pen.rectangle((0, 0, width, px(4)), fill=color)
+    pen.text((pad, px(11)), _wrap(f"{by} opens an app", small, width - 2 * pad)[0], fill="#5a4932", font=small)
+    field = (pad, px(32), width - pad, px(62))
+    pen.rounded_rectangle(field, px(6), fill="#fffdf6", outline=color, width=max(px(1.5), 1))
+    pen.text((field[0] + px(9), (field[1] + field[3]) // 2), typed or "Search", fill=INK if typed else "#a08c6c", font=big, anchor="lm")
+    if typed:
+        end = field[0] + px(11) + round(big.getlength(typed))
+        pen.line((end, field[1] + px(7), end, field[3] - px(7)), fill=INK, width=max(px(1), 1))
+    found = [app for app in apps if app.lower().startswith(typed.lower())]
+    for number, app in enumerate(found[:rows]):
+        top = px(70) + number * row
+        chosen = bool(typed) and number == 0
+        if chosen:
+            pen.rounded_rectangle((pad, top, width - pad, top + row - px(2)), px(5), fill=LEAF if pressed else "#e3ddb8")
+        pen.rounded_rectangle((pad + px(6), top + px(5), pad + px(21), top + px(20)), px(4), fill=color if chosen else "#cbb88f")
+        pen.text((pad + px(30), top + px(12)), app, fill="white" if chosen and pressed else INK, font=small, anchor="lm")
+    return image, field, (pad, px(70), width - pad, px(70) + row - px(2))
+
+
 def scale_for(screen_height: int) -> float:
     return min(max(screen_height / 1080, 1.0), 2.5)
 

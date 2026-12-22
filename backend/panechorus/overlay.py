@@ -45,6 +45,8 @@ class NullOverlay:
         return 0.0
 
     def hide(self, *_args, **_kwargs) -> None: ...
+    def menu(self, *_args, **_kwargs) -> None: ...
+    def close_menu(self, *_args, **_kwargs) -> None: ...
     def ask(self, *_args, **_kwargs) -> None: ...
     def close(self) -> None: ...
 
@@ -103,6 +105,8 @@ class Overlay(cursors.Pointers):
         self._card, self._asked, self._answer = None, None, None
         self._friend, self._follower, self._frame = None, None, -1
         self._looked = 0.0
+        self._open_menus: dict[str, object] = {}
+        self.area = (*_work_area(0, 0), card.scale_for(self._root.winfo_screenheight()))
         self._root.after(15, self._tick)
         self._root.mainloop()
 
@@ -124,6 +128,24 @@ class Overlay(cursors.Pointers):
         window.attributes("-transparentcolor", KEY)
         window.configure(bg=KEY)
         return window
+
+    def _show_menu(self, agent_id: str, image, x: int, y: int) -> None:
+        window = self._open_menus.pop(agent_id, None)
+        if image is None:
+            if window:
+                window.destroy()
+            return
+        if not window:
+            window = self._window()
+            window.label = self._tk.Label(window, bd=0, highlightthickness=0, takefocus=0)
+            window.label.pack()
+            window.geometry(f"+{x}+{y}")
+            self._never_active(window)
+        window.picture = self._photo(window, image)
+        window.label.configure(image=window.picture)
+        for cursor in self._cursors.values():
+            cursor["window"].lift()
+        self._open_menus[agent_id] = window
 
     def _show_card(self, request: dict | None, answer: Callable[[str, str], None]) -> None:
         if request == self._asked:
@@ -253,6 +275,8 @@ class Overlay(cursors.Pointers):
                     self._leave(*command[1:])
                 elif command[0] == "ask":
                     self._show_card(*command[1:])
+                elif command[0] == "menu":
+                    self._show_menu(*command[1:])
                 else:
                     self._place(*command[1:])
         except queue.Empty:

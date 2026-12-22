@@ -152,6 +152,7 @@ DEFAULT_STATE: dict[str, Any] = {
         "allowOtherApps": False,
         "maxAgentsAtOnce": 4,
         "showPointers": True,
+        "byHand": True,  # open apps and write in a way that the user can follow
         "showModels": True,  # next to the name on the pointer
         # Which steps an agent of each rank may allow for agents below it. Everything else goes to the user.
         "rankPowers": {"submanager": [], "manager": ["system_config"], "head": ["system_config"]},

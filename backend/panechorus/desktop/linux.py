@@ -583,6 +583,7 @@ class _FocusGuard:
 
 class LinuxDesktop:
     available = True
+    aliases = APP_ALIASES
     system = "linux"
 
     def __init__(self) -> None:
@@ -954,11 +955,13 @@ class LinuxDesktop:
         if covered:
             raise DesktopError("Another window is covering that element.")
 
-    def write_text(self, owner: str, index: int, text: str, borrow: bool = False) -> str:
+    def write_text(self, owner: str, index: int, text: str, borrow: bool = False, after: str | None = None) -> str:
         handle, ref, role = self._control(owner, index)
         if role == PASSWORD:
             raise DesktopError("Agents are not allowed to fill in password fields.")
         wanted = _normal(text)
+        if after is not None and _normal(self._bus.call(ref, A11Y + "Text", "GetText", "ii", (0, -1))[0]) != _normal(after):
+            raise DesktopError("Somebody else wrote there at the same moment. Look again before you write.")
         with self._user_keeps_focus(lambda front: front == handle, lambda _pid: False):
             try:
                 self._bus.call(ref, A11Y + "EditableText", "SetTextContents", "s", (wanted,))

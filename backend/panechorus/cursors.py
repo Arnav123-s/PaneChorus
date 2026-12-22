@@ -13,7 +13,7 @@ import time
 
 from PIL import Image, ImageColor, ImageDraw, ImageOps
 
-from . import companion
+from . import card, companion
 from .card import font
 
 _ART = companion.CURSORS
@@ -211,6 +211,8 @@ class Pointers:
 
     def __init__(self) -> None:
         self._goals: dict[str, tuple[tuple[int, int], float]] = {}
+        self._menus: dict[str, int] = {}  # who has a menu open, and where: agents can do so side by side
+        self.area: tuple[int, int, int, int, float] | None = None  # left, top, right and bottom without the taskbar, and the scale
 
     def show(self, agent_id: str, label: str, color: str, rect: tuple[int, int, int, int], outline: bool = False, window: int = 0,
              style: str = "pet", pet: str = "cat", doing: str = "think", word: str = "") -> float:
@@ -228,6 +230,23 @@ class Pointers:
         self._goals[agent_id] = goal, there
         self._queue.put(("show", agent_id, (label, color, style, pet), goal, doing, word, rect if outline and right > left and bottom > top else None, window))
         return max(there - now, 0.0)
+
+    def menu(self, agent_id: str, by: str, color: str, apps: list[str], typed: str, pressed: bool = False) -> tuple[tuple, tuple] | None:
+        """Draw the menu from which an agent opens an app. Returns where its search field and its first app are."""
+        if not self.area:
+            return None
+        left, _, right, bottom, scale = self.area
+        place = self._menus.setdefault(agent_id, next(n for n in range(99) if n not in self._menus.values()))
+        image, *spots = card.menu(by, color, apps, typed, pressed, scale)
+        wide = image.width + round(12 * scale)
+        x, y = left + round(12 * scale) + place % max((right - left) // wide, 1) * wide, bottom - image.height - round(12 * scale)
+        self._queue.put(("menu", agent_id, image, x, y))
+        field, first = ((x + spot[0], y + spot[1], x + spot[2], y + spot[3]) for spot in spots)
+        return field, first
+
+    def close_menu(self, agent_id: str) -> None:
+        if self._menus.pop(agent_id, None) is not None:
+            self._queue.put(("menu", agent_id, None, 0, 0))
 
     def hide(self, agent_id: str, cheer: bool = False) -> None:
         """``cheer``: its task is done, so it is happy for a moment before it goes."""

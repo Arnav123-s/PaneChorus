@@ -309,6 +309,7 @@ def _all_windows() -> list[int]:
 
 class WindowsDesktop:
     available = True
+    aliases = APP_ALIASES
     system = "windows"
     note = ""
 
@@ -550,11 +551,13 @@ class WindowsDesktop:
             if previous and previous != handle and _front() == handle:
                 _give_focus_back(previous)
 
-    def write_text(self, owner: str, index: int, text: str, borrow: bool = False) -> str:
+    def write_text(self, owner: str, index: int, text: str, borrow: bool = False, after: str | None = None) -> str:
         handle, control = self._control(owner, index)
         if control.IsPassword:
             raise DesktopError("Agents are not allowed to fill in password fields.")
         wanted = _normal(text)
+        if after is not None and _normal(self._read(control, "Edit")) != _normal(after):
+            raise DesktopError("Somebody else wrote there at the same moment. Look again before you write.")
         native = control.NativeWindowHandle
         pid = _pid(handle)
         kind = ctypes.create_unicode_buffer(64)

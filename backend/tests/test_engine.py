@@ -690,6 +690,48 @@ async def test_the_pointer_shows_what_the_agent_really_does(make_engine, desktop
     assert [d for i, d in enumerate(did) if d != "think" and d != (did[i - 1] if i else "")] == ["type", "ask", "nap", "run"]
 
 
+async def test_it_opens_apps_and_writes_by_hand(make_engine, desktop, until):
+    text = "Milk\nEggs and bread\nCall the plumber before noon"
+    engine = make_engine(agent_ollama=[step("open_app", "calc"), step("open_app", "notepad"), step("write_text", element=1, text=text), step("finish")])
+    engine.store.data["settings"]["byHand"] = True
+    task = engine.start_task("agent-ollama", "Write my list")
+    await until(done(task), 15)
+    menus, name = engine.overlay.menus, "Notepad" if desktop.system == "windows" else "Text Editor"
+    assert ("Calculator", True) in menus and menus[-1] is None and menus[-2] == (name, True)  # pressed, then closed
+    assert [typed for typed, _ in menus[menus.index(None) + 1:-2]] == [name[:n] for n in range(len(name) + 1)]
+    assert [call[0] for call in desktop.calls if call[0] == "open_app"] == ["open_app"] * 2
+    wrote = [call[1] for call in desktop.calls if call[0] == "write_text"]
+    assert wrote[-1] == text and 3 <= len(wrote) <= 6 and all(text.startswith(part) for part in wrote)
+    assert len([p for p in engine.ask.prompts if p[0] == "agent-ollama"]) <= 4  # not one question more to the model
+
+
+async def test_it_does_not_write_over_what_somebody_types_meanwhile(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("write_text", element=1, text="one two three four five six"), step("finish")])
+    engine.store.data["settings"]["byHand"] = True
+    write = desktop.write_text
+
+    def write_with_user(owner, index, text, *rest):
+        result = write(owner, index, text, *rest)
+        if text == "one two three":
+            elements = desktop.open[desktop.owners[owner]]["elements"]
+            elements[index - 1] = (*elements[index - 1][:2], text + " and me")
+        return result
+
+    desktop.write_text = write_with_user
+    task = engine.start_task("agent-ollama", "Count")
+    await until(done(task), 10)
+    failed = next(s for s in task.steps if s["status"] == "failed")
+    assert "Somebody else wrote" in failed["result"]
+    assert any(e[2].endswith("and me") for w in desktop.open.values() for e in w["elements"])
+
+
+async def test_an_unknown_app_or_hidden_pointers_need_no_menu(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("finish")])
+    engine.store.data["settings"].update(byHand=True, showPointers=False)
+    await until(done(engine.start_task("agent-ollama", "Open it")))
+    assert engine.overlay.menus == []
+
+
 async def test_guide_mode_points_even_with_pointers_off(make_engine, desktop, until):
     engine = make_engine(agent_ollama=[step("focus_window", "w1"), step("click", element=1)])
     desktop.add("Paint", "mspaint.exe", [("Button", "Brush", "")])

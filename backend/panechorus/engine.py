@@ -28,6 +28,9 @@ APPS = ["notepad", "calculator", "paint", "wordpad", "explorer", "settings", "br
 ALSO_CALLED = {"notepad": "text editor|editor|gedit|kate|mousepad", "calculator": "calc", "explorer": "file manager|nautilus|dolphin", "browser": "firefox|chrome|chromium|edge"}
 OVERRIDE_PX = {"high": 14, "medium": 28, "low": 56}
 SHOWN_AS = {"click": "click", "write_text": "type", "press_keys": "type", "run_command": "run", "open_app": "open", "open_url": "open", "message_agent": "talk"}
+# What the menu calls the apps, on Windows and elsewhere.
+APP_NAMES = {"notepad": ("Notepad", "Text Editor"), "calculator": ("Calculator",) * 2, "paint": ("Paint",) * 2, "wordpad": ("WordPad", "Writer"),
+             "explorer": ("File Explorer", "Files"), "settings": ("Settings",) * 2, "browser": ("Web Browser",) * 2}
 DESKTOP_ACTIONS = {"open_app", "open_url", "click", "write_text", "press_keys", "run_command"}
 TERMINAL_WORDS = re.compile(r"\b(powershell|bash|shell|terminal|command line|script|disk (?:space|usage)|process(?:es)?|services?)\b", re.I)
 
@@ -1006,6 +1009,8 @@ class Engine:
             agents = frozenset(t.window.handle for t in self.running() if t.window)
             separate = task.agent.get("desktop", "mine") != "mine"
             before = {w.handle for w in await self.in_background(self.desktop.windows)} if separate else set()
+            if not separate:
+                await self._open_by_hand(task, action.target if kind == "open_app" else "browser")
             if kind == "open_app":
                 opened = await self.in_background(self.desktop.open_app, action.target, action.text, agents)
             else:
@@ -1064,6 +1069,40 @@ class Engine:
         if kind == "press_keys":
             return await self._on_ui(self.desktop.press_keys, task.window.handle, action.target, borrow)
         raise DesktopError(f"Unsupported action {kind}.")
+
+    def _by_hand(self, task: Task) -> bool:
+        settings = self.store.data["settings"]
+        return settings["byHand"] and settings["showPointers"] and task.agent.get("showPointer", True)
+
+    async def _open_by_hand(self, task: Task, target: str) -> None:
+        """Its pointer goes to a small menu, looks for the app there and presses it. No model is asked for this, so it costs no tokens."""
+        key = target.strip().lower()
+        names = {app: name[self.desktop.system != "windows"] for app, name in APP_NAMES.items()}
+        name = names.get(self.desktop.aliases.get(key, key))
+        if not name or not self._by_hand(task):
+            return
+        color, apps = task.agent["cursorColor"], sorted(names.values())
+        where = self.overlay.menu(task.id, task.tag, color, apps, "")
+        if not where:
+            return
+        before, (field, first) = task.pointer, where
+        try:
+            if not before:
+                aside = 2 * field[2] - field[0]
+                task.pointer = ((aside, field[1] - 90, aside, field[1] - 90), False, 0)
+                self._show_doing(task, "think")  # it comes from the side
+            task.pointer = (field, False, 0)
+            await asyncio.sleep(self._show_doing(task, "type"))
+            for end in range(1, len(name) + 1):
+                self.overlay.menu(task.id, task.tag, color, apps, name[:end])
+                await asyncio.sleep(min(0.05, 0.4 / len(name)))
+            task.pointer = (first, False, 0)
+            await asyncio.sleep(self._show_doing(task, "click"))
+            self.overlay.menu(task.id, task.tag, color, apps, name, True)
+            await asyncio.sleep(0.2)
+        finally:
+            self.overlay.close_menu(task.id)
+            task.pointer = before or task.pointer  # if the app does not open, it goes back to its window
 
     async def _newest_window(self) -> Window | None:
         windows = await self.in_background(self.desktop.windows)
@@ -1500,7 +1539,14 @@ class Engine:
                     raise DesktopError("That field is gone.")
                 index = now.index
                 text, mine = _joined(now, task.parts.get(key, ""), action.text.strip())
-            result = await self._on_ui(self.desktop.write_text, task.id, index, text, borrow)
+            written = None
+            if element and not borrow and not element.value.strip() and handle not in task.shared and self._by_hand(task) and _takes_much_text(element):
+                for part in _bit_by_bit(text):
+                    await self._on_ui(self.desktop.write_text, task.id, index, part, False, written)
+                    task.written.add(_plain(part))
+                    written = part
+                    await asyncio.sleep(0.12)
+            result = await self._on_ui(self.desktop.write_text, task.id, index, text, borrow, *([written] if written else []))
             task.parts[key] = mine
         task.last_text = _plain(action.text)
         task.written |= {task.last_text, _plain(text)}
@@ -1644,6 +1690,12 @@ class Engine:
 
     async def check_all(self) -> None:
         await asyncio.gather(*(self.check_agent(a["id"]) for a in list(self.store.agents)), return_exceptions=True)
+
+
+def _bit_by_bit(text: str, most: int = 5) -> list[str]:
+    """The text as it grows, without the whole text at the end: at most ``most`` parts that end after a word."""
+    ends = [m.end() for m in re.finditer(r"\S+(?=\s)", text)]
+    return [text[:end] for end in ends[:: -(-len(ends) // most)]] if ends else []
 
 
 def _takes_much_text(element: Element) -> bool:

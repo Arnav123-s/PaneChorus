@@ -48,6 +48,7 @@ class Desktop(Protocol):
     available: bool
     system: str  # "windows" or "linux"
     note: str  # what does not work on this computer, in words for the user
+    aliases: dict[str, str]  # other names of the apps that open_app knows
     rooms: Any  # desktops of their own for agents, see rooms.py, or None where the system has none
 
     def windows(self) -> list[Window]: ...
@@ -70,6 +71,7 @@ class UnavailableDesktop:
 
     available = False
     rooms = None
+    aliases: dict[str, str] = {}
     system = {"win32": "windows", "darwin": "mac"}.get(sys.platform, "linux")
 
     def __init__(self, note: str) -> None:

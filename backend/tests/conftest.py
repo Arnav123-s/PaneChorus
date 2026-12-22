@@ -16,6 +16,7 @@ def desktop():
 def make_engine(tmp_path, desktop):
     def make(**answers):
         engine = Engine(Store(tmp_path), desktop, FakeOverlay(), Script(**answers))
+        engine.store.data["settings"]["byHand"] = False  # only takes time here; it has tests of its own
         for agent in engine.store.agents:
             agent["lastStatus"] = "ready"
         return engine

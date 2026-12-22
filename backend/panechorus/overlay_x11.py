@@ -43,6 +43,9 @@ class X11Overlay(cursors.Pointers):
         self._outlines: dict[str, object] = {}
         self._card, self._asked, self._answer, self._places, self._shown = None, None, None, {}, 0.0
         self._friend, self._follower, self._frame = None, None, -1
+        self._open_menus: dict[str, object] = {}
+        left, top, width, height = self._work_area()
+        self.area = left, top, left + width, top + height, card.scale_for(self._screen.display.screen().height_in_pixels)
         looked = 0.0
         while True:
             try:
@@ -55,6 +58,8 @@ class X11Overlay(cursors.Pointers):
                     self._leave(*command[1:])
                 elif command[0] == "ask":
                     self._show_card(*command[1:])
+                elif command[0] == "menu":
+                    self._show_menu(*command[1:])
                 else:
                     self._place(*command[1:])
             except queue.Empty:
@@ -72,6 +77,23 @@ class X11Overlay(cursors.Pointers):
             return 0.015
         return 0.05 if self._cursors or self._card else None
 
+    def _work_area(self) -> tuple[int, int, int, int]:
+        whole = self._screen.display.screen()
+        return tuple((self._screen._get(self._screen.root, "_NET_WORKAREA") or (0, 0, whole.width_in_pixels, whole.height_in_pixels))[:4])
+
+    def _show_menu(self, agent_id: str, image: Image.Image | None, x: int, y: int) -> None:
+        window = self._open_menus.pop(agent_id, None)
+        if image is None:
+            if window:
+                window.destroy()
+        elif window:
+            self._paint(window, image.convert("RGBA"))
+            window.clear_area()
+            self._open_menus[agent_id] = window
+        else:
+            self._open_menus[agent_id] = self._window(image.convert("RGBA"), x, y)
+        self._screen.display.flush()
+
     def _show_card(self, request: dict | None, answer: Callable[[str, str], None]) -> None:
         if request == self._asked:
             return
@@ -82,7 +104,7 @@ class X11Overlay(cursors.Pointers):
         if not request:
             return
         whole = self._screen.display.screen()
-        left, top, width, height = (self._screen._get(self._screen.root, "_NET_WORKAREA") or (0, 0, whole.width_in_pixels, whole.height_in_pixels))[:4]
+        left, top, width, height = self._work_area()
         if request.get("style") in ("pet", "pointer"):
             scale = card.scale_for(whole.height_in_pixels)
             image = self._picture(0, ("wave", 0, 0))
