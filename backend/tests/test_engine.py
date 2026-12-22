@@ -1,13 +1,15 @@
 import asyncio
+import json
 
 import pytest
 
 from fakes import step
-from panechorus.actions import exact_schema
+from panechorus.actions import exact_schema, parse_action
 from panechorus.companion import PETS
 from panechorus.desktop import DesktopError, Element, Window
-from panechorus.engine import EngineError, Task, _joined, all_done, finished_question, given_command
+from panechorus.engine import EngineError, Task, _joined, all_done, described, finished_question, given_command
 from panechorus.providers import ProviderError
+from panechorus.safety import SAFE
 
 
 def done(task):
@@ -1012,6 +1014,39 @@ def test_a_small_model_that_should_write_does_not_wander_into_menus(make_engine,
 def test_a_small_model_that_should_write_runs_no_commands(make_engine, text, written, only):
     engine = make_engine(agent_ollama=[])
     assert engine._only_writes(type("T", (), {"text": text, "last_text": written})()) is only
+
+
+@pytest.mark.parametrize("text,app,title,now", [
+    ("Open Notepad and write a shopping list with milk", "notepad", "Untitled - Notepad", True),
+    ("Open Notepad, write Hello, then open Calculator", "notepad", "Untitled - Notepad", True),
+    ("Switch to the window with shared-notes in its title, then write: Hi", "", "shared-notes.txt - Notepad", True),
+    ("Switch to the window with shared-notes in its title, then write: Hi", "", "Other - Notepad", False),
+    ("Open Calculator and Notepad and write Hi", "notepad", "Untitled - Notepad", False),  # one of them is still missing
+    ("Open Notepad, click File > New, then write Hi", "notepad", "Untitled - Notepad", False),
+    ("Tell me what is on the screen", "notepad", "Untitled - Notepad", False),
+    ("Write down what the weather is", "notepad", "Untitled - Notepad", False),
+])
+async def test_a_small_model_writes_when_the_place_for_its_text_is_open(make_engine, desktop, text, app, title, now):
+    engine = make_engine(agent_ollama=[])
+    handle = desktop.add(title, "notepad.exe", [("Edit", "Text Editor", ""), ("MenuItem", "File > Save", "")])
+    window = desktop.open[handle]["window"]
+    task = Task("t", engine.store.agent("agent-ollama"), text, "co_work", "studio")
+    task.window, task.apps = window, {window.handle: app} if app else {}
+    task.snapshot = desktop.snapshot(handle, "t")
+    task.windows, task.labels = [], {"Edit 'Text Editor'": 1, "MenuItem 'File > Save'": 2}
+    assert engine._writes_now(task) is now
+    possible = json.dumps(engine._schema(task))
+    assert ('"finish"' in possible, '"wait"' in possible) == (not now, not now)
+    engine._add_step(task, parse_action(step("write_text", element=1, text="Hi")), SAFE, "failed", "No.")
+    assert not engine._writes_now(task)  # it may look for another way
+
+
+def test_menus_are_told_in_few_words():
+    elements = [Element(1, "Edit", "Text Editor", "Hi"), Element(2, "MenuItem", "File > New", ""), Element(3, "MenuItem", "File > Save", "", enabled=False),
+                Element(4, "MenuItem", "File > Recent > Clear", ""), Element(5, "MenuItem", "File", ""), Element(6, "Button", "OK", "")]
+    assert described(elements) == [
+        "[1] Edit 'Text Editor' contains 'Hi'", "MenuItems in 'File': [2] 'New', [3] 'Save' (disabled)", "MenuItems in 'File > Recent': [4] 'Clear'",
+        "[5] MenuItem 'File'", "[6] Button 'OK'"]
 
 
 async def test_an_agent_opens_its_apps_on_its_own_desktop_if_there_is_one(make_engine, desktop, until):

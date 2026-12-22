@@ -21,8 +21,6 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
-import aiohttp
-
 RATE = 16_000
 LONGEST = 60  # seconds
 QUIET_AFTER = 300  # seconds without speech, then the program ends
@@ -84,6 +82,8 @@ class Voice:
                 "progress": self.progress, "knowsOwner": (self.folder / "owner.json").exists()}
 
     async def install(self, part: str) -> None:
+        from aiohttp import ClientError  # not in the voice program, which should stay small
+
         engine = engine_for()
         if part not in PARTS or not engine:
             raise VoiceError("This computer cannot do that.")
@@ -102,7 +102,7 @@ class Voice:
                     await self._get(name, url, digest, lambda got, done=done: self._show(done + got, total))
                     done += size
                 self.progress = None
-            except (VoiceError, OSError, aiohttp.ClientError, TimeoutError, tarfile.TarError, zipfile.BadZipFile) as exc:
+            except (VoiceError, OSError, ClientError, TimeoutError, tarfile.TarError, zipfile.BadZipFile) as exc:
                 self.progress["error"] = str(exc) if isinstance(exc, VoiceError) else f"The download did not work ({type(exc).__name__}). Try again."
             except asyncio.CancelledError:
                 self.progress = None
@@ -123,6 +123,8 @@ class Voice:
         shutil.rmtree(new, ignore_errors=True)
         new.mkdir(parents=True)
         packed, check, size = new / url.rsplit("/", 1)[1], hashlib.sha256(), 0
+        import aiohttp
+
         timeout = aiohttp.ClientTimeout(total=None, sock_connect=20, sock_read=60)
         async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session, session.get(url) as response:
             if response.status != 200:

@@ -14,9 +14,15 @@ import threading
 import webbrowser
 from pathlib import Path
 
+from . import voice
+
+if len(sys.argv) == 3 and sys.argv[1] == "--voice":  # the voice program needs nothing of the rest, so it starts faster and stays small
+    voice.serve(Path(sys.argv[2]))
+    sys.exit()
+
 from aiohttp import web
 
-from . import mcp_bridge, voice
+from . import mcp_bridge
 from .desktop import get_desktop
 from .engine import Engine
 from .overlay import create_overlay, has_x11
@@ -91,11 +97,7 @@ def main() -> None:
     parser.add_argument("--no-window", action="store_true", help="do not open the app window")
     parser.add_argument("--dev", action="store_true", help="also accept the Vite dev server on port 5173")
     parser.add_argument("--mcp", action="store_true", help="used by other AI apps to hand tasks to a running PaneChorus")
-    parser.add_argument("--voice", type=Path, help=argparse.SUPPRESS)  # the program of its own in voice.py
     options = parser.parse_args()
-    if options.voice:
-        voice.serve(options.voice)
-        return
     if options.mcp:
         mcp_bridge.serve()
         return

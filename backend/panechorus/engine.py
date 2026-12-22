@@ -727,9 +727,9 @@ class Engine:
                     lines.append(f"You are working in {task.window.title!r}. Elements:")
                     task.labels = labels_of(task.snapshot.elements)
                     if providers.is_local(task.agent):
-                        lines += [label + _value(e) for label, e in zip(task.labels, task.snapshot.elements)]
+                        lines += [label + _value(e) for label, e in zip(task.labels, task.snapshot.elements) if e.type != "MenuItem" or not self._detour(task, label)]
                     else:
-                        lines += [describe(e) for e in task.snapshot.elements]
+                        lines += described(task.snapshot.elements)
                     if task.snapshot.truncated:
                         lines.append("(more elements are not shown)")
                     if mode != "ui_tree" and task.agent.get("supportsVision"):
@@ -777,6 +777,8 @@ class Engine:
             actions = [a for a in actions if a != "open_url"]
         if "write_text" in actions and self._only_writes(task):
             actions = [a for a in actions if a != "run_command"]
+        if "write_text" in actions and self._writes_now(task):
+            actions = ["write_text"]  # or they say that they are done, or wait
         usable = [(label, e.type) for label, e in zip(task.labels, task.snapshot.elements if task.snapshot else []) if e.enabled]
         return exact_schema(
             actions, self._sensible_apps(task), self._sensible_windows(task), [t.tag for t in self.running() if t is not task],
@@ -790,6 +792,21 @@ class Engine:
         """For small local models: their text is still to be written, and the task says nothing about commands."""
         return (not task.last_text and bool(re.search(r"\b(?:write|type)\b", task.text, re.I))
                 and not re.search(r"\b(?:run|command|powershell|bash|shell|terminal|free space|disk|folder|file)\b", task.text, re.I))
+
+    @staticmethod
+    def _writes_now(task: Task) -> bool:
+        """For small local models: the place for their text is open, and nothing else comes first."""
+        match = re.search(r"\bwrite\b", task.text, re.I)
+        if not match or task.last_text or not task.window or not task.snapshot or not any(e.enabled and _takes_much_text(e) for e in task.snapshot.elements):
+            return False
+        if any(s["title"].startswith("Write ") and s["status"] == "failed" for s in task.steps):
+            return False  # it does not work here, so let it look for another way
+        before = task.text[: match.start()]
+        named, window = set(named_apps(before)), NAMED_WINDOW.search(before)
+        if MORE_THAN_OPENING.search(before) or not (named or window):
+            return False
+        here = task.apps.get(task.window.handle, "") in named and named <= set(task.apps.values()) if named else True
+        return here and (not window or window[1].lower() in task.window.title.lower())
 
     @staticmethod
     def _detour(task: Task, label: str) -> bool:
@@ -1741,6 +1758,25 @@ def labels_of(elements: list[Element]) -> dict[str, int]:
 
 def describe(element: Element) -> str:
     return f"[{element.index}] {element.type} {element.name!r}" + _value(element)
+
+
+def described(elements: list[Element]) -> list[str]:
+    """One line for each element, but menus on one line each: they are most of what a window has, and every step pays for them."""
+    lines: list[str] = []
+    menu = ""
+    for element in elements:
+        parent, _, name = element.name.rpartition(" > ")
+        if element.type != "MenuItem" or not parent:
+            menu = ""
+            lines.append(describe(element))
+            continue
+        entry = f"[{element.index}] {name!r}" + _value(element)
+        if parent == menu:
+            lines[-1] += ", " + entry
+        else:
+            lines.append(f"MenuItems in {parent!r}: {entry}")
+        menu = parent
+    return lines
 
 
 def _value(element: Element) -> str:

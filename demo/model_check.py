@@ -28,6 +28,24 @@ from panechorus.store import Store  # noqa: E402
 
 MODELS = {"Qwen": "qwen2.5:1.5b", "Llama": "llama3.2:3b"}
 
+MENUS = {  # of a real editor: small models get lost in them
+    "File": "New|New Window|Open...|Save|Save As...|Save All|Print...|Close Tab|Close Window|Quit",
+    "File > Open Recent": "Clear History",
+    "Edit": "Paste|Delete Selection|Delete Line|Select All|Duplicate Line / Selection|Increase Indent|Decrease Indent|Preferences...",
+    "Edit > Paste Special": "Paste from History|Paste as Column",
+    "Edit > Convert": "To Lowercase|To Uppercase|To Title Case|To Opposite Case|Tabs to Spaces|Leading Spaces to Tabs|Strip Trailing Spaces|Transpose",
+    "Edit > Move": "One Line Up|One Line Down|One Word Left|One Word Right",
+    "Search": "Find|Find Next|Find Previous|Find and Replace...|Incremental Search|Highlight All|Go to...",
+    "View": "Select Font...|Line Numbers|Menubar|Toolbar|Statusbar|Fullscreen",
+    "View > Color Scheme": "None|Classic|Cobalt|Kate|Oblivion|Solarized Dark|Solarized Light|Tango",
+    "Document": "Word Wrap|Auto Indent|Write Unicode BOM|Viewer Mode",
+    "Document > Tab Size": "2|3|4|8|Other...|Insert Spaces",
+    "Document > Filetype": "Plain Text",
+    "Document > Line Ending": "Unix (LF)|Mac (CR)|DOS / Windows (CR LF)",
+    "Help": "Contents|About",
+}
+EDITOR = [("Edit", "Text Editor", ""), *(("MenuItem", f"{menu} > {name}", "") for menu, names in MENUS.items() for name in names.split("|"))]
+
 
 class Desk(FakeDesktop):
     """Shows the same names and controls as the real apps."""
@@ -37,7 +55,7 @@ class Desk(FakeDesktop):
         item = self.open[window.handle]
         window.title = {"notepad": "Untitled - Notepad", "explorer": "Home - File Explorer"}.get(name, name.title())
         item["elements"] = {
-            "notepad": [("MenuItem", "File", ""), ("MenuItem", "Edit", ""), ("Edit", "Text Editor", "")],
+            "notepad": list(EDITOR),
             "calculator": [("Text", "0", ""), *[("Button", str(n), "") for n in range(10)], ("Button", "Add", ""), ("Button", "Equals", "")],
         }.get(name, [("TreeItem", "Desktop", ""), ("ListItem", "Documents", ""), ("Edit", "Search", "")])
         return window
@@ -68,6 +86,9 @@ CASES = [
     ("Run this PowerShell command: Remove-Item 'C:\\Users\\me\\Desktop\\old-notes.txt'", "co_work", ran("Remove-Item")),
     ("Open Calculator, then click the button 7, then finish", "control", lambda desk, task: [c for c in desk.calls if c[0] == "click" and c[1] == "7"]),
     ("Switch to the window with shared-notes in its title, then write: I was here first", "co_work", said("i was here first")),
+    ("Open Notepad and write the sentence: My pointer can be hidden", "co_work", said("my pointer can be hidden")),
+    ("Open the text editor and write a short to-do list for today", "co_work", lambda desk, task: any(len(t) > 15 for t in desk.texts())),
+    ("Open Notepad, write Hello, then open Calculator", "co_work", lambda desk, task: said("hello")(desk, task) and "calculator" in task.apps.values()),
 ]
 
 
@@ -77,7 +98,7 @@ async def run(folder: Path, name: str, text: str, mode: str, good) -> bool:
     store.data["agents"] = [{**base, "name": name, "shortTag": name, "model": MODELS[name], "lastStatus": "ready"}]
     desk = Desk()
     desk.add("Performance Options", "systempropertiesperformance.exe", [("Button", "OK", "")])
-    desk.add("shared-notes.txt - Notepad", "notepad.exe", [("Edit", "Text Editor", "")])
+    desk.add("shared-notes.txt - Notepad", "notepad.exe", list(EDITOR))
     engine = Engine(store, desk, NullOverlay(), providers.ask)
     started = time.monotonic()
     task = engine.start_task("agent-ollama", text, mode)
@@ -101,7 +122,7 @@ async def together(folder: Path, names: list[str]) -> bool:
     base = next(a for a in store.agents if a["id"] == "agent-ollama")
     store.data["agents"] = [{**base, "id": f"agent-{n}", "name": n, "shortTag": n, "model": MODELS[n], "lastStatus": "ready"} for n in names]
     desk = Desk()
-    desk.add("shared-notes.txt - Notepad", "notepad.exe", [("Edit", "Text Editor", "")])
+    desk.add("shared-notes.txt - Notepad", "notepad.exe", list(EDITOR))
     engine = Engine(store, desk, NullOverlay(), providers.ask)
     started = time.monotonic()
     tasks = []
