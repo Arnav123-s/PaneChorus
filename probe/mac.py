@@ -135,4 +135,69 @@ def mouse():
     CGEventPost(kCGHIDEventTap, CGEventCreateMouseEvent(None, kCGEventMouseMoved, (500, 400), 0)); time.sleep(.2); print("moved", CGEventGetLocation(CGEventCreate(None)), "idle", CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, 0xFFFFFFFF))
 def record():
     print(sh("ffmpeg -hide_banner -f avfoundation -list_devices true -i '' 2>&1 | tail -15; ffmpeg -hide_banner -y -f avfoundation -framerate 10 -i 'Capture screen 0' -t 4 probe.mp4 2>&1 | tail -4; ls -la probe.mp4; screencapture -v -V 3 -x probe2.mov; ls -la probe2.mov", 90))
-for f in (system, permissions, windows, textedit, writing, keys, calculator, press_calc, pictures, overlay, mouse, chrome, safari, record, windows): part(f)
+
+def dialog():
+    print(sh("xattr -l '/Applications/Google Chrome.app' '/Applications/Microsoft Edge.app' /Applications/Firefox.app"))
+    for a in ws.runningApplications():
+        if a.bundleIdentifier() in ("com.apple.coreservices.uiagent",) or a.localizedName() == "Accessibility": print(a.localizedName(), a.bundleIdentifier(), a.bundleURL()); print("\n".join(tree(AXUIElementCreateApplication(a.processIdentifier()), most=30)))
+def unblock(): print(sh("sudo xattr -dr com.apple.quarantine '/Applications/Google Chrome.app' '/Applications/Microsoft Edge.app' /Applications/Firefox.app; echo done"))
+PAGE = "<title>Shop</title><h1>Kites</h1><form action=/found><input name=q aria-label='Search the shop' oninput='document.title=this.value'><button>Search</button></form><a href='/two'>Second page</a><select aria-label=Color><option>Red<option>Blue</select><label><input type=checkbox> Gift</label>" + "<p>Line</p>" * 80 + "<h2>The end</h2>"
+def serve():
+    import http.server, threading
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self): self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write((PAGE if self.path == "/" else f"<title>At {self.path}</title><h1>{self.path}</h1>").encode())
+        def log_message(self, *a): print("   GET", self.path, flush=True)
+    threading.Thread(target=http.server.HTTPServer(("127.0.0.1", 8123), H).serve_forever, daemon=True).start()
+USER = r"""
+import AppKit
+app = AppKit.NSApplication.sharedApplication(); app.setActivationPolicy_(0)
+w = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(((40, 40), (500, 200)), 15, 2, False); w.setTitle_("My own work")
+f = AppKit.NSTextView.alloc().initWithFrame_(((0, 0), (500, 200))); w.setContentView_(f); w.makeKeyAndOrderFront_(None); w.makeFirstResponder_(f); app.activateIgnoringOtherApps_(True)
+def save(_t): open("/tmp/mine.txt", "w").write(f.string())
+AppKit.NSTimer.scheduledTimerWithTimeInterval_repeats_block_(0.1, True, save); app.run()
+"""
+def me():
+    S["me"] = subprocess.Popen([sys.executable, "-c", USER]); time.sleep(3); print("front", front()); typed("abc ")
+def typed(words):
+    for c in words:
+        for down in (True, False):
+            ev = CGEventCreateKeyboardEvent(None, 0, down); CGEventKeyboardSetUnicodeString(ev, 1, c); CGEventPost(kCGHIDEventTap, ev)
+        time.sleep(.02)
+    time.sleep(.3); print("my window has", repr(open("/tmp/mine.txt").read()), "front", front())
+def browser(path, args, urls=()):
+    seen = []; pid = open_quietly(path, args, new=bool(args), urls=urls); t = time.time(); app = AXUIElementCreateApplication(pid); web = None
+    for a in ("AXManualAccessibility", "AXEnhancedUserInterface"): print(a, put(app, a, True))
+    while time.time() - t < 25 and not web:
+        f = front(); seen += [f] if not seen or seen[-1] != f else []; w = ax(app, "AXWindows"); web = find(w[0], "AXWebArea") if not isinstance(w, str) and w else None; time.sleep(.1)
+    print("page after", round(time.time() - t, 1), "front", seen); typed("def ")
+    if not web: print(w, "\n".join(tree(w[0], most=60)) if not isinstance(w, str) and w else ""); return
+    time.sleep(1); web = find(ax(app, "AXWindows")[0], "AXWebArea"); print("\n".join(tree(web, most=26))); print("URL", ax(web, "AXURL"), "loaded", ax(web, "AXLoaded"), "frame", ax(web, "AXFrame"), "attrs", list(AXUIElementCopyAttributeNames(web, None)[1] or []))
+    field = find(web, "AXTextField"); print("settable", AXUIElementIsAttributeSettable(field, "AXValue", None), "attrs", list(AXUIElementCopyAttributeNames(field, None)[1] or []), "acts", AXUIElementCopyActionNames(field, None))
+    print("set", put(field, "AXValue", "kites"), repr(ax(field, "AXValue")), "front", front()); time.sleep(.7); print("later", repr(ax(field, "AXValue")), "title", ax(ax(app, "AXWindows")[0], "AXTitle"), "(the page heard it if the title is kites)")
+    print("focus", put(field, "AXFocused", True), front()); 
+    def key(code, flags=0, text=None):
+        for down in (True, False):
+            ev = CGEventCreateKeyboardEvent(None, code, down); CGEventSetFlags(ev, flags)
+            if text: CGEventKeyboardSetUnicodeString(ev, len(text), text)
+            CGEventPostToPid(pid, ev)
+    key(0, text="z"); time.sleep(.6); print("key to pid", repr(ax(field, "AXValue")), front())
+    key(36); time.sleep(1.5); print("enter to pid", ax(ax(app, "AXWindows")[0], "AXTitle")); typed("ghi ")
+    if "found" not in str(ax(ax(app, "AXWindows")[0], "AXTitle")): print("confirm", AXUIElementPerformAction(field, "AXConfirm")); time.sleep(1.5); print(ax(ax(app, "AXWindows")[0], "AXTitle"))
+    web = find(ax(app, "AXWindows")[0], "AXWebArea"); b = find(web, "AXButton")
+    if b: print("press button", AXUIElementPerformAction(b, "AXPress")); time.sleep(1.5); print(ax(ax(app, "AXWindows")[0], "AXTitle"))
+    bar = next((e for e in every(ax(app, "AXWindows")[0]) if ax(e, "AXRole") == "AXTextField"), None); print("bar", bar and (ax(bar, "AXDescription"), ax(bar, "AXTitle"), ax(bar, "AXValue")))
+    if bar: print("set bar", put(bar, "AXValue", "http://127.0.0.1:8123/"), put(bar, "AXFocused", True), "confirm", AXUIElementPerformAction(bar, "AXConfirm")); time.sleep(2); print(ax(ax(app, "AXWindows")[0], "AXTitle"), front()); key(36); time.sleep(2); print("after enter", ax(ax(app, "AXWindows")[0], "AXTitle"), front())
+    web = find(ax(app, "AXWindows")[0], "AXWebArea"); end = next((e for e in every(web) if "The end" in f"{ax(e,'AXTitle')}{ax(e,'AXValue')}"), None)
+    if end: print("scroll", AXUIElementCopyActionNames(end, None), ax(end, "AXFrame"), AXUIElementPerformAction(end, "AXScrollToVisible")); time.sleep(.7); print(ax(end, "AXFrame"))
+    print("minimize", put(ax(app, "AXWindows")[0], "AXMinimized", True)); time.sleep(1.5); link = next((e for e in every(ax(app, "AXWindows")[0]) if ax(e, "AXRole") == "AXLink"), None); print("link", link and AXUIElementPerformAction(link, "AXPress")); time.sleep(2); print(ax(ax(app, "AXWindows")[0], "AXTitle"), front()); typed("jkl ")
+def every(e, out=None, depth=0):
+    out = [] if out is None else out; out.append(e); k = ax(e, "AXChildren")
+    if depth < 25 and len(out) < 900:
+        for c in ([] if isinstance(k, str) else k or []): every(c, out, depth + 1)
+    return out
+def safari(): browser("/Applications/Safari.app", [], ["http://127.0.0.1:8123/"])
+def chrome(): browser("/Applications/Google Chrome.app", ["--user-data-dir=/tmp/prof", "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility", "http://127.0.0.1:8123/"])
+def second_chrome(): print("same profile, one more window", sh("'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' --user-data-dir=/tmp/prof --new-window http://127.0.0.1:8123/two 2>&1 | tail -2", 20)); time.sleep(3); typed("mno "); [print(w) for w in cg() if "Chrome" in w[1]]
+def shot(): print(sh("screencapture -x probe-end.png; ls /System/Applications/Utilities | tr '\\n' ' '"))
+for f in (dialog, unblock, serve, me, textedit, safari, dialog, chrome, second_chrome, shot, dialog): part(f)
+subprocess.run(["pkill", "-f", "My own work"])
