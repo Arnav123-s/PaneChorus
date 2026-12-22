@@ -198,18 +198,29 @@ def _give_focus_back(previous: int) -> None:
 
 @contextmanager
 def _user_keeps_focus(is_agents: Callable[[int], bool], linger: float = 0.0) -> Iterator[None]:
-    """While an agent works, hand focus straight back whenever one of its windows takes it."""
+    """While an agent works, hand focus straight back whenever one of its windows takes it, to the window that the user was in last."""
     previous = _front()
     if not previous or is_agents(previous):
         yield  # the user is not in a window of their own
         return
-    done = threading.Event()
+    done, there = threading.Event(), set()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(handle, _):
+        there.add(int(handle))
+        return True
+
+    user32.EnumWindows(visit, 0)
 
     def watch() -> None:
+        users = previous
         while not done.is_set():
             now = _front()
-            if now and now != previous and user32.IsWindow(wintypes.HWND(previous)) and is_agents(now):
-                _give_focus_back(previous)
+            if now and is_agents(now):
+                if user32.IsWindow(wintypes.HWND(users)):
+                    _give_focus_back(users)
+            elif now in there:  # the user went to another window of theirs. A new one may be the agent's that is still coming up
+                users = now
             time.sleep(0.004)
 
     watcher = threading.Thread(target=watch, daemon=True)

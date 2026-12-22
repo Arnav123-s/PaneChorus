@@ -103,6 +103,14 @@ async def test_the_part_before_says_where_to_write(engine, desktop, until, first
     assert ("write_text", "Thank you, dear neighbour.") in desktop.calls
 
 
+async def test_messages_of_others_do_not_change_the_exact_words(engine, desktop, until):
+    engine = engine(agent_ollama=[])
+    task = engine.start_task("agent-ollama", "Open Notepad, then write: Llama brings the cake")
+    task.inbox.append("Qwen: Let us both work in it.")
+    await until(over(task))
+    assert ("write_text", "Llama brings the cake") in desktop.calls and engine.ask.prompts == []
+
+
 async def test_a_short_text_cannot_take_minutes(engine, until):
     limits = []
 

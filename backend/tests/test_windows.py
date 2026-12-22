@@ -272,6 +272,63 @@ save(); root.mainloop()
 """
 
 
+@pytest.mark.parametrize("wait", [0, 0.15, 0.4])
+def test_the_user_starts_a_task_and_goes_on_in_another_window(desktop, tmp_path, wait):
+    """Start is pressed in PaneChorus, and while the app of the agent still opens, the user clicks into their own window and types."""
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = user32.FindWindowW.restype = wintypes.HWND
+    saved = tmp_path / "typed.txt"
+    own_app = 'import tkinter as tk; r = tk.Tk(); r.title("PaneChorus test"); r.geometry("300x150+900+20"); r.attributes("-topmost", True); r.focus_force(); r.mainloop()'
+    mine = subprocess.Popen([sys.executable, "-c", USERS_WINDOW, str(saved)])
+    apps = [mine]
+
+    def click(x, y):
+        user32.SetCursorPos(x, y)
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        time.sleep(0.05)
+        user32.mouse_event(0x0004, 0, 0, 0, 0)
+
+    def front_is(title, seconds=8.0):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if int(user32.GetForegroundWindow() or 0) == int(user32.FindWindowW(None, title) or -1):
+                return True
+            time.sleep(0.02)
+        return False
+
+    try:
+        for _ in range(100):
+            if saved.exists():
+                break
+            time.sleep(0.1)
+        apps.append(subprocess.Popen([sys.executable, "-c", own_app]))
+        for _ in range(100):
+            if user32.FindWindowW(None, "PaneChorus test"):
+                break
+            time.sleep(0.1)
+        time.sleep(0.5)
+        click(1000, 100)
+        assert front_is("PaneChorus test")
+        opening = threading.Thread(target=desktop.open_app, args=("notepad",))
+        opening.start()
+        time.sleep(wait)
+        click(200, 600)
+        assert front_is("My own work")
+        typed = "my words stay mine while the app opens "
+        for letter in typed:
+            key = 0x20 if letter == " " else ord(letter.upper())
+            user32.keybd_event(key, 0, 0, 0)
+            user32.keybd_event(key, 0, 2, 0)
+            time.sleep(0.04)
+        opening.join()
+        time.sleep(0.5)
+        assert front_is("My own work", 0.1)
+        assert len(saved.read_text()) >= len(typed) - 2, saved.read_text()
+    finally:
+        for app in apps:
+            app.kill()
+
+
 def test_the_user_and_two_agents_work_at_the_same_time(desktop, tmp_path):
     """Real keys and mouse moves from a "user", while two agents open and fill their own windows."""
     user32 = ctypes.windll.user32

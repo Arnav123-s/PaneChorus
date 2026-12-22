@@ -292,6 +292,7 @@ class Task:
     part_start: int = 0  # the first step of this part
     before: list[str] = field(default_factory=list)  # what the parts before this one did
     place: int = 0  # the window that the part before this one went to, so the user said that this is the place
+    led: bool = False  # a higher-ranked agent told it something
     stuck: bool = False  # the short way did not work for this part, so the model looks at the screen
     facts: list[str] = field(default_factory=list)  # what it looked up or read
     links: set[str] = field(default_factory=set)  # addresses on the pages that it read
@@ -696,7 +697,10 @@ class Engine:
 
     async def _clear_step(self, task: Task) -> tuple[dict, bool] | None:
         """The next step, if no model has to look at the screen for it, and whether this part of the task is done then."""
-        if not self.shortcuts or task.stuck or task.inbox or not task.agent["permissions"].get("virtualInput"):
+        if not self.shortcuts or task.stuck or not task.agent["permissions"].get("virtualInput"):
+            return None
+        # Chatter of others changes nothing about what the user spelled out. What a higher-ranked agent says does.
+        if task.led or (task.inbox and not providers.is_local(task.agent)):
             return None
         if providers.is_local(task.agent):
             return await shortcuts.next_step(self, task)
@@ -1584,6 +1588,7 @@ class Engine:
         sender.messages += not automatic
         rank = sender.agent.get("rank", "helper")
         leads = RANKS.index(rank) > RANKS.index(receiver.agent.get("rank", "helper"))
+        receiver.led |= leads
         receiver.inbox.append(f"{sender.tag}{f' (your {RANK_NAMES[rank]}, do as it says if that fits your task)' if leads else ''}: {text}")
         self._say(sender.agent, sender.name, receiver.name, text, automatic)
         self.on_change()

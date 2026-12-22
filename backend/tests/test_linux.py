@@ -22,6 +22,8 @@ if not sys.platform.startswith("linux"):
 from PIL import Image
 
 from fakes import Script, step
+from Xlib.ext import xtest
+
 from panechorus.desktop import DesktopError, NeedsInput, PointerOverride, UnavailableDesktop, get_desktop
 from panechorus.desktop.linux import _Screen
 from panechorus.engine import Engine
@@ -317,6 +319,44 @@ def test_agents_keep_working_behind_other_windows_and_minimized(desktop, notepad
 def agents(engine, *names):
     base = engine.store.agents[0]
     engine.store.data["agents"] = [{**base, "id": f"agent-{n}", "name": n, "shortTag": n, "lastStatus": "ready"} for n in names]
+
+
+OWN_APP = """
+import tkinter
+root = tkinter.Tk(); root.title("PaneChorus"); root.geometry("300x200+20+20"); tkinter.Entry(root).pack(); root.focus_force(); root.mainloop()
+"""
+
+
+@pytest.mark.parametrize("wait", [0, 0.15, 0.4])
+def test_the_user_starts_a_task_and_goes_on_in_another_window(desktop, user, wait):
+    """Start is pressed in PaneChorus, and while the app of the agent still opens, the user is in their own window again and types."""
+    window, letter = user
+    screen = _Screen()
+    process = subprocess.Popen([WITH_TK, "-c", OWN_APP])
+    try:
+        assert wait_for(lambda: any(screen.title(h) == "PaneChorus" for h in screen.stack()))
+        own = next(h for h in screen.stack() if screen.title(h) == "PaneChorus")
+        screen.activate(own)
+        assert wait_for(lambda: screen.front() == own)
+        opening = threading.Thread(target=desktop.open_app, args=("notepad",))
+        opening.start()
+        time.sleep(wait)
+        screen.move(1300, 200)  # a click into the own window, as people do it
+        for kind in (screen.X.ButtonPress, screen.X.ButtonRelease):
+            xtest.fake_input(screen.display, kind, 1)
+            screen.display.sync()
+            time.sleep(0.05)
+        assert wait_for(lambda: screen.front() == window.handle), f"In front: {screen.title(screen.front())}. Under the mouse: {screen.title(screen.under_pointer())}"
+        typed = "back in my letter while the app of the agent opens and my words stay mine "
+        for char in typed:
+            screen.type(char)
+            time.sleep(0.03)
+        opening.join()
+        time.sleep(0.5)
+        assert screen.front() == window.handle, screen.title(screen.front())
+        assert len(letter.read_text()) >= len(typed) - 2, letter.read_text()  # at worst a letter while the window appears
+    finally:
+        process.kill()
 
 
 def test_the_user_and_two_agents_work_at_the_same_time(desktop, user, tmp_path):

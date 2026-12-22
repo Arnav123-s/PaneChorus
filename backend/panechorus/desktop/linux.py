@@ -462,11 +462,14 @@ class _FocusGuard:
     A new window can ask not to get the focus, by a user time of 0, and one that
     says it takes no input gets none either. So new windows of the agent's app
     say both until they are on the screen. If one gets it all the same, the
-    focus goes straight back.
+    focus goes straight back. If the user goes to another window meanwhile, that
+    is the one that keeps it.
     """
 
-    def __init__(self, previous: int, is_agents: Callable[[int], bool], is_agents_app: Callable[[int], bool]) -> None:
-        self._previous, self._is_agents, self._is_agents_app = previous, is_agents, is_agents_app
+    def __init__(self, previous: int, is_agents: Callable[[int], bool], is_agents_app: Callable[[int], bool], agents: frozenset[int]) -> None:
+        self._previous, self._is_agents, self._is_agents_app, self._agents = previous, is_agents, is_agents_app, agents
+        self._timeless: set[int] = set()
+        self._leaving_until = self._clicked_until = self._asked_at = 0.0
         self._done = threading.Event()
         self._ready = threading.Event()
         self._appearing_until = 0.0  # a window of the agent has just come up
@@ -494,11 +497,7 @@ class _FocusGuard:
         # KWin does not notice a focus that did not come from KWin, and then goes on naming the wrong window as the active one.
         manager = screen._get(screen.root, "_NET_SUPPORTING_WM_CHECK")
         self._kwin = bool(manager) and screen.title(int(manager[0])) == "KWin"
-        users = screen.window(self._previous)
-        # Window managers compare the two windows, and without a time of its own the user's window would lose.
-        timeless = all(screen._get(users, name) is None for name in ("_NET_WM_USER_TIME", "_NET_WM_USER_TIME_WINDOW"))
-        if timeless:
-            users.change_property(user_time, cardinal, 32, [1])
+        self._give_time(self._previous)
         self._elsewhere, self._window_type = (screen.display.intern_atom(n) for n in ("_NET_WM_USER_TIME_WINDOW", "WINDOW"))
         screen.display.sync()
         self._ready.set()
@@ -534,25 +533,61 @@ class _FocusGuard:
         finally:
             for handle, before in said.items():
                 self._restore(handle, before)
-            if timeless:
-                users.delete_property(user_time)
+            for handle in self._timeless:
+                screen.window(handle).delete_property(user_time)
             screen.display.sync()
             screen.display.close()
 
+    def _give_time(self, handle: int) -> None:
+        """Window managers compare the two windows, and without a time of its own the user's window would lose."""
+        window = self._screen.window(handle)
+        if all(self._screen._get(window, name) is None for name in ("_NET_WM_USER_TIME", "_NET_WM_USER_TIME_WINDOW")):
+            window.change_property(self._user_time, self._cardinal, 32, [1])
+            self._timeless.add(handle)
+
+    def _follow(self, now: int, focus: Any) -> None:
+        """The user went to another window of theirs."""
+        if now != self._previous:
+            self._previous = now
+            self._give_time(now)
+        self._users_focus = focus
+        if focus is not None:
+            focus.change_attributes(event_mask=self._screen.X.FocusChangeMask)
+
+    def _is_users(self, handle: int) -> bool:
+        return bool(handle) and not self._is_agents(handle) and handle not in self._agents
+
+    def _watch_hands(self) -> None:
+        """A click says where the user wants to be, before the window manager gets there. With other keys they may be on their way too."""
+        mask = self._screen.root.query_pointer().mask
+        if mask & 0x74C:  # a mouse button, Ctrl, Alt or the Super key
+            self._leaving_until = time.monotonic() + 0.4
+        if mask & 0x700 and self._is_users(clicked := self._screen.under_pointer()):
+            self._clicked_until = time.monotonic() + 0.5
+            if clicked != self._previous:
+                self._follow(clicked, None)
+
     def _give_back(self) -> None:
-        screen, now = self._screen, self._screen.front()
+        self._watch_hands()
+        screen, now, clock = self._screen, self._screen.front(), time.monotonic()
         focus = screen.display.get_input_focus().focus
+        clicked = clock < self._clicked_until
+        if not isinstance(focus, int) and focus != self._users_focus and self._is_users(now) and (now == self._previous or not clicked) \
+                and screen.made_by(focus.id) == screen.made_by(now) and not self._is_agents_app(screen.made_by(now)):
+            self._follow(now, focus)
         users = not isinstance(focus, int) and focus == self._users_focus
-        if users and not self._kwin and (time.monotonic() < self._appearing_until or (now and now != self._previous and self._is_agents(now))):
+        wrong = bool(now) and now != self._previous and (self._is_agents(now) or clicked)
+        if users and not self._kwin and (clock < self._appearing_until or wrong) and clock > self._leaving_until:
             # X11 refuses a request for the focus that is older than the last time it was set, so set it again just now.
-            # Not while the user presses a mouse button: they may be going to another window themselves.
-            if not screen.root.query_pointer().mask & 0x700:
-                focus.set_input_focus(screen.X.RevertToParent, screen.X.CurrentTime)
+            # Not right after the user pressed a mouse button, Alt or such: that would beat their own way to another window.
+            focus.set_input_focus(screen.X.RevertToParent, screen.X.CurrentTime)
         taken = not isinstance(focus, int) and focus != self._users_focus and self._is_agents_app(screen.made_by(focus.id))
-        if (taken or (now and now != self._previous and self._is_agents(now))) and self._previous in screen.stack():
-            if taken and not self._kwin and not isinstance(self._users_focus, int):
+        if (taken or wrong) and self._previous in screen.stack():
+            if taken and not self._kwin and self._users_focus is not None and not isinstance(self._users_focus, int):
                 self._users_focus.set_input_focus(screen.X.RevertToParent, screen.X.CurrentTime)  # at once, the window manager follows
-            screen.activate(self._previous)
+            if clock > self._asked_at + 0.05:  # it needs a moment, and requests that pile up would still work after the user went elsewhere
+                self._asked_at = clock
+                screen.activate(self._previous)
 
     def _silence(self, handle: int, said: dict) -> None:
         """Applications can say it again before the window shows, so this runs on every change."""
@@ -847,10 +882,11 @@ class LinuxDesktop:
     def _launch(self, command: list[str], agents: frozenset[int]) -> Window:
         with self._launch_lock:  # so two agents never confuse each other's new window
             before = {w.handle for w in self.windows()}
+            there = before | set(self._screen.stack() if self._x11 else ())  # also those that agents never see, such as PaneChorus
             names = {command[0], command[0].split("-")[0]}
             # The time 0 tells the window manager that the user did not ask for this window, so it does not get the focus.
             env = {**_clean_env(), "DESKTOP_STARTUP_ID": f"panechorus-{time.monotonic_ns()}_TIME0"}
-            with self._user_keeps_focus(lambda handle: handle not in before, lambda pid: any(n in _process_name(pid) for n in names), linger=0.3):
+            with self._user_keeps_focus(lambda handle: handle not in there, lambda pid: any(n in _process_name(pid) for n in names), 0.3, agents):
                 program = subprocess.Popen(command, env=env, cwd=str(Path.home()), start_new_session=True,
                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 threading.Thread(target=program.wait, daemon=True).start()  # or it stays behind as a zombie
@@ -877,13 +913,14 @@ class LinuxDesktop:
             return False
 
     @contextmanager
-    def _user_keeps_focus(self, is_agents: Callable[[int], bool], is_agents_app: Callable[[int], bool], linger: float = 0.0) -> Iterator[None]:
+    def _user_keeps_focus(self, is_agents: Callable[[int], bool], is_agents_app: Callable[[int], bool], linger: float = 0.0,
+                          agents: frozenset[int] = frozenset()) -> Iterator[None]:
         """While an agent works, hand focus straight back whenever one of its windows takes it."""
         previous = self._screen.front() if self._x11 else 0
         if not previous or is_agents(previous):
             yield  # the user is not in a window of their own
             return
-        guard = _FocusGuard(previous, is_agents, is_agents_app)
+        guard = _FocusGuard(previous, is_agents, is_agents_app, agents)
         try:
             yield
             time.sleep(linger)  # dialogs can open a moment later
@@ -898,7 +935,7 @@ class LinuxDesktop:
             return "Clicked with the real mouse pointer."
         if (HAS_POPUP in self._bus.states(ref) or role == COMBO) and not (borrow or real_mouse):
             raise NeedsInput("Opening this menu takes the keyboard for a moment.")
-        before = {w.handle for w in self.windows()}
+        before = set(self._screen.stack()) if self._x11 else set()
         app = self._screen.pid(handle) if self._x11 else 0
         with self._user_keeps_focus(lambda front: front == handle or front not in before, lambda pid: pid == app, linger=0.3):
             if self._quiet_click(ref):
