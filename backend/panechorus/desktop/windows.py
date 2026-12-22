@@ -153,6 +153,20 @@ def _cloaked(handle: int) -> bool:
     return bool(value.value)
 
 
+def _child_windows(handle: int) -> list[int]:
+    """Every window inside this one that is meant to be seen."""
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(child, _):
+        if user32.IsWindowVisible(wintypes.HWND(child)):
+            found.append(int(child))
+        return True
+
+    user32.EnumChildWindows(wintypes.HWND(handle), visit, 0)
+    return found
+
+
 def _title(handle: int) -> str:
     buffer = ctypes.create_unicode_buffer(512)
     user32.GetWindowTextW(wintypes.HWND(handle), buffer, 512)
@@ -391,14 +405,25 @@ class WindowsDesktop:
         controls: dict[int, auto.Control] = {}
         stack, visited, truncated = [root], 0, False
         # Minimized or on another desktop: everything counts as off screen, yet still works.
-        away = bool(user32.IsIconic(wintypes.HWND(handle))) or _cloaked(handle) or bool(self.rooms and self.rooms.has(handle)) or bool(root.IsOffscreen)
-        while stack:
+        elsewhere = _cloaked(handle)
+        away = elsewhere or bool(user32.IsIconic(wintypes.HWND(handle)))
+        parts, seen = _child_windows(handle) if elsewhere else [], {handle}
+        while stack or parts:
+            if not stack:  # Windows leaves the inner windows of an app on another desktop out, such as the text of Notepad, so ask for each
+                try:
+                    if (part := parts.pop(0)) not in seen and (control := auto.ControlFromHandle(part)):
+                        stack.append(control)
+                except Exception:  # closed by now
+                    pass
+                continue
             control = stack.pop()
             visited += 1
             if visited > MAX_VISITED or len(elements) >= MAX_ELEMENTS:
                 truncated = True
                 break
             try:
+                if parts:
+                    seen.add(control.NativeWindowHandle)
                 kind = INTERESTING.get(control.ControlTypeName)
                 if kind and (away or not control.IsOffscreen):
                     name = (control.Name or "").strip()
