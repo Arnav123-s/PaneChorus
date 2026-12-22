@@ -326,9 +326,9 @@ class Demo:
         before = wait_for(drawn, 120)
         self.page.get_by_role("button", name="Hide Qwen's pointer").first.click()
         time.sleep(1)
+        running = tasks(1)[0]["status"] not in DONE
         hidden = not drawn()
         time.sleep(1.5)
-        running = tasks(1)[0]["status"] not in DONE
         self.page.get_by_role("button", name="Show Qwen's pointer").first.click()
         time.sleep(1)
         again = drawn() or tasks(1)[0]["status"] in DONE

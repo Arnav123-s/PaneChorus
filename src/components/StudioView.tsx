@@ -347,26 +347,28 @@ function TeamMember({ agent, task, run }: { agent: AgentProfile; task?: AgentTas
         <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">{originOf(agent)}</p>
         <p className="text-sm text-slate-600 dark:text-slate-300 line-clamp-2">{task ? doingNow(task) : paused ? 'Taking a nap' : 'Ready when you are'}</p>
         {partners.length > 0 && <p className="text-xs text-slate-500 dark:text-slate-400 truncate">with {partners.join(', ')}</p>}
-        {(working || paused) && (
+        {(working || paused || !pointer) && (
           <div className="-ml-2 mt-0.5 flex">
-            <IconButton
-              label={paused ? `Resume ${agent.name}` : `Pause ${agent.name}`}
-              onClick={() => run(send('POST', `/agents/${agent.id}/pause`, { paused: !paused }))}
-            >
-              {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-            </IconButton>
+            {(working || paused) && (
+              <IconButton
+                label={paused ? `Resume ${agent.name}` : `Pause ${agent.name}`}
+                onClick={() => run(send('POST', `/agents/${agent.id}/pause`, { paused: !paused }))}
+              >
+                {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+              </IconButton>
+            )}
+            {(working || !pointer) && ( // a hidden one can always be brought back here
+              <IconButton
+                label={pointer ? `Hide ${agent.name}'s pointer` : `Show ${agent.name}'s pointer`}
+                onClick={() => run(send('POST', `/agents/${agent.id}/pointer`, { shown: !pointer }))}
+              >
+                {pointer ? <MousePointer2 className="h-4 w-4" /> : <MousePointerBan className="h-4 w-4" />}
+              </IconButton>
+            )}
             {working && (
-              <>
-                <IconButton
-                  label={pointer ? `Hide ${agent.name}'s pointer` : `Show ${agent.name}'s pointer`}
-                  onClick={() => run(send('POST', `/agents/${agent.id}/pointer`, { shown: !pointer }))}
-                >
-                  {pointer ? <MousePointer2 className="h-4 w-4" /> : <MousePointerBan className="h-4 w-4" />}
-                </IconButton>
-                <IconButton label={`Stop ${agent.name}`} onClick={() => run(send('POST', `/tasks/${task.id}/stop`))}>
-                  <Square className="h-4 w-4" />
-                </IconButton>
-              </>
+              <IconButton label={`Stop ${agent.name}`} onClick={() => run(send('POST', `/tasks/${task.id}/stop`))}>
+                <Square className="h-4 w-4" />
+              </IconButton>
             )}
           </div>
         )}
