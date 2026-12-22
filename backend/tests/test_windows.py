@@ -350,7 +350,7 @@ def test_settings_opens_wherever_windows_shows_it(desktop):
     try:
         assert desktop.open_app("settings").process == "systemsettings.exe"
     except DesktopError as exc:
-        # Some Windows Server machines keep Store apps hidden. That only excuses us if opening it by hand fails too.
+        # Only excused where Windows does not show Settings when it is opened by hand either.
         ours = shown_by_windows("Settings")
         close_settings()
         os.startfile("ms-settings:")

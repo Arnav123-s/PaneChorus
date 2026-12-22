@@ -67,7 +67,7 @@ APPS: dict[str, tuple[list[str], set[str]]] = {
     "paint": (["mspaint.exe"], {"mspaint.exe"}),
     "wordpad": (["write.exe"], {"wordpad.exe"}),
     "explorer": (["explorer.exe"], {"explorer.exe"}),
-    "settings": (["explorer.exe", "ms-settings:"], {"systemsettings.exe"}),
+    "settings": (["ms-settings:"], {"systemsettings.exe"}),
     "browser": (["cmd.exe", "/c", "start", "", "msedge", "--new-window", "about:blank"], {"msedge.exe"}),
 }
 ONE_WINDOW = {"settings"}  # starting these again only brings their window to the front
@@ -370,7 +370,10 @@ class WindowsDesktop:
                 return handle not in before and _process_name(handle)[1] in processes | {STORE_HOST}
 
             with _user_keeps_focus(is_new):
-                subprocess.Popen(command, creationflags=CREATE_NO_WINDOW, close_fds=True, startupinfo=quiet)
+                if command == ["ms-settings:"]:
+                    os.startfile(command[0])  # started as a process, Windows keeps its window hidden
+                else:
+                    subprocess.Popen(command, creationflags=CREATE_NO_WINDOW, close_fds=True, startupinfo=quiet)
                 deadline = time.monotonic() + 12
                 while time.monotonic() < deadline:
                     time.sleep(0.2)
