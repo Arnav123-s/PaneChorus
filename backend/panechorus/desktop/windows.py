@@ -144,6 +144,13 @@ def _app_name(handle: int, process: str) -> str:
 _store_apps: dict[int, str] = {}
 
 
+def _cloaked(handle: int) -> bool:
+    """Windows has created the window but does not show it (yet)."""
+    value = wintypes.DWORD()
+    dwmapi.DwmGetWindowAttribute(wintypes.HWND(handle), 14, ctypes.byref(value), 4)
+    return bool(value.value)
+
+
 def _title(handle: int) -> str:
     buffer = ctypes.create_unicode_buffer(512)
     user32.GetWindowTextW(wintypes.HWND(handle), buffer, 512)
@@ -234,10 +241,8 @@ class WindowsDesktop:
         def visit(handle, _):
             if not user32.IsWindowVisible(wintypes.HWND(handle)):
                 return True
-            cloaked = wintypes.DWORD()
-            dwmapi.DwmGetWindowAttribute(wintypes.HWND(handle), 14, ctypes.byref(cloaked), 4)
             title = _title(handle)
-            if cloaked.value or not title or title == "Program Manager":
+            if _cloaked(handle) or not title or title == "Program Manager":
                 return True
             kind = ctypes.create_unicode_buffer(64)
             user32.GetClassNameW(wintypes.HWND(handle), kind, 64)
@@ -341,6 +346,11 @@ class WindowsDesktop:
         command = list(command)
         if key in ONE_WINDOW and (window := self._already_open(processes, agents)):
             return window
+        if key == "settings" or (key == "calculator" and not Path(os.environ["SystemRoot"], "System32", "win32calc.exe").exists()):
+            try:
+                self._wait_until_user_idle()
+            except DesktopError as exc:
+                raise DesktopError("The user is typing, and this app takes the focus for a moment while it opens. Try again later.") from exc
         if folder and key == "explorer":
             path = Path(os.path.expandvars(folder)).expanduser()
             if str(path).startswith("\\\\") or not path.is_dir():
@@ -367,11 +377,12 @@ class WindowsDesktop:
             quiet = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)  # do not activate
 
             def is_new(handle: int) -> bool:
-                return handle not in before and _process_name(handle)[1] in processes | {STORE_HOST}
+                # A Store app that loses focus before Windows shows it stays hidden for good.
+                return handle not in before and _process_name(handle)[1] in processes | {STORE_HOST} and not _cloaked(handle)
 
             with _user_keeps_focus(is_new):
                 if command == ["ms-settings:"]:
-                    os.startfile(command[0])  # started as a process, Windows keeps its window hidden
+                    os.startfile(command[0])
                 else:
                     subprocess.Popen(command, creationflags=CREATE_NO_WINDOW, close_fds=True, startupinfo=quiet)
                 deadline = time.monotonic() + 12

@@ -103,8 +103,11 @@ class Script:
     def __init__(self, **answers: list[dict]) -> None:
         self.answers = {k.replace("_", "-"): list(v) for k, v in answers.items()}
         self.prompts: list[tuple[str, str]] = []
+        self.finished = False  # the answer when a local model is asked whether the task is done
 
     async def __call__(self, agent, system, prompt, schema, image=None):
+        if "finished" in schema.get("properties", {}):
+            return Reply({"missing": "", "finished": self.finished}, 0, 0)
         self.prompts.append((agent["id"], prompt))
         queue = self.answers.get(agent["id"], [])
         return Reply(queue.pop(0) if queue else step("finish", text="Done."), 100, 20)

@@ -1,14 +1,12 @@
 """Real desktop tests: real Notepad, real UI Automation, real PowerShell. Windows only."""
 
 import asyncio
-import contextlib
 import io
 import os
 import subprocess
 import sys
 import threading
 import time
-import warnings
 
 import pytest
 
@@ -347,37 +345,30 @@ def close_settings():
     time.sleep(1)
 
 
-def test_settings_opens_wherever_windows_shows_it(desktop, monkeypatch):
-    def by_hand():
-        os.startfile("ms-settings:")
-        deadline = time.monotonic() + 12
-        while time.monotonic() < deadline and not shown_by_windows("Settings")[0]:
-            time.sleep(0.3)
+def test_settings_opens_and_the_user_gets_the_focus_back(desktop, tmp_path):
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = wintypes.HWND
 
-    def by_us():
-        try:
-            desktop.open_app("settings")
-        except DesktopError:
-            pass
+    def front():
+        title = ctypes.create_unicode_buffer(80)
+        user32.GetWindowTextW(wintypes.HWND(user32.GetForegroundWindow()), title, 80)
+        return title.value
 
-    def by_us_without_guard():
-        with monkeypatch.context() as patch:
-            patch.setattr(windows_module, "_user_keeps_focus", lambda *_args, **_more: contextlib.nullcontext())
-            by_us()
-
+    process = subprocess.Popen([sys.executable, "-c", USERS_WINDOW, str(tmp_path / "typed.txt")])
     try:
+        deadline = time.monotonic() + 15
+        while front() != "My own work" and time.monotonic() < deadline:
+            user32.SetCursorPos(200, 600)
+            user32.mouse_event(0x0002, 0, 0, 0, 0)
+            user32.mouse_event(0x0004, 0, 0, 0, 0)
+            time.sleep(0.5)
+        assert front() == "My own work"
         assert desktop.open_app("settings").process == "systemsettings.exe"
-    except DesktopError as exc:
-        # Only excused where Windows does not show Settings when it is opened by hand either.
-        # The rest is there to tell the possible causes apart.
-        tries = [("first, by us", *shown_by_windows("Settings"))]
-        for way in (by_us, by_us_without_guard, by_hand, by_us, by_hand):
-            close_settings()
-            way()
-            tries.append((way.__name__, *shown_by_windows("Settings")))
-        assert not any(shown for _way, shown, _found in tries), f"{exc}\n" + "\n".join(map(str, tries))
-        warnings.warn(f"Windows does not show Settings on this machine, not even when opened by hand: {tries}", stacklevel=1)
+        time.sleep(1)
+        assert shown_by_windows("Settings")[0], shown_by_windows("Settings")
+        assert front() == "My own work"
     finally:
+        process.kill()
         close_settings()
 
 

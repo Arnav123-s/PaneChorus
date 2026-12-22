@@ -189,7 +189,8 @@ async def test_models_are_steered_away_from_dead_ends(make_engine, desktop, unti
     answer = engine.ask
 
     async def watch(agent, system, prompt, schema, image=None):
-        offered.append([v["properties"]["action"]["enum"][0] for v in schema["anyOf"]])
+        if "anyOf" in schema:
+            offered.append([v["properties"]["action"]["enum"][0] for v in schema["anyOf"]])
         return await answer(agent, system, prompt, schema, image)
 
     engine.ask = watch
@@ -353,8 +354,44 @@ async def test_a_step_can_be_marked_as_the_last_one(make_engine, desktop, until)
 
 
 def test_the_exact_schema_only_allows_what_exists():
-    schema = exact_schema(["open_app", "focus_window", "click", "write_text", "finish"], ["notepad"], 2, [], [3], [])
+    schema = exact_schema(["open_app", "focus_window", "click", "write_text", "finish"], ["notepad"], [1, 2], [], [3], [])
     by_name = {v["properties"]["action"]["enum"][0]: v["properties"] for v in schema["anyOf"]}
     assert list(by_name) == ["open_app", "focus_window", "write_text", "finish"]  # nothing to click, so no click
     assert by_name["focus_window"]["target"]["enum"] == ["w1", "w2"]
     assert by_name["write_text"]["element"]["enum"] == [3] and by_name["write_text"]["text"]["minLength"] == 1
+
+
+async def test_a_local_model_is_asked_whether_the_task_is_done(make_engine, desktop, until):
+    engine = make_engine(agent_ollama=[step("open_app", "notepad")], agent_gemini=[step("open_app", "paint")])
+    engine.ask.finished = True
+    local, hosted = engine.start_task("agent-ollama", "Open Notepad"), engine.start_task("agent-gemini", "Open Paint")
+    await until(done(local))
+    await until(done(hosted))
+    asked = [agent for agent, _ in engine.ask.prompts]
+    assert local.status == "completed" and asked.count("agent-ollama") == 1 and asked.count("agent-gemini") == 2
+
+
+async def test_short_text_of_someone_else_is_not_replaced_without_asking(make_engine, desktop, until):
+    desktop.add("Untitled - Notepad", "notepad.exe", [("Edit", "Text Editor", "Hello from me")])
+    engine = make_engine(agent_ollama=[step("focus_window", "w1"), step("write_text", element=1, text="milk")])
+    task = engine.start_task("agent-ollama", "Write a list")
+    await until(lambda: engine.approvals)
+    assert next(iter(engine.approvals.values()))["riskCategory"] == "file_delete"
+    engine.stop_all()
+    await until(done(task))
+    assert not [c for c in desktop.calls if c[0] == "write_text"]
+
+
+async def test_windows_of_an_agent_that_just_finished_stay_its_own(make_engine, desktop, until):
+    engine = make_engine(
+        agent_ollama=[step("run_powershell", "Stop-Service x")], agent_gemini=[step("open_app", "paint")],
+    )
+    slow = engine.start_task("agent-ollama", "a")
+    await until(lambda: engine.approvals)
+    await until(done(engine.start_task("agent-gemini", "b")))
+    engine.decide(next(iter(engine.approvals)), True)
+    await until(done(slow))
+    assert "Other windows: none" in [p for a, p in engine.ask.prompts if a == "agent-ollama"][-1]
+    later = engine.start_task("agent-ollama", "c")  # a new task may use it
+    await until(done(later))
+    assert "Paint" in engine.ask.prompts[-1][1]

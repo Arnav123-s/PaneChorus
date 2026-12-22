@@ -51,7 +51,7 @@ def schema_for(actions: list[str]) -> dict[str, Any]:
     return {**ACTION_SCHEMA, "properties": properties}
 
 
-def exact_schema(actions: list[str], apps: list[str], windows: int, agents: list[str], fields: list[int], elements: list[int]) -> dict[str, Any]:
+def exact_schema(actions: list[str], apps: list[str], windows: list[int], agents: list[str], fields: list[int], elements: list[int]) -> dict[str, Any]:
     """One shape per action, listing every valid target.
 
     Local servers turn this into a grammar, so a small model cannot leave out a
@@ -60,7 +60,7 @@ def exact_schema(actions: list[str], apps: list[str], windows: int, agents: list
     some = {"type": "string", "minLength": 1}
     shapes: dict[str, dict[str, Any]] = {
         "open_app": {"target": {"type": "string", "enum": apps}},
-        "focus_window": {"target": {"type": "string", "enum": [f"w{n}" for n in range(1, windows + 1)]}},
+        "focus_window": {"target": {"type": "string", "enum": [f"w{n}" for n in windows]}},
         "message_agent": {"target": {"type": "string", "enum": agents}, "text": some},
         "click": {"element": {"type": "integer", "enum": elements}},
         "write_text": {"element": {"type": "integer", "enum": fields}, "text": some},
@@ -81,6 +81,17 @@ def exact_schema(actions: list[str], apps: list[str], windows: int, agents: list
         }
         variants.append({"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False})
     return {"anyOf": variants}
+
+
+FINISHED_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "missing": {"type": "string", "description": "The first part of the task that has not been done yet, or: nothing"},
+        "finished": {"type": "boolean"},
+    },
+    "required": ["missing", "finished"],
+    "additionalProperties": False,
+}
 
 
 class InvalidAction(ValueError):
