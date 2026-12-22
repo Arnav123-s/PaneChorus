@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from aiohttp import WSMsgType, web
+from aiohttp import WSCloseCode, WSMsgType, web
 
 from . import __version__, companion, cursors, providers, secrets_store, service_voice
 from .desktop import DesktopError
@@ -26,6 +26,7 @@ TOKEN = web.AppKey("token", str)
 BRIDGE_TOKEN = web.AppKey("bridge_token", str)
 PORTS = web.AppKey("ports", set)
 SOCKETS = web.AppKey("sockets", set)
+SEND_LIMIT = 5.0  # seconds for the window to take an update
 
 routes = web.RouteTableDef()
 
@@ -81,10 +82,20 @@ async def get_state(request):
     return web.json_response({**request.app[ENGINE].state(), **about()})
 
 
+async def hang_up(socket: web.WebSocketResponse) -> None:
+    try:
+        await asyncio.wait_for(socket.close(code=WSCloseCode.TRY_AGAIN_LATER), 3)
+    except Exception:
+        pass
+    if socket["transport"]:
+        socket["transport"].abort()  # does nothing if it is closed already
+
+
 @routes.get("/api/events")
 async def events(request):
     socket = web.WebSocketResponse(heartbeat=20)
     await socket.prepare(request)
+    socket["transport"] = request.transport
     request.app[SOCKETS].add(socket)
     try:
         await socket.send_json({**request.app[ENGINE].state(), **about()})
@@ -583,16 +594,24 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
     changed = asyncio.Event()
     engine.on_change = changed.set
 
+    async def update(socket, payload):
+        try:
+            await asyncio.wait_for(socket.send_str(payload), SEND_LIMIT)
+        except Exception:
+            # Such as after the PC stood still. The window has to notice, or it shows old news for good. It connects again by itself.
+            app[SOCKETS].discard(socket)
+            task = asyncio.create_task(hang_up(socket))
+            leaving.add(task)
+            task.add_done_callback(leaving.discard)
+
+    leaving: set[asyncio.Task] = set()
+
     async def broadcast():
         while True:
             await changed.wait()
             changed.clear()
             payload = json.dumps({**engine.state(), **about()})
-            for socket in list(app[SOCKETS]):
-                try:
-                    await asyncio.wait_for(socket.send_str(payload), 5)
-                except Exception:
-                    app[SOCKETS].discard(socket)
+            await asyncio.gather(*(update(socket, payload) for socket in list(app[SOCKETS])))
             await asyncio.sleep(0.08)  # merge bursts of small changes
 
     async def lifecycle(_app):
@@ -600,6 +619,7 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
         yield
         for socket in list(app[SOCKETS]):
             await socket.close()
+        jobs += leaving
         for job in jobs:
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)

@@ -3,14 +3,14 @@ import json
 import sys
 
 import pytest
-from aiohttp import web
+from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
 from fakes import step
-from panechorus import mcp_bridge, providers, secrets_store
+from panechorus import mcp_bridge, providers, secrets_store, server
 from panechorus.actions import ACTION_SCHEMA, InvalidAction
 from panechorus.providers import ProviderError
-from panechorus.server import PORTS, create_app
+from panechorus.server import PORTS, SOCKETS, create_app
 from panechorus.store import Store
 
 AUTH = {"Authorization": "Bearer secret"}
@@ -52,6 +52,27 @@ async def test_task_approval_over_http_and_websocket(client, until):
     await until(lambda: not client.engine.running())
     assert client.engine.store.data["sessions"][0]["status"] == "denied"
     assert (await client.post(f"/api/approvals/{approval}", json={"approve": True}, headers=AUTH)).status == 400
+
+
+async def test_a_window_that_missed_an_update_connects_again(client, monkeypatch):
+    """After the PC had stood still, the window went on showing a task as running that was long done."""
+    monkeypatch.setattr(server, "SEND_LIMIT", 0.1)
+    slow, other = await client.ws_connect("/api/events?token=secret"), None
+    await slow.receive_json()
+    theirs = next(iter(client.app[SOCKETS]))
+    other = await client.ws_connect("/api/events?token=secret")
+    await other.receive_json()
+
+    async def stuck(_payload):
+        await asyncio.sleep(60)
+    theirs.send_str = stuck
+    client.engine.on_change()
+    assert "tasks" in await other.receive_json(timeout=2)  # does not wait for the slow one
+    assert (await slow.receive(timeout=5)).type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR)
+    again = await client.ws_connect("/api/events?token=secret")
+    assert "tasks" in await again.receive_json(timeout=2)
+    client.engine.on_change()
+    assert "tasks" in await again.receive_json(timeout=2) and len(client.app[SOCKETS]) == 2
 
 
 async def test_a_drawing_can_be_seen_and_taken_back(client, until):
