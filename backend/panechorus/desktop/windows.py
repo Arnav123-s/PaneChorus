@@ -78,6 +78,8 @@ APPS: dict[str, tuple[list[str], set[str]]] = {
 WHILE_COVERED = ["--force-renderer-accessibility", "--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion"]
 MAX_PAGE = 5000  # parts of a web page
 WM_KEYDOWN, WM_KEYUP, WM_CHAR, VK_RETURN = 0x0100, 0x0101, 0x0102, 0x0D
+WM_ACTIVATE, WM_SETFOCUS, WM_KILLFOCUS = 0x0006, 0x0007, 0x0008
+_LOOKS = re.compile(r"^\W*(?:search|find|go|submit|look up)\b", re.I)
 ONE_WINDOW = {"settings"}  # starting these again only brings their window to the front
 STORE_HOST = "applicationframehost.exe"  # Windows draws the frame of every Store app with this process
 APP_ALIASES = {
@@ -384,6 +386,7 @@ class WindowsDesktop:
         self._launch_lock = threading.Lock()
         self._controls: dict[str, tuple[int, dict[int, auto.Control]]] = {}
         self._commands: dict[subprocess.Popen, str] = {}
+        self._wrote: dict[int, auto.Control] = {}  # browser window: the field that text went into last
         try:
             self.rooms = Rooms(_VirtualDesktops(self._com))
         except Exception as exc:  # a Windows without them, or one that pyvda does not know yet
@@ -600,12 +603,51 @@ class WindowsDesktop:
         """Whether this window takes some keys that only it gets: a browser takes Enter and going back."""
         return _process_name(handle)[1] in CHROMIUM
 
-    def _enter(self, handle: int) -> bool:
-        """Enter for this window alone. True if it went to another page then."""
-        was = self._face(handle)
-        for message, value in ((WM_KEYDOWN, VK_RETURN), (WM_CHAR, 13), (WM_KEYUP, VK_RETURN)):
-            user32.PostMessageW(wintypes.HWND(handle), message, value, 0x001C0001 if message != WM_KEYUP else 0xC01C0001)
-        return self._loaded(handle, was, 2.5)
+    def _enter(self, handle: int, field: auto.Control | None = None) -> bool:
+        """Enter for this window alone, in the field that was just written into. True if it went to another page then."""
+        return self._enter_by_keys(handle, field) or bool(field and self._enter_by_button(handle, field))
+
+    def _enter_by_keys(self, handle: int, field: auto.Control | None = None) -> bool:
+        """A browser drops keys while it is not the active window. So it is told that it is, and only it: the user's window stays active."""
+        was, window, answer = self._face(handle), wintypes.HWND(handle), ctypes.c_size_t()
+
+        def tell(message: int, value: int) -> None:
+            user32.SendMessageTimeoutW(window, message, value, 0, 2, 1000, ctypes.byref(answer))
+
+        tell(WM_ACTIVATE, 1)
+        tell(WM_SETFOCUS, 0)
+        try:
+            if field:
+                field.SetFocus()
+                time.sleep(0.1)
+            for message, value in ((WM_KEYDOWN, VK_RETURN), (WM_CHAR, 13), (WM_KEYUP, VK_RETURN)):
+                user32.PostMessageW(window, message, value, 0x001C0001 if message != WM_KEYUP else 0xC01C0001)
+            return self._loaded(handle, was, 2.5)
+        except Exception:  # the page went away meanwhile
+            return self._loaded(handle, was, 1.0)
+        finally:
+            if _front() != handle:
+                tell(WM_KILLFOCUS, 0)
+                tell(WM_ACTIVATE, 0)
+
+    def _enter_by_button(self, handle: int, field: auto.Control) -> bool:
+        """The button right after a search field does the same as Enter in it."""
+        was, page = self._face(handle), self._page(handle)
+        stack, after, left = [page] if page else [], False, 8
+        while stack and left:
+            control = stack.pop()
+            try:
+                if after:
+                    left -= 1
+                    if control.ControlTypeName == "ButtonControl" and control.IsEnabled and _LOOKS.search(control.Name or ""):
+                        control.GetPattern(auto.PatternId.InvokePattern).Invoke(waitTime=0)
+                        return self._loaded(handle, was, 2.5)
+                elif auto.ControlsAreSame(control, field):
+                    after = True
+                stack.extend(reversed(control.GetChildren()))
+            except Exception:  # gone
+                continue
+        return False
 
     def _go_back(self, handle: int) -> bool:
         level = [auto.ControlFromHandle(handle)]
@@ -636,7 +678,7 @@ class WindowsDesktop:
                         with _user_keeps_focus(lambda front: _pid(front) == pid, linger=0.2):
                             control.SetFocus()
                             control.GetPattern(auto.PatternId.ValuePattern).SetValue(url, waitTime=0.1)
-                            return self._enter(handle)
+                            return self._enter(handle, control)
                     if control.ControlTypeName != "DocumentControl":
                         below += control.GetChildren()
                 except Exception:
@@ -827,6 +869,7 @@ class WindowsDesktop:
                         pattern.SetValue(text, waitTime=0.2)
                         if self.types_quietly(handle):
                             control.SetFocus()  # inside of the page, so that Enter means this field
+                            self._wrote = {handle: control}
                 elif attempt == "replace":
                     if read_only:
                         continue
@@ -878,7 +921,7 @@ class WindowsDesktop:
         if self.types_quietly(handle) and parts in (["enter"], ["return"], ["alt", "left"]):
             pid = _pid(handle)
             with _user_keeps_focus(lambda front: _pid(front) == pid, linger=0.2):
-                if self._go_back(handle) if len(parts) > 1 else self._enter(handle):
+                if self._go_back(handle) if len(parts) > 1 else self._enter(handle, self._wrote.get(handle)):
                     return f"Pressed {keys} in that window, without using your keyboard."
         if not borrow:
             raise NeedsInput("Pressing keys needs your real keyboard.")

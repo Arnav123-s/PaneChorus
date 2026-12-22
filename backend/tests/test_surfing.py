@@ -95,6 +95,26 @@ async def test_an_answer_that_needs_the_search_of_the_site(engine, desktop, unti
     assert task.status == "completed" and task.summary == "65 euros." and ("write_text", "Storm") in desktop.calls
 
 
+@pytest.mark.parametrize("which, name", [("first", "Swift"), ("second", "Falcon"), ("third", "Mini"), ("last", "Storm")])
+@pytest.mark.parametrize("lines", [6, 7, 9])
+async def test_results_are_counted_in_a_small_window(engine, desktop, until, monkeypatch, which, name, lines):
+    monkeypatch.setattr("website.SHOWN", lines)  # so not all results show at once
+    task = await run(engine(), until, f"Open shop.example.com and search for kites, then open the {which} result")
+    assert task.status == "completed" and desktop.open[task.window.handle]["window"].title == f"Kite {name} - Little Shop", task.steps
+
+
+async def test_an_answer_behind_a_link(engine, desktop, until):
+    engine = engine(on_page=lambda prompt: {"on_page": True, "answer": "Within 45 days." if "45 days" in prompt else "Within 30 days."}, words={"words": "returns"}, link={"link": "Help"})
+    task = await run(engine, until, "How long can I send things back at shop.example.com?")
+    assert task.status == "completed" and task.summary == "Within 45 days.", task.steps  # and not the 30 days that no page says
+
+
+async def test_no_answer_is_not_made_up(engine, desktop, until):
+    engine = engine(on_page={"on_page": True, "answer": "It costs $15.00."}, words={"words": "boats"}, link={"link": "none of these"})
+    task = await run(engine, until, "What does a paper boat cost on shop.example.com?")
+    assert task.status == "failed" and "could not find" in task.summary
+
+
 async def test_a_form_is_filled_in_and_sending_it_is_asked(engine, desktop, until):
     engine = engine()
     task = await run(engine, until, f"Open {SHOP}/contact, fill in the form with name Anna, email anna@example.org and message See you, and thanks, then click Send")
@@ -143,3 +163,17 @@ def test_a_long_page_is_cut_to_what_the_question_is_about():
     page = "\n".join(["Page 'x':", *[f"Line {n} about nothing much at all" for n in range(300)], "Delivery takes 3 days", "The end"])
     cut = surfing.shorter(page, "how long does the delivery take", 600)
     assert "Delivery takes 3 days" in cut and len(cut) <= 600 and cut.startswith("Page 'x':")
+
+
+def test_a_question_about_one_thing_in_a_list():
+    page = "Page 'Kites':\nHome\nKite Swift\n18 euros\nDetails\nKite Falcon\n42 euros\nDetails\nKite Storm\n65 euros\nDetails\nThe end"
+    assert surfing.to_the_point(page, "How much is the Kite Storm on shop.example.com?") == "Page 'Kites':\nKite Storm\n65 euros\nDetails"
+    assert surfing.to_the_point(page, "How many kites are there?") == ""
+
+
+def test_only_what_the_page_says_is_believed():
+    page = "Bevy\n10,192,920 downloads\nVersion 0.20.1"
+    assert surfing.believable("Bevy has 10192920 downloads.", page, "How many downloads?")
+    assert not surfing.believable("It has 12 downloads.", page, "How many downloads?")
+    assert not surfing.believable("The page does not contain information about that.", page, "Who made it?")
+    assert not surfing.believable("", page, "Who made it?")

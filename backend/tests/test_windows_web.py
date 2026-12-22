@@ -15,7 +15,7 @@ import uiautomation as auto
 
 from shop import Shop
 
-from panechorus.desktop import DesktopError
+from panechorus.desktop import DesktopError, NeedsInput
 from panechorus.desktop import windows as windows_module
 from panechorus.desktop.windows import WindowsDesktop
 
@@ -60,6 +60,24 @@ def outline(window, most=2500):
     return "\n".join([f"{visited} controls", *lines])
 
 
+def ways(desktop, shop, window):
+    """Which way of pressing Enter works here, for when none did."""
+    said = [f"In front: {windows_module._front()}, the browser: {window.handle}, page: {desktop._face(window.handle)}"]
+    said += [f"{c.ControlTypeName} {c.Name!r} class={c.ClassName[:40]!r} focus={c.HasKeyboardFocus}" for c in [auto.GetFocusedControl(), desktop._wrote.get(window.handle)] if c]
+    for way in ("_enter_by_keys", "_enter_by_button"):
+        try:
+            said.append(f"{way}: {getattr(desktop, way)(window.handle, desktop._wrote.get(window.handle))} -> {desktop._face(window.handle)}")
+        except Exception as exc:
+            said.append(f"{way}: {exc!r}")
+    try:
+        said.append(f"address bar: {desktop._go_to(window.handle, shop + '/search?q=bar')} -> {desktop._face(window.handle)}")
+    except Exception as exc:
+        said.append(f"address bar: {exc!r}")
+    desktop._bring_to_front(window.handle)
+    said.append(f"keys while really in front: {desktop._enter_by_keys(window.handle)} -> {desktop._face(window.handle)}")
+    return "\n".join(said)
+
+
 def see(desktop, window):
     return desktop.snapshot(window.handle, "t")
 
@@ -89,7 +107,10 @@ def test_an_agent_uses_a_website(desktop, shop, covered):
     try:
         front = windows_module._front()
         desktop.write_text("t", find(desktop, window, "Edit", "Search"), "red kite")
-        desktop.press_keys(window.handle, "enter")
+        try:
+            desktop.press_keys(window.handle, "enter")
+        except NeedsInput:
+            pytest.fail(ways(desktop, shop, window))
         first = see(desktop, window)
         shown = [e.name for e in first.elements]
         assert first.window.title.startswith("red kite by price") and "red kite number 1" in shown and "red kite number 60" not in shown

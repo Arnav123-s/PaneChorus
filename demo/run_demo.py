@@ -25,6 +25,8 @@ from pathlib import Path
 import imageio_ffmpeg
 from playwright.sync_api import Page, expect, sync_playwright
 
+import kiteshop
+
 sys.stdout.reconfigure(encoding="utf-8")  # texts from the web can contain any letter
 PORT = 4782
 TOKEN = "demo-" + os.urandom(12).hex()
@@ -110,7 +112,7 @@ def arrange_windows(stop: threading.Event) -> None:
             if handle in seen or not title or title.startswith(("PaneChorus", "My own work")):
                 continue
             seen.add(handle)
-            width, height = (780, 460) if kind == "Notepad" else (560, 460)
+            width, height = (780, 460) if kind in ("Notepad", "Chrome_WidgetWin_1") else (560, 460)
             user32.SetWindowPos(wintypes.HWND(handle), 0, 1135, 10 + 485 * (slot % 2), width, height, 0x0010)
             slot += 1
         time.sleep(0.15)
@@ -484,9 +486,33 @@ class Demo:
         report("The agent clicks with the real mouse after Resume", clicked, story(tasks))
         time.sleep(3)
 
+    def browser(self) -> None:
+        """Two small models on a website, each in a browser window of its own, while I type."""
+        self.say("8. On the web: one agent searches a shop, opens the second result and writes down its price. The other one reads the help page.")
+        shop = kiteshop.start()
+        me = Me(self.out)
+        try:
+            me.start()
+            self.give("Qwen", f"Open {shop} and search for kites, then open the second result and write its name and price in Notepad")
+            self.give("Llama", f"Open {shop}/help and tell me how long I can send things back")
+            done = finished(2, 300)
+            wait_for(lambda: len(me.typed) > 100, 20)
+            kept, detail = me.finish()
+        finally:
+            me.close()
+        found = [t for t in notepad_texts() if t.strip()]
+        good = all(t["status"] == "completed" for t in done) and any("falcon" in t.lower() and "42" in t for t in found)
+        report("An agent searches a website, opens a result and writes down what it says", good, f"{story(done[:1])}\nThe editors contain: {found}")
+        report("An agent finds an answer further down a page", "45" in done[-1]["summary"], story(done[1:]))
+        report("I keep typing while both use browsers", kept, detail)
+        self.say("Both did it in their own browser windows, and every letter I typed stayed in mine.", 5)
+        for handle, title, kind in top_windows():
+            if kind == "Chrome_WidgetWin_1" and "Kite Shop" in title:
+                user32.PostMessageW(wintypes.HWND(handle), 0x0010, 0, 0)  # close
+
     def big_task(self) -> None:
         """Several kinds of work in one sentence, then everything back with one button."""
-        self.say("8. One sentence, many steps: a folder, a drawing, my wallpaper, Wikipedia and a text. The other agent tidies my downloads.")
+        self.say("9. One sentence, many steps: a folder, a drawing, my wallpaper, Wikipedia and a text. The other agent tidies my downloads.")
         desktop, downloads = Path.home() / "Desktop", Path.home() / "Downloads"
         for folder in (desktop, downloads):
             folder.mkdir(exist_ok=True)
@@ -516,7 +542,7 @@ class Demo:
 
     def history(self) -> None:
         self.go("History")
-        self.say("9. Every task is recorded with its real steps, results, time and tokens.", 3)
+        self.say("10. Every task is recorded with its real steps, results, time and tokens.", 3)
         self.page.locator("tbody button").last.click()
         time.sleep(5)
         self.page.get_by_role("dialog").get_by_label("Close").click()
@@ -595,7 +621,7 @@ def main() -> None:
             # Only from here on, so that it cannot move the app itself while its title is still loading.
             threading.Thread(target=arrange_windows, args=(stop,), daemon=True).start()
             threading.Thread(target=watch_the_pc, args=(stop,), daemon=True).start()
-            for scene in (demo.agents, demo.parallel, demo.pause_and_background, demo.clash, demo.approval, demo.chat, demo.control, demo.big_task, demo.history):
+            for scene in (demo.agents, demo.parallel, demo.pause_and_background, demo.clash, demo.approval, demo.chat, demo.control, demo.browser, demo.big_task, demo.history):
                 try:
                     reset()
                     scene()

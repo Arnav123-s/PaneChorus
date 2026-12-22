@@ -25,6 +25,8 @@ from pathlib import Path
 
 from playwright.sync_api import Page, expect, sync_playwright
 
+import kiteshop
+
 sys.stdout.reconfigure(encoding="utf-8")  # texts from the web can contain any letter
 PORT = 4782
 TOKEN = "demo-" + os.urandom(12).hex()
@@ -111,9 +113,9 @@ def arrange_windows(stop: threading.Event) -> None:
     """Move each newly opened window to a free place on the right of the app."""
     seen, slot = set(), 0
     while not stop.is_set():
-        for kind, size in ("mousepad", (740, 400)), ("gnome-calculator", (400, 420)):
+        for kind, size in ("mousepad", (740, 400)), ("gnome-calculator", (400, 420)), ("chrom", (740, 440)):
             for window in xdo("search", "--onlyvisible", "--class", kind).split():
-                if window not in seen:
+                if window not in seen and (kind != "chrom" or "Kite Shop" in xdo("getwindowname", window)):  # a browser that still opens goes back to its own place
                     seen.add(window)
                     xdo("windowsize", window, *size, "windowmove", window, 1150, 20 + 450 * (slot % 2))
                     slot += 1
@@ -456,9 +458,33 @@ class Demo:
         xdo("windowmap", window, "windowactivate", window)
         time.sleep(4)
 
+    def browser(self) -> None:
+        """Two small models on a website, each in a browser window of its own, while I type."""
+        self.say("7. On the web: one agent searches a shop, opens the second result and writes down its price. The other one reads the help page.")
+        shop = kiteshop.start()
+        me = Me(self.out)
+        try:
+            self.give("Qwen", f"Open {shop} and search for kites, then open the second result and write its name and price in Notepad")
+            self.give("Llama", f"Open {shop}/help and tell me how long I can send things back")
+            me.start()
+            done = finished(2, 300)
+            wait_for(lambda: len(me.typed) > 100, 20)
+            kept, detail = me.finish()
+        finally:
+            me.close()
+        found = list(texts().values())
+        good = all(t["status"] == "completed" for t in done) and any("falcon" in t.lower() and "42" in t for t in found)
+        report("An agent searches a website, opens a result and writes down what it says", good, f"{story(done[:1])}\nThe editors contain: {found}")
+        report("An agent finds an answer further down a page", "45" in done[-1]["summary"], story(done[1:]))
+        report("I keep typing while both use browsers", kept, detail)
+        self.say("Both did it in their own browser windows, and every letter I typed stayed in mine.", 5)
+        for window in xdo("search", "--onlyvisible", "--class", "chrom").split():
+            if not xdo("getwindowname", window).startswith("PaneChorus"):
+                xdo("windowclose", window)
+
     def big_task(self) -> None:
         """Several kinds of work in one sentence, then everything back with one button."""
-        self.say("7. One sentence, many steps: a folder, a drawing, my wallpaper, Wikipedia and a text. The other agent tidies my downloads.")
+        self.say("8. One sentence, many steps: a folder, a drawing, my wallpaper, Wikipedia and a text. The other agent tidies my downloads.")
         desktop, downloads = Path.home() / "Desktop", Path.home() / "Downloads"
         for folder in (desktop, downloads):
             folder.mkdir(exist_ok=True)
@@ -549,7 +575,7 @@ def main() -> None:
             page.get_by_label("Task").wait_for(timeout=30_000)
             threading.Thread(target=arrange_windows, args=(stop,), daemon=True).start()
             demo = Demo(page, out)
-            for scene in (demo.parallel, demo.pointers, demo.together, demo.permission, demo.ranks, demo.background, demo.big_task):
+            for scene in (demo.parallel, demo.pointers, demo.together, demo.permission, demo.ranks, demo.background, demo.browser, demo.big_task):
                 if options.only and scene.__name__ not in options.only.split(","):
                     continue
                 try:

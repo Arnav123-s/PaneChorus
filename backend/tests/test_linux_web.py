@@ -173,6 +173,31 @@ def test_the_address_bar_is_not_a_field_for_agents(desktop, chrome, shop):
             desktop.open_url(address, frozenset(), window.handle)
 
 
+def test_typing_leaves_the_keyboard_map_alone(desktop, user):
+    """Each change of it keeps the window manager busy, so that it answers seconds late."""
+    from Xlib import X, display
+
+    letter, path = user
+    screen, other = _Screen(), display.Display()
+    screen.activate(letter.handle)
+    assert wait_for(lambda: screen.front() == letter.handle)
+
+    def changes(text):
+        other.sync()
+        while other.pending_events():
+            other.next_event()
+        for char in text:
+            screen.type(char)
+        time.sleep(0.3)
+        other.sync()
+        return sum(other.next_event().type == X.MappingNotify for _ in range(other.pending_events()))
+
+    changes("My ")  # the first key says once that this keyboard is in use now
+    assert changes("own words") == 0
+    assert changes("\u0416") == 2  # a letter that this keyboard does not have: borrowed and given back
+    assert wait_for(lambda: path.read_text() == "My own words\u0416")
+
+
 def test_bringing_a_browser_back_costs_the_user_no_letter(desktop, user, chrome, shop):
     letter, path = user
     window, screen = desktop.open_url(shop), _Screen()

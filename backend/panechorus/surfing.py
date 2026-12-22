@@ -47,6 +47,8 @@ _SEVERAL = re.compile(r"\b(?:compare|comparison|both|all|each|two|three|four|the
 _CLICKABLE = {"Hyperlink", "Button", "TabItem", "CheckBox", "RadioButton", "MenuItem", "ListItem"}
 _FIELDS = {"Edit", "ComboBox", "Document"}
 _COMMON = set("the a an of on in at to for and or is are it its this that with from by me tell show find write what which who how when where does do please page site notepad short one two sentence".split())
+_NO_ANSWER = re.compile(r"\b(?:(?:does|do|did|is|are|was) ?(?:not|n[o']t)|doesn['’]t|no information|cannot find|not (?:listed|mentioned|given|found|there|on (?:this|the) page))\b", re.I)
+_NOTHING = "none of these"
 MOST_LINKS, MOST_TEXT, MOST_SCREENS = 40, 2500, 5
 
 ANSWER_SYSTEM = (
@@ -84,6 +86,15 @@ def shorter(text: str, about: str, most: int = MOST_TEXT) -> str:
     return "\n".join(lines[at] for at in sorted(kept))
 
 
+def to_the_point(text: str, about: str) -> str:
+    """Only the lines around the words that the question has and hardly any other line. In a list of prices, a small model takes the first one."""
+    lines = text.split("\n")
+    where = [[at for at, line in enumerate(lines[1:], 1) if re.search(rf"\b{re.escape(w)}", line, re.I)] for w in set(re.findall(r"\w{3,}", about.lower())) - _COMMON]
+    near = {at + step for places in where if 1 <= len(places) <= 2 for at in places for step in (0, 1, 2)}
+    kept = [lines[at] for at in sorted(near) if at < len(lines)]
+    return "\n".join([lines[0], *kept]) if kept and len(kept) < len(lines) / 2 else ""
+
+
 def facts_for(task: Any, part: str) -> str:
     """What was read for this part: the last page, or all of them if it is about several."""
     if not task.facts:
@@ -94,9 +105,22 @@ def facts_for(task: Any, part: str) -> str:
 
 def note(task: Any) -> None:
     """Remember what the page says before the agent leaves it."""
-    text = as_text(task)
-    head = text.split("\n")[0]
-    task.facts[:] = [f for f in task.facts if f.split("\n")[0] != head] + [text]
+    head, *lines = as_text(task).split("\n")
+    seen = next((f.split("\n")[1:] for f in task.facts if f.split("\n")[0] == head), [])  # the part of the page above this one
+    task.facts[:] = [f for f in task.facts if f.split("\n")[0] != head] + ["\n".join([head, *dict.fromkeys([*seen, *lines])][:600])]
+
+
+def _subject(question: str) -> list[str]:
+    """The words that say what a question is about, without their endings."""
+    question = re.sub(r"\b(?:how (?:much|many|long|far|old|big|tall|heavy)|thing|things|something|anything|there|have|about|can|you)\b", " ", _SITE_IN.sub(" ", question), flags=re.I)
+    return [w[:-1] if len(w) > 4 and w.endswith("s") else w for w in re.findall(r"\w{4,}", question.lower()) if w not in _COMMON]
+
+
+def believable(said: str, facts: str, question: str) -> bool:
+    """Small models sometimes make up a number, or say in their answer that there is none."""
+    known = {n.replace(",", "") for n in re.findall(r"\d[\d.,]*\d|\d", f"{facts} {question}")}
+    numbers = {n.replace(",", "") for n in re.findall(r"\d[\d.,]*\d|\d", said)}
+    return bool(said) and numbers <= known and not (_NO_ANSWER.search(said) and not _NO_ANSWER.search(facts))
 
 
 def _site(given: str) -> str:
@@ -149,6 +173,32 @@ def results(elements: list[Element], words: str = "") -> list[Element]:
     return max(groups, key=worth, default=[])
 
 
+def _nth_result(task: Any, place: int) -> Step | None:
+    """Open the result at that place, -1 for the last one. Counts on while it scrolls, because a small window does not show them all."""
+    if place < -1:
+        return None
+    found, page = results(task.snapshot.elements, task.searched), task.snapshot
+    listed = task.listed.setdefault(page.window.title, [])
+    if not page.above:
+        listed.clear()  # the first one is here, so the count starts here
+    if len(found) > 1 or found and (not page.below or _named_after(found[0], task.searched)):  # one link alone may be part of a menu
+        listed += [e.name for e in found if e.name not in listed]
+    if place < len(listed) and not (place == -1 and page.below):
+        name = listed[place] if listed else ""
+        if link := next((e for e in found if e.name == name), None):
+            return {"action": "click", "element": link.index}, True
+        way = "up"  # it was seen, and is above this part of the page
+    else:
+        way = "down"
+    if len(_done(task, "scroll")) >= MOST_SCREENS or not (page.above if way == "up" else page.below):
+        return None
+    return {"action": "scroll", "target": way}, False
+
+
+def _named_after(link: Element, words: str) -> bool:
+    return any(w.rstrip("s") in link.name.lower() for w in re.findall(r"\w{3,}", words.lower()) if w not in _COMMON)
+
+
 def _plain(name: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", "" if len(name) < 40 else " ", name.lower()).split())
 
@@ -198,19 +248,26 @@ async def _ask(engine: Any, task: Any, system: str, question: str, schema: dict)
 
 async def answer(engine: Any, task: Any, question: str) -> str:
     """The answer, if the page or the pages before it say it."""
-    facts = facts_for(task, question)
-    said = await _ask(engine, task, ANSWER_SYSTEM, f"<page>\n{facts}\n</page>\n\n{question}", ANSWER_SCHEMA)
-    return str(said.get("answer") or "").strip() if said.get("on_page") else ""
+    several = len(task.facts) > 1 and _SEVERAL.search(question)
+    for facts in (to_the_point(task.facts[-1], question) if task.facts and not several else "", facts_for(task, question)):
+        if facts:
+            said = await _ask(engine, task, ANSWER_SYSTEM, f"<page>\n{facts}\n</page>\n\n{question}", ANSWER_SCHEMA)
+            words = str(said.get("answer") or "").strip()
+            if said.get("on_page") and believable(words, facts, question):
+                return words
+    return ""
 
 
-async def choose(engine: Any, task: Any, part: str, links: list[Element]) -> Element | None:
+async def choose(engine: Any, task: Any, part: str, links: list[Element], leads: bool = False) -> Element | None:
+    """The link that is meant. With ``leads``, the one that most likely leads to an answer, if any does."""
     named = {" ".join(e.name.split())[:120]: e for e in reversed(links[:MOST_LINKS])}
     names = list(named)[::-1]
     if not names:
         return None
     page = shorter(as_text(task), part, 1800)
-    said = await _ask(engine, task, CHOOSE_SYSTEM, f"<page>\n{page}\n</page>\n\nThe links: {'; '.join(names)}\n\nWhich link is meant by this: {part}",
-                      {"type": "object", "properties": {"link": {"type": "string", "enum": names}}, "required": ["link"], "additionalProperties": False})
+    said = await _ask(engine, task, CHOOSE_SYSTEM, f"<page>\n{page}\n</page>\n\nThe links: {'; '.join(names)}\n\n"
+                      + (f"The answer to this is not on this page: {part}\nWhich link most likely leads to it? If none does: {_NOTHING}" if leads else f"Which link is meant by this: {part}"),
+                      {"type": "object", "properties": {"link": {"type": "string", "enum": [*names, _NOTHING] if leads else names}}, "required": ["link"], "additionalProperties": False})
     return named.get(said.get("link"))
 
 
@@ -227,18 +284,28 @@ def _search(task: Any, words: str) -> Step | None:
 
 
 async def _answered(engine: Any, task: Any, part: str) -> Step | None:
-    """Look on this page, further down, and then with the search of the site."""
+    """Look on this page, further down, then with the search of the site, and then where a link leads."""
     note(task)
-    if said := await answer(engine, task, part):
-        task.facts.append(f"{part}: {said}")
-        return {"action": "finish", "text": said}, True
-    if task.snapshot.below and len(_done(task, "scroll")) < MOST_SCREENS:
+    seen, clicks = as_text(task).lower(), len(_done(task, "click"))
+    more = task.snapshot.below and len(_done(task, "scroll")) < MOST_SCREENS * (clicks + 1)
+    field = None if task.searched else search_field(task.snapshot.elements)
+    mentioned = any(w in seen for w in _subject(part))
+    # A small model answers anything about any page. So it is only asked where the page says something about it, or at the end of it.
+    if mentioned or not more and not (field and _SITE_IN.search(part)):
+        if said := await answer(engine, task, part):
+            task.facts.append(f"{part}: {said}")
+            return {"action": "finish", "text": said}, True
+    if more:
         return {"action": "scroll", "target": "down"}, False
-    if not task.searched and search_field(task.snapshot.elements):
+    if field:
         said = await _ask(engine, task, WORDS_SYSTEM, f"Looked for: {_SITE_IN.sub('', part)}", WORDS_SCHEMA)
         if words := str(said.get("words") or "").strip():
             return _search(task, words)
-    return None
+    if clicks < 2:
+        links = [e for e in task.snapshot.elements if e.enabled and e.type == "Hyperlink" and len(e.name) > 2 and all(e.name not in s["title"] for s in _done(task, "click"))]
+        if links and (link := await choose(engine, task, part, links, leads=True)):
+            return {"action": "click", "element": link.index}, False
+    return {"action": "fail", "text": "I could not find that on the page."}, True
 
 
 async def next_step(engine: Any, task: Any) -> Step | None:
@@ -261,12 +328,9 @@ async def next_step(engine: Any, task: Any) -> Step | None:
 
     seen = task.snapshot.elements
     if match := _NTH.fullmatch(part):
-        found = results(seen, task.searched)
         nth = match["nth"].lower()
         place = -1 if nth == "last" else int(match["number"]) - 1 if match["number"] else 0 if nth == "top" else _PLACES.index(nth)
-        if place == -1 and task.snapshot.below or not -1 <= place < len(found):
-            return None
-        return {"action": "click", "element": found[place].index}, True
+        return _nth_result(task, place)
     if match := _SCROLL.fullmatch(part):
         to = (match["to"] or "").strip("'\"“”")
         end = {"top": "top", "start": "top", "beginning": "top", "bottom": "bottom", "end": "bottom"}.get(to.lower(), "")

@@ -428,6 +428,7 @@ class _Screen:
         table = self.display.get_keyboard_mapping(first, last - first + 1)
         spare = next((first + i for i, row in reversed(list(enumerate(table))) if not any(row)), 0)
         shift = self.display.keysym_to_keycode(self.XK.string_to_keysym("Shift_L"))
+        borrowed = False  # every change makes the window manager and all applications read the whole keyboard again
         try:
             for char in text.replace("\r\n", "\n"):
                 sym = {"\n": 0xFF0D, "\t": 0xFF09}.get(char) or (ord(char) if ord(char) < 256 else 0x01000000 | ord(char))
@@ -435,6 +436,7 @@ class _Screen:
                 if not code:
                     if not spare:
                         raise DesktopError(f"The keyboard cannot type {char!r}.")
+                    borrowed = True
                     self.display.change_keyboard_mapping(spare, [(sym, sym)])
                     self.display.sync()
                     time.sleep(0.02)  # applications read the new key first
@@ -449,7 +451,7 @@ class _Screen:
                 self.display.sync()
                 time.sleep(0.005)
         finally:
-            if spare:
+            if borrowed:
                 self.display.change_keyboard_mapping(spare, [(0, 0)])
                 self.display.sync()
 
