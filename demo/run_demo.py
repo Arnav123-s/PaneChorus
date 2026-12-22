@@ -544,7 +544,7 @@ def main() -> None:
                 args=[f"--app={BASE}/#token={TOKEN}", f"--window-position={UI[0]},{UI[1]}", f"--window-size={UI[2]},{UI[3]}", "--no-first-run"],
             )
             page = wait_for(lambda: next((p for p in browser.pages if str(PORT) in p.url), None), 20) or browser.pages[0]
-            page.set_default_timeout(15_000)
+            page.set_default_timeout(45_000)  # this small PC can stand still for a while, see watch_the_pc
             demo = Demo(page, caption, out)
             page.get_by_label("Task").wait_for(timeout=30_000)
             for handle, title, kind in top_windows():

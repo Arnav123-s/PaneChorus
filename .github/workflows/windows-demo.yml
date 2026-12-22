@@ -51,7 +51,8 @@ jobs:
           curl.exe -fsSL --retry 3 -o ollama.zip https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip
           7z x ollama.zip -oollama -y -xr!cuda* -xr!rocm* | Out-Null
           Remove-Item ollama.zip
-          Start-Process ollama\ollama.exe serve -WindowStyle Hidden
+          $server = Start-Process ollama\ollama.exe serve -WindowStyle Hidden -PassThru
+          $server.PriorityClass = 'BelowNormal' # two models on four cores must not freeze the desktop
           Start-Sleep 5
           ollama\ollama.exe pull qwen2.5:3b
           ollama\ollama.exe pull llama3.2:3b
