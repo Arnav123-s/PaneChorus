@@ -1422,14 +1422,20 @@ class LinuxDesktop(Commands):
 
     def _type_there(self, handle: int, ref: Ref, wanted: str) -> bool:
         """Into a field of a web page, with keys that only this window gets."""
-        with self._told_it_has_focus(handle):
-            self._bus.call(ref, A11Y + "Component", "GrabFocus")
-            time.sleep(0.1)
-            if FOCUSED not in self._bus.states(ref):
-                return False
-            self._screen.keys(["Control_L", "a"], handle)
-            self._screen.type(wanted, handle) if wanted else self._screen.keys(["Delete"], handle)
-            return self._holds(ref, wanted)
+        for _ in range(3):  # a busy browser can hear late that it is not the active window, and drops the keys then
+            with self._told_it_has_focus(handle):
+                self._bus.call(ref, A11Y + "Component", "GrabFocus")
+                deadline = time.monotonic() + 1
+                time.sleep(0.1)
+                while FOCUSED not in self._bus.states(ref) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                if FOCUSED not in self._bus.states(ref):
+                    continue
+                self._screen.keys(["Control_L", "a"], handle)
+                self._screen.type(wanted, handle) if wanted else self._screen.keys(["Delete"], handle)
+                if self._holds(ref, wanted):
+                    return True
+        return False
 
     def _holds(self, ref: Ref, wanted: str) -> bool:
         for _ in range(10):

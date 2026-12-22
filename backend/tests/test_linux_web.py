@@ -144,6 +144,30 @@ def test_an_agent_uses_a_website_while_the_user_types(desktop, user, chrome, sho
         assert screen.stack()[-1] == window.handle or place == "covered"
 
 
+@pytest.mark.parametrize("moment", ["before", "between"])
+def test_a_browser_that_loses_the_focus_meanwhile_gets_the_text_again(desktop, user, chrome, shop, moment, monkeypatch):
+    """The news that it is not the active window can reach a busy browser late, while an agent writes."""
+    letter, _ = user
+    window = desktop.open_url(shop)
+    field = find(desktop, window, "Edit", "Search")
+    screen, late = desktop._screen, [1]
+    screen.activate(letter.handle)
+    assert wait_for(lambda: screen.front() == letter.handle)
+    real = screen.keys if moment == "before" else screen.type
+
+    def busy(what, handle=None):
+        if late and handle:
+            late.pop()
+            screen.tell_focus(handle, False)
+            time.sleep(0.05)
+        real(what, handle)
+
+    monkeypatch.setattr(screen, "keys" if moment == "before" else "type", busy)
+    desktop.write_text("t", field, "red kite")
+    assert not late and next(e.value for e in desktop.snapshot(window.handle, "t").elements if e.name == "Search") == "red kite"
+    assert screen.front() == letter.handle
+
+
 def test_the_user_types_in_the_same_browser(desktop, chrome, shop):
     """Both windows belong to one browser, which has only one idea of who has the keyboard."""
     mine, agents = desktop.open_url(shop), desktop.open_url(shop)
