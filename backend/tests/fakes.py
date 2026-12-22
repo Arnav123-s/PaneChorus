@@ -103,11 +103,13 @@ class FakeOverlay:
     def __init__(self) -> None:
         self.pointers: dict[str, tuple] = {}
         self.shown: list[tuple[str, str]] = []  # what the pointers did, and the word they carried
+        self.labels: list[str] = []
         self.card, self.answer = None, None
 
     def show(self, agent_id, *rest):
         self.pointers[agent_id] = rest
         self.shown.append(rest[7:])
+        self.labels.append(rest[0])
         return 0.0
 
     def hide(self, agent_id, cheer=False):

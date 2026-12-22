@@ -834,6 +834,48 @@ async def test_an_agent_chooses_its_own_name_and_pet(make_engine):
         await engine.introduce("nobody")
 
 
+async def test_everybody_picks_a_name_and_none_is_used_twice(make_engine, until):
+    engine = make_engine(
+        agent_gemini=[{"name": "Pixel", "others": ["Nova", "Juno"], "pet": "frog"}],
+        agent_claude=[{"name": "pixel", "others": ["You", "Nova", "Milo", "Fern"], "pet": "dog"}],
+    )
+    for agent in engine.store.agents:
+        agent["lastStatus"] = "ready" if agent["id"] in ("agent-gemini", "agent-claude", "agent-ollama") else "unknown"
+    engine.store.agent("agent-ollama")["namedBy"] = "you"
+    assert await engine.introduce_all() == 2
+    gemini, claude = engine.store.agent("agent-gemini"), engine.store.agent("agent-claude")
+    names = [gemini["name"], *gemini["nicknames"], claude["name"], *claude["nicknames"]]
+    assert sorted(names) == ["Fern", "Juno", "Milo", "Nova", "Pixel"] and engine.store.agent("agent-ollama")["name"] == "Local Ollama"
+    assert await engine.introduce_all() == 0  # they keep them
+    # Working on several things at once, it has another name for each. When these run out, a number.
+    engine.ask.answers["agent-gemini"] = [step("wait")] * 40
+    tasks = [engine.start_task("agent-gemini", f"Task {n}") for n in range(4)]
+    seen = [t.name for t in tasks]
+    assert seen[:1 + len(gemini["nicknames"])] == [gemini["name"], *gemini["nicknames"]] and len(set(seen)) == 4
+    engine.stop_all()
+    await until(lambda: not engine.running())
+
+
+async def test_the_pointer_and_the_history_say_which_model_it_was(make_engine, until):
+    engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("finish", text="Done.")] * 2)
+    answer = engine.ask
+
+    async def named(*question):
+        reply = await answer(*question)
+        reply.model = "tiny-model:latest"
+        return reply
+
+    engine.ask = named
+    task = engine.start_task("agent-ollama", "Open Notepad")
+    await until(done(task))
+    assert engine.store.data["sessions"][0]["model"] == "tiny-model:latest"
+    assert any("· tiny-model" in label for label in engine.overlay.labels)
+    engine.store.data["settings"]["showModels"] = False
+    engine.overlay.labels.clear()
+    await until(done(engine.start_task("agent-ollama", "Open Notepad")))
+    assert engine.overlay.labels and not any("tiny-model" in label for label in engine.overlay.labels)
+
+
 INSTALL = step("run_command", "Set-Volume -NewFileSystemLabel X")  # not on the read-only list, so somebody has to allow it
 
 
@@ -907,10 +949,10 @@ async def test_a_head_agent_can_propose_work_for_another_in_a_chat(make_engine, 
     ("Open the text editor and write hello", "MenuItem 'File > Open\u2026'", True),
     ("Open notes.txt in Notepad and write hello", "MenuItem 'File > Open...'", False),
     ("Write hello and print it", "MenuItem 'File > Print...'", False),
-    ("Open Notepad and write hello", "MenuItem 'Edit > Undo'", False),
+    ("Switch to the window with shared-notes in its title, then write: Hello", "MenuItem 'File > Open Recent > Clear History'", True),
     ("Change the font", "MenuItem 'View > Select Font...'", False),
 ])
-def test_a_small_model_that_should_write_is_not_offered_a_dialog(make_engine, text, label, detour):
+def test_a_small_model_that_should_write_does_not_wander_into_menus(make_engine, text, label, detour):
     engine = make_engine(agent_ollama=[])
     task = type("T", (), {"text": text, "last_text": ""})()
     assert engine._detour(task, label) is detour

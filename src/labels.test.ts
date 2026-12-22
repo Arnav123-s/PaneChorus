@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completeMention, DEFAULT_PERMISSIONS, filterAgents, filterSessions, handleOf, mentionMatches, moodOf, plainStep, plainSummary, teamsOf } from './labels.ts';
+import { completeMention, DEFAULT_PERMISSIONS, filterAgents, filterSessions, handleOf, mentionMatches, moodOf, plainStep, plainSummary, teamsOf, originOf } from './labels.ts';
 import type { AgentProfile, AgentTask, SessionRecord } from './types.ts';
 
 const agent = (values: Partial<AgentProfile>): AgentProfile => ({
@@ -64,4 +64,10 @@ test('a shared goal stays together until its last part is done', () => {
   const part = (id: string, team: string, status: AgentTask['status']) => ({ id, team, goal: 'Plan a party', status }) as AgentTask;
   const teams = teamsOf([part('1', 't1', 'completed'), part('2', '', 'acting'), part('3', 't1', 'acting'), part('4', 't2', 'completed')]);
   assert.deepEqual(teams.map((t) => [t.goal, t.parts.map((p) => p.id)]), [['Plan a party', ['1', '3']]]);
+});
+
+test('says which model works, and on whose account', () => {
+  assert.equal(originOf({ provider: 'claude_cli', model: 'default', lastModel: 'claude-opus-5-6[1m]', paidBy: 'Claude Max plan' }), 'claude-opus-5-6 · Claude Max plan');
+  assert.equal(originOf({ provider: 'codex_cli', model: 'default' }), 'Codex CLI');
+  assert.equal(originOf({ provider: 'openai_compatible', model: 'qwen2.5:7b', paidBy: 'on this computer' }), 'qwen2.5:7b · on this computer');
 });

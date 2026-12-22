@@ -340,6 +340,11 @@ async def save_agent(request):
     for other in engine.store.agents:
         if other is not agent and re.sub(r"[^a-z0-9]+", "", other["shortTag"].lower()) == tag:
             raise EngineError(f"Another agent already uses the name tag '{clean['shortTag']}'.")
+    names = {n.lower() for other in engine.store.agents if other is not agent for n in (other["name"], *other.get("nicknames", []))}
+    if clean["name"].lower() in names and agent:
+        raise EngineError(f"Another agent is already called '{clean['name']}'.")
+    wish = clean["name"][:44]
+    clean["name"] = next(n for n in (clean["name"], *(f"{wish} {i}" for i in range(2, 1000))) if n.lower() not in names)
     if agent and any(t.agent["id"] == agent["id"] for t in engine.running()):
         raise EngineError("Stop this agent before changing it.")
     connection = ("provider", "model", "endpoint", "envVarName")
@@ -351,8 +356,12 @@ async def save_agent(request):
         changed = any(agent.get(k) != clean[k] for k in connection)
         if (agent["provider"], agent["endpoint"]) != (clean["provider"], clean["endpoint"]):
             secrets_store.set_key(agent["id"], "")  # never send a saved key to a different service
+    if agent.get("name") != clean["name"]:
+        agent["namedBy"] = "you"
     agent.update(clean)
     if changed:
+        agent.pop("lastModel", None)
+        agent.pop("paidBy", None)
         agent.update(lastStatus="unknown", lastMessage="Not tested yet.", lastCheckedAt=None)
     engine.store.save()
     engine.on_change()
@@ -428,6 +437,11 @@ async def sign_in(request):
 async def introduce_agent(request):
     await request.app[ENGINE].introduce(request.match_info["id"])
     return ok()
+
+
+@routes.post("/api/agents/introduce")
+async def introduce_agents(request):
+    return web.json_response({"named": await request.app[ENGINE].introduce_all()})
 
 
 @routes.put("/api/agents/{id}/key")

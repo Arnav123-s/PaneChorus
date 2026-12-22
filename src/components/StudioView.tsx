@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { fetchScreen, send, type Run } from '../api';
-import { doingNow, isActive, MODE_LABELS, moodOf, plainStep, plainSummary, PROVIDER_LABELS, RANK_LABELS, TASK_STATUS, teamsOf } from '../labels';
+import { doingNow, isActive, MODE_LABELS, moodOf, plainStep, plainSummary, originOf, RANK_LABELS, TASK_STATUS, teamsOf } from '../labels';
 import type { AgentProfile, AgentTask, DesktopMode, StudioState } from '../types';
 import { Buddy, Team } from './Buddy';
 import { Meadow } from './Meadow';
@@ -304,7 +304,7 @@ function TeamMember({ agent, task, run }: { agent: AgentProfile; task?: AgentTas
       <Buddy agentId={agent.id} color={agent.cursorColor} size={52} mood={moodOf(task, agent)} name={agent.name} />
       <div className="min-w-0 flex-1">
         <p className="font-semibold truncate">{agent.name}{agent.rank && agent.rank !== 'helper' && <RankTag rank={agent.rank} />}</p>
-        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{PROVIDER_LABELS[agent.provider]}{agent.model !== 'default' && ` · ${agent.model}`}</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{originOf(agent)}</p>
         <p className="text-sm text-slate-600 dark:text-slate-300 line-clamp-2">{task ? doingNow(task) : paused ? 'Taking a nap' : 'Ready when you are'}</p>
         {partners.length > 0 && <p className="text-xs text-slate-500 dark:text-slate-400 truncate">with {partners.join(', ')}</p>}
         {(working || paused) && (
@@ -348,6 +348,7 @@ function TaskCard({ task }: { task: AgentTask }) {
   const [details, setDetails] = useState(false);
   const status = TASK_STATUS[task.status];
   const active = isActive(task);
+  const agent = useContext(Team).agents.find((a) => a.id === task.agentId);
   return (
     <Card className="pop-in">
       <div className="flex items-start gap-3">
@@ -357,6 +358,7 @@ function TaskCard({ task }: { task: AgentTask }) {
             <span className="font-semibold">{task.agentName}</span>
             <span className={`ml-2 font-medium ${status.tone}`}>{status.label}</span>
           </p>
+          {agent && <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{originOf(agent)}</p>}
           <p className="mt-0.5 text-base break-words">{task.task}</p>
         </div>
       </div>

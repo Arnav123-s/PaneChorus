@@ -1,7 +1,7 @@
 import { Check, Copy, MousePointer2, MousePointerBan, Pause, Pencil, PawPrint, Play, PlugZap, Plus, Trash2, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { send, type Run } from '../api';
-import { AGENT_STATUS, CURSOR_PALETTE, DEFAULT_PERMISSIONS, filterAgents, isActive, moodOf, PROVIDER_LABELS, RANK_LABELS } from '../labels';
+import { AGENT_STATUS, CURSOR_PALETTE, DEFAULT_PERMISSIONS, filterAgents, isActive, moodOf, originOf, PROVIDER_LABELS, RANK_LABELS } from '../labels';
 import type { AgentPermissions, AgentProfile, AgentProvider, Rank, RoutingConfig, StudioState } from '../types';
 import { Buddy, CursorPicker, PetPicker } from './Buddy';
 import { Setup } from './Setup';
@@ -17,6 +17,8 @@ const PRESETS: Record<AgentProvider, Partial<Draft>> = {
   claude_cli: { model: 'default', endpoint: '', envVarName: '', supportsVision: false },
   gemini_cli: { model: 'default', endpoint: '', envVarName: '', supportsVision: false },
   copilot_cli: { model: 'default', endpoint: '', envVarName: '', supportsVision: false },
+  opencode_cli: { model: 'default', endpoint: '', envVarName: '', supportsVision: false },
+  hermes_cli: { model: 'default', endpoint: '', envVarName: '', supportsVision: false },
 };
 
 /** Services that speak the OpenAI format: name, address, usual key variable. */
@@ -61,6 +63,7 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
   const [deleting, setDeleting] = useState('');
   const [connecting, setConnecting] = useState(false);
   const visible = filterAgents(state.agents, kind, query);
+  const unnamed = state.agents.filter((a) => a.lastStatus === 'ready' && !a.namedBy).length;
 
   const test = async (id: string) => {
     setTesting(id);
@@ -74,6 +77,19 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
         <Segmented label="Type" value={kind} onChange={setKind} options={[['all', 'All'], ['key', 'Models and keys'], ['cli', 'My accounts']]} />
         <div className="flex gap-2">
           <input type="search" aria-label="Search agents" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" className={INPUT} />
+          {unnamed > 0 && (
+            <Button
+              disabled={choosing !== ''}
+              title="Each agent that is ready and has no name of its own yet is asked one short question."
+              onClick={async () => {
+                setChoosing('all');
+                await run(send('POST', '/agents/introduce'));
+                setChoosing('');
+              }}
+            >
+              <PawPrint className="h-4 w-4" /> {choosing === 'all' ? 'They are choosing…' : 'Let them pick names'}
+            </Button>
+          )}
           <Button onClick={() => setDraft(EMPTY)}>
             <Plus className="h-4 w-4" /> Add by hand
           </Button>
@@ -98,7 +114,8 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
                     {agent.isDefault && <span className="ml-2 text-sm font-normal text-brand dark:text-brand-soft">Usually works for you</span>}
                   </p>
                   <p className="text-slate-500 dark:text-slate-400 truncate">{PROVIDER_LABELS[agent.provider]}</p>
-                  <p className="font-mono text-xs text-slate-500 dark:text-slate-400 truncate">{agent.model}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{originOf(agent)}</p>
+                  {agent.nicknames?.length ? <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Also as {agent.nicknames.join(', ')}</p> : null}
                 </div>
               </div>
               <div className="flex-1 min-w-0">

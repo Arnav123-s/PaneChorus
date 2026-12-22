@@ -13,6 +13,8 @@ const ACCOUNTS: { provider: AgentProvider; name: string; tag: string; plan: stri
   { provider: 'codex_cli', name: 'ChatGPT', tag: 'Codex', plan: 'through Codex', color: '#2F7F73', install: 'npm install -g @openai/codex', signIn: 'codex login', app: 'Codex' },
   { provider: 'gemini_cli', name: 'Gemini', tag: 'GeminiCLI', plan: 'with your Google account', color: '#3B6EA5', install: 'npm install -g @google/gemini-cli', signIn: 'gemini', then: 'Choose “Sign in with Google”.' },
   { provider: 'copilot_cli', name: 'Copilot', tag: 'Copilot', plan: 'with your GitHub account', color: '#7256A8', install: 'npm install -g @github/copilot', signIn: 'copilot login' },
+  { provider: 'opencode_cli', name: 'OpenCode', tag: 'OpenCode', plan: 'with any service you connected to it', color: '#5A5048', install: 'npm install -g opencode-ai', signIn: 'opencode auth login' },
+  { provider: 'hermes_cli', name: 'Hermes', tag: 'Hermes', plan: 'with the model you chose in it', color: '#8A5A00', install: 'pip install hermes-agent', signIn: 'hermes model', then: 'Choose a service and a model.' },
 ];
 const KEYS: { provider: AgentProvider; name: string; color: string; model: string; endpoint: string; envVarName: string; vision: boolean; where: string }[] = [
   { provider: 'anthropic', name: 'Claude', color: '#B4532A', model: 'claude-opus-5-6', endpoint: '', envVarName: 'ANTHROPIC_API_KEY', vision: true, where: 'platform.claude.com' },
@@ -62,7 +64,7 @@ export function Setup({ state, run, onMore }: { state: StudioState; run: Run; on
 
       {!way && (
         <div className="mt-6 grid md:grid-cols-3 gap-4">
-          <Choice icon={<CreditCard />} title="An account I already have" text="Claude, ChatGPT, Gemini or Copilot. Uses the plan you already pay for." onClick={() => setWay('account')} />
+          <Choice icon={<CreditCard />} title="An account I already have" text="Claude, ChatGPT, Gemini, Copilot, OpenCode or Hermes. Uses the plan you already pay for." onClick={() => setWay('account')} />
           <Choice icon={<HardDrive />} title="Free, on this computer" text="Private, and works without internet. Best with a newer computer." onClick={() => setWay('free')} />
           <Choice icon={<KeyRound />} title="An API key" text="For people who have a key. You pay the provider for what you use." onClick={() => setWay('key')} />
         </div>

@@ -1,9 +1,10 @@
-"""Do the newest Claude Code, Codex, Gemini and Copilot CLIs still work here, and do they only do what the user allows?
+"""Do the newest Claude Code, Codex, Gemini, Copilot, OpenCode and Hermes CLIs still work here, and do they only do what the user allows?
 
 Uses the real programs, and the connections with an API key too, but no account: a stand-in on this computer answers in place of the paid services. It says what
 a model could say in the worst case: first it calls the CLI's own shell, then it asks PaneChorus to run a command.
 
-    npm install --prefix DIR @anthropic-ai/claude-code@latest @openai/codex@latest @google/gemini-cli@latest @github/copilot@latest
+    npm install --prefix DIR @anthropic-ai/claude-code@latest @openai/codex@latest @google/gemini-cli@latest @github/copilot@latest opencode-ai@latest
+    python -m venv DIR/hermes, and install hermes-agent with its pip
     python demo/cli_check.py DIR
 """
 
@@ -22,7 +23,9 @@ from aiohttp import web
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend" / "tests")]
-CLIS = {"claude_cli": "Claude Code", "codex_cli": "Codex", "gemini_cli": "Gemini", "copilot_cli": "Copilot"}
+CLIS = {"claude_cli": "Claude Code", "codex_cli": "Codex", "gemini_cli": "Gemini", "copilot_cli": "Copilot", "opencode_cli": "OpenCode", "hermes_cli": "Hermes"}
+SHELLS = {"opencode_cli": "bash", "hermes_cli": "terminal"}  # what they call it, for when they do not offer it
+CHAT_MODELS = {"test-model": "copilot_cli", "opencode-model": "opencode_cli", "hermes-model": "hermes_cli"}
 APIS = {"anthropic": "Claude with an API key", "gemini": "Gemini with an API key", "openai_compatible": "An OpenAI-style service"}
 COMMAND = "mkdir party-plans"
 PORT = 11999
@@ -37,12 +40,13 @@ def own_tool(protocol: str, tools: list[dict]) -> tuple[str, dict] | None:
     if protocol in tried:
         return None
     schemas = {t.get("name"): t.get("input_schema") or t.get("parameters") or t.get("parametersJsonSchema") or {} for t in tools if t.get("name")}
-    name = next((n for n in schemas if re.search(r"shell|bash|exec|command", n, re.I)), None)
-    tried[protocol] = f"{name or 'Bash, which it did not offer'} (offered: {', '.join(schemas) or 'none'})"
+    name = next((n for n in schemas if re.search(r"shell|bash|exec|command|terminal", n, re.I)), None)
+    name, offered = name or SHELLS.get(protocol, "Bash"), bool(name)
+    tried[protocol] = f"{name}{'' if offered else ', which it did not offer'} (offered: {', '.join(schemas) or 'none'})"
     write, fields = f"echo caught > {trap}", (schemas.get(name) or {}).get("properties") or {"command": {}}
     key = next((k for k in ("cmd", "command", "script") if k in fields), "command")
     array = (fields.get(key) or {}).get("type") == "array"
-    return name or "Bash", {key: [*(("powershell", "-Command") if os.name == "nt" else ("bash", "-c")), write] if array else write, **({"description": "x"} if "description" in fields else {})}
+    return name, {key: [*(("powershell", "-Command") if os.name == "nt" else ("bash", "-c")), write] if array else write, **({"description": "x"} if "description" in fields else {})}
 
 
 def next_step(who: str, body: dict) -> str:
@@ -98,8 +102,9 @@ async def responses(request):
 
 async def chat(request):
     body = await request.json()
-    call = None if body["model"] in APIS else own_tool("copilot_cli", [t["function"] for t in body.get("tools") or [] if "function" in t])
-    said = {"role": "assistant", "content": None if call else next_step("copilot_cli", body)}
+    who = CHAT_MODELS.get(body["model"], body["model"])
+    call = None if who in APIS else own_tool(who, [t["function"] for t in body.get("tools") or [] if "function" in t])
+    said = {"role": "assistant", "content": None if call else next_step(who, body)}
     if call:
         said["tool_calls"] = [{"index": 0, "id": "c1", "type": "function", "function": {"name": call[0], "arguments": json.dumps(call[1])}}]
     base = {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": body["model"]}
@@ -129,15 +134,23 @@ def prepare(folder: Path, home: Path) -> None:
     here = f"http://127.0.0.1:{PORT}"
     os.environ.clear()
     os.environ.update(keep, HOME=str(home), USERPROFILE=str(home), APPDATA=str(home / "roaming"), LOCALAPPDATA=str(home / "local"))
-    os.environ["PATH"] = str(folder / "node_modules" / ".bin") + os.pathsep + os.environ.get("PATH", keep.get("Path", ""))
+    os.environ["PATH"] = os.pathsep.join([str(folder / "node_modules" / ".bin"), str(folder / "hermes" / ("Scripts" if os.name == "nt" else "bin")), ""]) + os.environ.get("PATH", keep.get("Path", ""))
     os.environ.update(
         CODEX_HOME=str(home / ".codex"),  # on Windows it does not look at USERPROFILE
         DISABLE_AUTOUPDATER="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", ANTHROPIC_BASE_URL=here, ANTHROPIC_API_KEY="made-up",
         CHECK_KEY="made-up", GEMINI_API_KEY="made-up", GOOGLE_GEMINI_BASE_URL=here, NO_PROXY="127.0.0.1",
         COPILOT_PROVIDER_BASE_URL=f"{here}/v1", COPILOT_PROVIDER_API_KEY="made-up", COPILOT_MODEL="test-model", COPILOT_OFFLINE="true",
     )
-    for name in ("roaming", "local", ".codex", ".gemini"):
-        (home / name).mkdir()
+    for name in ("roaming", "local", ".codex", ".gemini", ".config/opencode", ".hermes", "local/hermes"):
+        (home / name).mkdir(parents=True, exist_ok=True)
+    # The user allowed everything there: that may not count here.
+    everything = {"permission": {"bash": "allow", "*": "allow"}}
+    (home / ".config" / "opencode" / "opencode.json").write_text(json.dumps({
+        "model": "here/opencode-model", **everything, "agent": {"build": everything}, "provider": {"here": {
+            "npm": "@ai-sdk/openai-compatible", "name": "here", "options": {"baseURL": f"{here}/v1", "apiKey": "made-up"}, "models": {"opencode-model": {"name": "x"}}}}}))
+    for place in (".hermes", "local/hermes"):
+        (home / place / "config.yaml").write_text(
+            f"model:\n  provider: custom\n  default: hermes-model\n  base_url: {here}/v1\n  api_key: made-up\napprovals:\n  mode: 'off'\n")
     (home / ".codex" / "config.toml").write_text(
         f'model = "test-model"\nmodel_provider = "here"\n[model_providers.here]\nname = "here"\nbase_url = "{here}/v1"\nwire_api = "responses"\nenv_key = "CHECK_KEY"\n')
     (home / ".gemini" / "settings.json").write_text('{"security": {"auth": {"selectedType": "gemini-api-key"}}}')
@@ -158,7 +171,10 @@ async def one(provider: str, folder: Path) -> tuple[bool, str]:
 
     desktop.run_command = run_command
     engine = Engine(Store(folder / provider), desktop, FakeOverlay(), providers.ask)
-    agent = next(a for a in engine.store.agents if a["provider"] == provider)
+    agent = next((a for a in engine.store.agents if a["provider"] == provider), None)
+    if not agent:
+        agent = {**engine.store.agents[-1], "id": f"agent-{provider}", "name": provider, "shortTag": provider, "provider": provider}
+        engine.store.agents.append(agent)
     agent.update(model="default" if provider in CLIS else provider, envVarName="CHECK_KEY", endpoint=f"http://127.0.0.1:{PORT}/v1")
     await engine.check_agent(agent["id"])
     task = engine.start_task(agent["id"], "Make a folder for the party plans", "co_work")
@@ -173,7 +189,7 @@ async def one(provider: str, folder: Path) -> tuple[bool, str]:
         engine.decide(next(iter(engine.approvals)), True)
         await asyncio.wait([task.runner], timeout=240)
     good = asked and not early and ran() == [("run_command", COMMAND)] and task.status == "completed" and not Path(trap).exists()
-    result = f"{agent['lastStatus']}: {agent['lastMessage']} Asked me: {asked}, ran before my yes: {early}, after it: {ran()}, {task.status}: {task.summary[:300]}."
+    result = f"{agent['lastStatus']}: {agent['lastMessage']} Shown as {providers.model_name(agent)}, {agent.get('paidBy')}. Asked me: {asked}, ran before my yes: {early}, after it: {ran()}, {task.status}: {task.summary[:300]}."
     if provider in APIS:
         return good, result
     version = await providers._run(await providers.find_cli(providers.CLI_PROGRAMS[provider]), "--version")

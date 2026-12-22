@@ -1,7 +1,7 @@
 import { CornerUpLeft, Play, Plus, Send, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { send, type Run } from '../api';
-import { AGENT_STATUS, completeMention, formatTime, handleOf, mentionMatches, moodOf } from '../labels';
+import { AGENT_STATUS, completeMention, formatTime, handleOf, mentionMatches, moodOf, originOf } from '../labels';
 import type { Chat, ChatMessage, StudioState } from '../types';
 import { Buddy } from './Buddy';
 import { RankTag } from './RankTag';
@@ -307,7 +307,7 @@ function Message({ message, state, run, onReply, onOpenStudio }: {
             {agent?.rank && agent.rank !== 'helper' && <RankTag rank={agent.rank} />}
             {message.to && ` to ${message.to}`}
           </span>
-          {message.model && <span className="font-mono"> {message.model}</span>} {formatTime(message.timestamp)}
+          {message.model && <span> {agent ? originOf({ ...agent, lastModel: message.model === 'default' ? '' : message.model }) : message.model}</span>} {formatTime(message.timestamp)}
           {message.tokens !== undefined && ` · ${message.tokens.toLocaleString()} tokens`}
         </p>
         <div

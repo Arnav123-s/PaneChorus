@@ -34,8 +34,9 @@ SETTINGS = {"systemsettings.exe", "control.exe", "mmc.exe", "regedit.exe"} | {
 }
 FILE_MANAGERS = {"explorer.exe", "nautilus", "dolphin", "nemo", "thunar", "caja", "pcmanfm", "pcmanfm-qt"}
 MAIL_AND_CHAT = {"outlook.exe", "olk.exe", "teams.exe", "ms-teams.exe", "slack.exe", "discord.exe", "whatsapp.exe",
-                 "chatgpt.exe", "codex.exe", "claude.exe", "gemini.exe", "copilot.exe", "m365copilot.exe"} | {
+                 "chatgpt.exe", "codex.exe", "claude.exe", "gemini.exe", "copilot.exe", "m365copilot.exe", "cursor.exe", "opencode.exe", "hermes.exe"} | {
     "thunderbird", "thunderbird-bin", "evolution", "geary", "kmail", "slack", "discord", "telegram-desktop", "signal-desktop", "teams-for-linux", "element-desktop", "claude-desktop",
+    "cursor", "opencode", "hermes",
 }
 
 _DELETE = re.compile(

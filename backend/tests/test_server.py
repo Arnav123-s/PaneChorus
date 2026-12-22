@@ -204,18 +204,64 @@ async def test_claude_without_a_key_says_so(monkeypatch, tmp_path):
 @pytest.mark.parametrize("provider, output, flag, tokens", [
     ("gemini_cli", '{"response": "```json\\n{\\"action\\": \\"wait\\"}\\n```", "stats": {"models": {"m": {"tokens": {"total": 9}}}}}', "--approval-mode plan", 9),
     ("copilot_cli", '{"action": "wait"}', "--deny-tool=shell --deny-tool=write", 0),
+    ("opencode_cli", '{"type": "step_start"}\nnot json\n{"type": "text", "part": {"text": "{\\"action\\": \\"wait\\"}"}}\n'
+                     '{"type": "step_finish", "part": {"tokens": {"input": 9, "output": 4}}}', "--pure --format json", 13),
+    ("hermes_cli", '{"action": "wait"}', "-t context_engine", 13),
 ])
 async def test_more_clis_can_only_answer(monkeypatch, tmp_path, provider, output, flag, tokens):
     (tmp_path / "answer").write_text(output)
     script = tmp_path / providers.CLI_PROGRAMS[provider]
-    script.write_text('#!/bin/sh\nd="$(dirname "$0")"\necho "$@ allow=$COPILOT_ALLOW_ALL" > "$d/args"\ncat > "$d/stdin"\ncat "$d/answer"\n')
+    script.write_text('#!/bin/sh\nd="$(dirname "$0")"\necho "$@ allow=$COPILOT_ALLOW_ALL$HERMES_YOLO_MODE" > "$d/args"\necho "$OPENCODE_CONFIG_CONTENT" > "$d/config"\ncat > "$d/stdin"\n'
+                      'echo \'{"input_tokens": 9, "output_tokens": 4, "model": "h-1"}\' > usage.json\ncat "$d/answer"\n')
     script.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     monkeypatch.setenv("COPILOT_ALLOW_ALL", "true")
+    monkeypatch.setenv("HERMES_YOLO_MODE", "1")
     reply = await providers.ask({"id": "c", "name": "C", "provider": provider, "model": "default"}, "sys", "my task", ACTION_SCHEMA)
     assert reply.data == {"action": "wait"} and reply.tokens == tokens
     args = (tmp_path / "args").read_text()
-    assert flag in args and args.strip().endswith("allow=") and "my task" in (tmp_path / "stdin").read_text()
+    assert flag in args and args.strip().endswith("allow=") and "my task" in (args if provider == "hermes_cli" else (tmp_path / "stdin").read_text())
+    config = json.loads((tmp_path / "config").read_text())
+    assert config["permission"] == config["agent"]["panechorus"]["permission"] == {"*": "deny"}
+    assert reply.model == ("h-1" if provider == "hermes_cli" else "m" if provider == "gemini_cli" else "")
+
+
+async def test_opencode_says_what_went_wrong(monkeypatch):
+    with pytest.raises(ProviderError, match="No credit left"):
+        providers._from_opencode({"name": "O"}, '{"type": "error", "error": {"name": "APIError", "data": {"message": "No credit left"}}}')
+
+
+@pytest.mark.parametrize("agent, message, expected", [
+    ({"provider": "claude_cli"}, "Signed in with a Claude max subscription.", "Claude Max plan"),
+    ({"provider": "claude_cli"}, "Signed in with an API key, which is billed per use, not to a Claude subscription.", "API key"),
+    ({"provider": "codex_cli"}, "Logged in using ChatGPT.", "ChatGPT plan"),
+    ({"provider": "copilot_cli"}, "Found it.", "GitHub account"),
+    ({"provider": "gemini"}, "Connected.", "API key"),
+    ({"provider": "openai_compatible", "endpoint": "http://127.0.0.1:11434/v1"}, "", "on this computer"),
+    ({"provider": "openai_compatible", "endpoint": "https://api.example.com/v1"}, "", "api.example.com"),
+])
+def test_it_says_what_pays_for_an_agent(agent, message, expected):
+    assert providers.paid_by(agent, message) == expected
+
+
+@pytest.mark.parametrize("agent, expected", [
+    ({"provider": "claude_cli", "model": "default", "lastModel": "claude-opus-5-6[1m]"}, "claude-opus-5-6"),
+    ({"provider": "codex_cli", "model": "default"}, "Codex"),
+    ({"provider": "openai_compatible", "model": "qwen2.5:latest"}, "qwen2.5"),
+    ({"provider": "opencode_cli", "model": "opencode/big-pickle"}, "big-pickle"),
+])
+def test_the_model_fits_on_a_pointer(agent, expected):
+    assert providers.model_name(agent) == expected
+
+
+async def test_no_two_agents_have_the_same_name(client):
+    state = await (await client.get("/api/state", headers=AUTH)).json()
+    first, second = state["agents"][:2]
+    given = {k: v for k, v in first.items() if k != "id"}
+    reply = await client.put("/api/agents", json={**given, "shortTag": "Another"}, headers=AUTH)
+    made = client.engine.store.agent((await reply.json())["id"])
+    assert made["name"] == f"{first['name']} 2" and made["namedBy"] == "you"
+    assert (await client.put("/api/agents", json={**second, "name": first["name"].upper()}, headers=AUTH)).status == 400
 
 
 async def test_other_ai_apps_can_hand_over_tasks_but_not_approve(client, monkeypatch, tmp_path, until):

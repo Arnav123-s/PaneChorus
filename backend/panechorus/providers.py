@@ -25,7 +25,8 @@ from .secrets_store import get_key
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai"
 REQUEST_TIMEOUT = 300
 LOCAL_MAX_TOKENS = 2000
-CLI_PROGRAMS = {"codex_cli": "codex", "claude_cli": "claude", "gemini_cli": "gemini", "copilot_cli": "copilot"}
+CLI_PROGRAMS = {"codex_cli": "codex", "claude_cli": "claude", "gemini_cli": "gemini", "copilot_cli": "copilot",
+                "opencode_cli": "opencode", "hermes_cli": "hermes"}
 _NO_CONSOLE: dict[str, Any] = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # CREATE_NO_WINDOW
 
 # Models that accept Anthropic's server-side refusal fallback.
@@ -44,6 +45,7 @@ class Reply:
     data: dict[str, Any]
     input_tokens: int = 0
     output_tokens: int = 0
+    model: str = ""  # which one really answered, if the service says so
 
     @property
     def tokens(self) -> int:
@@ -132,7 +134,7 @@ async def _openai_compatible(agent: dict, system: str, prompt: str, schema: dict
     if choice.get("finish_reason") == "length":
         raise InvalidAction("The answer was too long and was cut off.")
     usage = payload.get("usage") or {}
-    return Reply(extract_json(text), int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
+    return Reply(extract_json(text), int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0), str(payload.get("model") or ""))
 
 
 async def _post(session: aiohttp.ClientSession, url: str, body: dict) -> tuple[int, Any]:
@@ -194,7 +196,7 @@ async def _anthropic(agent: dict, system: str, prompt: str, schema: dict, image:
     if response.stop_reason != "end_turn":
         raise InvalidAction(f"No usable answer ({response.stop_reason}).")
     text = next((b.text for b in reversed(response.content) if b.type == "text"), "")
-    return Reply(extract_json(text), response.usage.input_tokens, response.usage.output_tokens)
+    return Reply(extract_json(text), response.usage.input_tokens, response.usage.output_tokens, response.model)
 
 
 def _no_claude_key(agent: dict) -> ProviderError:
@@ -217,7 +219,11 @@ def _installed(program: str) -> list[str]:
             places += roaming.glob("Claude/claude-code/*/claude.exe")
         if program == "codex":
             places.append(local / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe")
-    elif program == "claude":
+        if program == "hermes":
+            places.append(local / "hermes" / "hermes-agent" / "venv" / "Scripts" / "hermes.exe")
+    if program == "opencode":
+        places.append(home / ".opencode" / "bin" / ("opencode.exe" if sys.platform == "win32" else "opencode"))
+    if program == "claude" and sys.platform != "win32":
         places += home.glob(".config/Claude/claude-code/*/claude")
     found = [shutil.which(program), *(str(p) for p in places if p.is_file() and os.access(p, os.X_OK))]
     return list({os.path.realpath(path): path for path in reversed(found) if path}.values())[::-1]
@@ -276,6 +282,10 @@ def cli_command(agent: dict, path: str) -> list[str]:
     elif program == "copilot":
         command = [path, "--silent", "--no-color", "--no-ask-user", "--no-custom-instructions", "--disable-builtin-mcps",
                    "--deny-tool=shell", "--deny-tool=write", "--deny-tool=url"]
+    elif program == "opencode":  # what the agent may do is in its environment, see _OPENCODE
+        command = [path, "run", "--pure", "--format", "json", "--title", "PaneChorus", "--agent", "panechorus"]
+    elif program == "hermes":  # its one-shot mode asks nobody, so it gets a set of tools with nothing in it
+        command = [path, "--ignore-rules", "-t", "context_engine", "--usage-file", "usage.json"]
     else:
         command = [path, "-p", "--output-format", "json", "--tools", "", "--restricted", "--strict-mcp-config", "--no-session-persistence"]
     if agent["model"] not in ("", "default"):
@@ -288,6 +298,12 @@ def cli_command(agent: dict, path: str) -> list[str]:
 async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
     program = CLI_PROGRAMS[agent["provider"]]
     command = cli_command(agent, await find_cli(program))
+    full_prompt = f"{_with_schema(system, schema)}\n\n{prompt}"
+    if program == "hermes":  # the only one that does not read the question from its input
+        command += ["-z", full_prompt]
+        if sys.platform == "win32" and len(full_prompt) > 30_000:
+            raise ProviderError("That was too much text for Hermes on Windows. Use another agent for this task.")
+    report: dict[str, Any] = {}
     with tempfile.TemporaryDirectory(prefix="panechorus-cli-") as cwd:
         process = await asyncio.create_subprocess_exec(
             *command,
@@ -298,15 +314,16 @@ async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
             env=_cli_environment(),
             **_NO_CONSOLE,
         )
-        full_prompt = f"{_with_schema(system, schema)}\n\n{prompt}"
         try:
-            out, err = await asyncio.wait_for(process.communicate(full_prompt.encode()), REQUEST_TIMEOUT)
+            out, err = await asyncio.wait_for(process.communicate(b"" if program == "hermes" else full_prompt.encode()), REQUEST_TIMEOUT)
         except asyncio.TimeoutError as exc:
             raise ProviderError(f"{agent['name']} did not answer within {REQUEST_TIMEOUT} seconds.") from exc
         finally:
             if process.returncode is None:
                 process.kill()
                 await process.wait()
+        if (usage_file := Path(cwd) / "usage.json").is_file():
+            report = json.loads(usage_file.read_text("utf-8") or "{}")
     text = out.decode("utf-8", "replace")
     if process.returncode:
         detail = (err.decode("utf-8", "replace") or text).strip()[-300:]
@@ -321,18 +338,50 @@ async def _cli(agent: dict, system: str, prompt: str, schema: dict) -> Reply:
             extract_json(str(envelope.get("result", ""))),
             int(usage.get("input_tokens") or 0),
             int(usage.get("output_tokens") or 0),
+            max(used := envelope.get("modelUsage") or {}, key=lambda m: (used[m] or {}).get("outputTokens") or 0, default=""),
         )
     if agent["provider"] == "gemini_cli":
         envelope = extract_json(text)
-        models = ((envelope.get("stats") or {}).get("models") or {}).values()
-        used = sum(int((m.get("tokens") or {}).get("total") or 0) for m in models)
-        return Reply(extract_json(str(envelope.get("response") or "")), used)
-    return Reply(extract_json(text))
+        tokens = {name: int((m.get("tokens") or {}).get("total") or 0) for name, m in ((envelope.get("stats") or {}).get("models") or {}).items()}
+        return Reply(extract_json(str(envelope.get("response") or "")), sum(tokens.values()), 0, max(tokens, key=tokens.get, default=""))
+    if agent["provider"] == "opencode_cli":
+        return _from_opencode(agent, text)
+    if agent["provider"] == "hermes_cli":
+        return Reply(extract_json(text), int(report.get("input_tokens") or 0), int(report.get("output_tokens") or 0), str(report.get("model") or ""))
+    said = re.search(r"^model: *(\S+)", err.decode("utf-8", "replace"), re.M) if program == "codex" else None
+    return Reply(extract_json(text), model=said[1] if said else "")
+
+
+def _from_opencode(agent: dict, text: str) -> Reply:
+    """It writes one event per line."""
+    said, read, wrote = "", 0, 0
+    for line in text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        part = event.get("part") or {}
+        if event.get("type") == "error":
+            problem = event.get("error") or {}
+            raise ProviderError(f"{agent['name']}: {str((problem.get('data') or {}).get('message') or problem.get('name') or problem)[:300]}")
+        if event.get("type") == "text":
+            said += str(part.get("text") or "")
+        if event.get("type") == "step_finish":
+            tokens = part.get("tokens") or {}
+            read, wrote = read + int(tokens.get("input") or 0), wrote + int(tokens.get("output") or 0)
+    return Reply(extract_json(said), read, wrote)
+
+
+# Without this, OpenCode runs commands and changes files without asking. It counts for more than the user's own settings file.
+_OPENCODE = {"share": "disabled", "autoupdate": False, "permission": {"*": "deny"}, "agent": {"panechorus": {
+    "mode": "primary", "prompt": "Answer exactly as asked.", "permission": {"*": "deny"}}}}
 
 
 def _cli_environment() -> dict[str, str]:
-    unsafe = {"COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL"}  # would let the CLI act by itself
-    return {k: v for k, v in os.environ.items() if not k.startswith("PANECHORUS_") and k not in unsafe}
+    # These would let a CLI act by itself.
+    unsafe = {"COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL", "OPENCODE_PERMISSION", "HERMES_YOLO_MODE", "HERMES_ACCEPT_HOOKS"}
+    kept = {k: v for k, v in os.environ.items() if not k.startswith("PANECHORUS_") and k not in unsafe}
+    return {**kept, "OPENCODE_CONFIG_CONTENT": json.dumps(_OPENCODE)}
 
 
 async def _cli_status(agent: dict, path: str) -> tuple[str, str]:
@@ -362,7 +411,32 @@ async def _cli_status(agent: dict, path: str) -> tuple[str, str]:
     return "ready", f"Signed in with a Claude {plan} subscription." if plan else "Signed in."
 
 
-SIGN_IN = {"claude": ["auth", "login"], "codex": ["login"], "copilot": ["login"], "gemini": []}
+SIGN_IN = {"claude": ["auth", "login"], "codex": ["login"], "copilot": ["login"], "gemini": [], "opencode": ["auth", "login"], "hermes": ["model"]}
+
+
+def paid_by(agent: dict, message: str) -> str:
+    """In a few words, which subscription, key or computer an agent uses, as far as its service told."""
+    provider = agent["provider"]
+    if is_local(agent):
+        return "on this computer"
+    if provider == "openai_compatible":
+        return urlsplit(agent.get("endpoint") or "").hostname or "own service"
+    if provider not in CLI_PROGRAMS or "API key" in message:
+        return "API key"
+    if plan := re.search(r"Claude (\w+) subscription", message):
+        return f"Claude {plan[1].capitalize()} plan"
+    if "ChatGPT" in message:
+        return "ChatGPT plan"
+    return {"claude_cli": "Claude account", "codex_cli": "ChatGPT account", "gemini_cli": "Google account", "copilot_cli": "GitHub account",
+            "opencode_cli": "OpenCode", "hermes_cli": "Hermes Agent"}[provider]
+
+
+def model_name(agent: dict) -> str:
+    """The model that answered last, short enough for a label. The CLIs decide themselves which one "default" is."""
+    name = agent.get("lastModel") or agent["model"]
+    if name in ("", "default"):
+        name = {"opencode_cli": "OpenCode"}.get(agent["provider"]) or CLI_PROGRAMS.get(agent["provider"], "").capitalize()
+    return re.sub(r"\[.*\]$|:latest$|-\d{8}$", "", name.rsplit("/", 1)[-1])[:22]
 
 
 async def sign_in(agent: dict) -> None:
@@ -388,6 +462,9 @@ async def sign_in(agent: dict) -> None:
 
 async def models(agent: dict) -> list[str]:
     """What the service offers right now, so that a new model can be used on the day it appears."""
+    if agent["provider"] == "opencode_cli":  # every service that is connected to it, and some free models
+        listed = await _run(await find_cli("opencode"), "models")
+        return ["default", *sorted({line.strip() for line in listed.splitlines() if re.fullmatch(r"[\w.-]+/[\w./:@-]+", line.strip())})]
     if agent["provider"] in CLI_PROGRAMS:
         return ["default"]  # whatever the CLI uses, which is the newest one of the plan unless the user chose another
     if agent["provider"] == "anthropic":

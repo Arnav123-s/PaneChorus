@@ -19,7 +19,7 @@ DEFAULT_PERMISSIONS = {
     "messageAgents": True,
 }
 
-PROVIDERS = ("gemini", "anthropic", "openai_compatible", "codex_cli", "claude_cli", "gemini_cli", "copilot_cli")
+PROVIDERS = ("gemini", "anthropic", "openai_compatible", "codex_cli", "claude_cli", "gemini_cli", "copilot_cli", "opencode_cli", "hermes_cli")
 
 
 def _agent(**values: Any) -> dict[str, Any]:
@@ -151,6 +151,7 @@ DEFAULT_STATE: dict[str, Any] = {
         "allowOtherApps": False,
         "maxAgentsAtOnce": 4,
         "showPointers": True,
+        "showModels": True,  # next to the name on the pointer
         # Which steps an agent of each rank may allow for agents below it. Everything else goes to the user.
         "rankPowers": {"submanager": [], "manager": ["system_config"], "head": ["system_config"]},
         "askStyle": "card",  # or "pet", "pointer" or "hidden", see companion.py

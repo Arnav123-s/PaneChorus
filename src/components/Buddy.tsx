@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from 'react';
 import shapes from '../../backend/panechorus/pets.json';
 import { createPortal } from 'react-dom';
-import { doingNow, isActive, moodSays, plainSummary, PROVIDER_LABELS, type Mood } from '../labels';
+import { doingNow, isActive, moodSays, plainSummary, originOf, type Mood } from '../labels';
 import type { AgentProfile, AgentTask, StudioState } from '../types';
 import type { Life } from './useLives';
 
@@ -213,7 +213,7 @@ function Summary({ agent, agents, tasks, at }: { agent: AgentProfile; agents: Ag
     >
       <p className="font-semibold">{agent.name}</p>
       <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-        {PROVIDER_LABELS[agent.provider]}{agent.model !== 'default' && ` · ${agent.model}`}
+        {originOf(agent)}
       </p>
       {task ? (
         <>

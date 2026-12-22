@@ -33,7 +33,15 @@ export const PROVIDER_LABELS: Record<AgentProvider, string> = {
   claude_cli: 'Claude Code CLI',
   gemini_cli: 'Gemini CLI',
   copilot_cli: 'GitHub Copilot CLI',
+  opencode_cli: 'OpenCode',
+  hermes_cli: 'Hermes Agent',
 };
+
+/** Who thinks for this agent, and what pays for it: "claude-opus-5-6 · Claude Max plan". */
+export function originOf(agent: Pick<AgentProfile, 'provider' | 'model' | 'lastModel' | 'paidBy'>): string {
+  const model = (agent.lastModel || (agent.model === 'default' ? '' : agent.model)).split('/').at(-1)!.replace(/\[.*\]$|:latest$|-\d{8}$/, '');
+  return [model, agent.paidBy || PROVIDER_LABELS[agent.provider]].filter(Boolean).join(' · ');
+}
 
 export const MODE_LABELS: Record<DesktopMode, string> = {
   co_work: 'Side by side',

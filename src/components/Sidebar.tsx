@@ -1,5 +1,5 @@
 import { Bot, History, House, LifeBuoy, MessageSquare, Settings, X } from 'lucide-react';
-import { PROVIDER_LABELS } from '../labels';
+import { originOf } from '../labels';
 import type { AgentProfile, NavSection } from '../types';
 import { Buddy } from './Buddy';
 
@@ -74,7 +74,7 @@ export function Sidebar({ active, onSelect, defaultAgent, counts, mobileOpen, on
           <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">Usually works for you</p>
           <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">{defaultAgent.name}</p>
           <p className="text-sm text-slate-500 dark:text-slate-400 truncate mt-0.5">
-            {PROVIDER_LABELS[defaultAgent.provider]} · {defaultAgent.model}
+            {originOf(defaultAgent)}
           </p>
         </button>
       )}

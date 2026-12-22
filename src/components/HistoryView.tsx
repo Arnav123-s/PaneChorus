@@ -1,7 +1,7 @@
 import { Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { send, type Run } from '../api';
-import { filterSessions, formatTime, MODE_LABELS, SOURCE_LABELS, TASK_STATUS } from '../labels';
+import { filterSessions, formatTime, MODE_LABELS, originOf, SOURCE_LABELS, TASK_STATUS } from '../labels';
 import type { SessionRecord, TaskStatus } from '../types';
 import { StepList } from './StudioView';
 import { Button, Card, IconButton, INPUT, Segmented } from './ui';
@@ -70,7 +70,10 @@ export function HistoryView({ sessions, run }: { sessions: SessionRecord[]; run:
                       {formatTime(s.startedAt)} · {SOURCE_LABELS[s.source]}
                     </span>
                   </td>
-                  <td className="py-3 px-4">{s.agentName}</td>
+                  <td className="py-3 px-4">
+                    {s.agentName}
+                    <span className="block text-xs text-slate-500 dark:text-slate-400">{originOf(s)}</span>
+                  </td>
                   <td className="py-3 px-4">{MODE_LABELS[s.mode]}</td>
                   <td className={`py-3 px-4 font-medium ${TASK_STATUS[s.status].tone}`}>{TASK_STATUS[s.status].label}</td>
                   <td className="py-3 px-4 font-mono tabular-nums">{s.durationSec}s</td>
@@ -92,7 +95,7 @@ export function HistoryView({ sessions, run }: { sessions: SessionRecord[]; run:
               </IconButton>
             </div>
             <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-              {selected.agentName} ({selected.model}) · {MODE_LABELS[selected.mode]} · {selected.approvalsCount} approved ·{' '}
+              {selected.agentName} ({originOf(selected)}) · {MODE_LABELS[selected.mode]} · {selected.approvalsCount} approved ·{' '}
               {selected.overridesCount} mouse takeovers
             </p>
             <p className={`mt-3 text-sm whitespace-pre-wrap ${TASK_STATUS[selected.status].tone}`}>

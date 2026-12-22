@@ -117,6 +117,9 @@ export function SafetyView({ state, run, look, dark, change }: {
           <Row title="Show the agents' pointers" hint="Each with its name, on top of your screen. Agents work on either way, and “Show me how” always points.">
             <Toggle label="Show the agents' pointers" checked={settings.showPointers} onChange={(on) => save({ settings: { showPointers: on } })} />
           </Row>
+          <Row title="Show the model on the pointers" hint="Behind the name, so you see which model works where.">
+            <Toggle label="Show the model on the pointers" checked={settings.showModels} onChange={(on) => save({ settings: { showModels: on } })} />
+          </Row>
           <Row title="Start tasks straight after dictation" hint="Off: you can read the text first.">
             <Toggle label="Start tasks straight after dictation" checked={policy.voiceAutoSend} onChange={(on) => save({ policy: { voiceAutoSend: on } })} />
           </Row>

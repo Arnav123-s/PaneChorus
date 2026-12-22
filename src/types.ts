@@ -3,7 +3,7 @@
 export type NavSection = 'studio' | 'chat' | 'agents' | 'system' | 'history' | 'safety';
 export type DesktopMode = 'co_work' | 'guide' | 'control';
 export type RiskCategory = 'none' | 'file_delete' | 'admin_shell' | 'external_message' | 'system_config';
-export type AgentProvider = 'gemini' | 'anthropic' | 'openai_compatible' | 'codex_cli' | 'claude_cli' | 'gemini_cli' | 'copilot_cli';
+export type AgentProvider = 'gemini' | 'anthropic' | 'openai_compatible' | 'codex_cli' | 'claude_cli' | 'gemini_cli' | 'copilot_cli' | 'opencode_cli' | 'hermes_cli';
 export type AgentStatus = 'ready' | 'unconfigured' | 'offline' | 'error' | 'unknown';
 export type TaskStatus =
   | 'thinking'
@@ -49,6 +49,12 @@ export interface AgentProfile {
   cursor?: string;
   /** Given out by the user. Missing means helper. */
   rank?: Rank;
+  /** For when it works on several things at once: a name for each. */
+  nicknames?: string[];
+  namedBy?: 'you' | 'itself';
+  /** The model that really answered last, and which plan, key or computer it uses. */
+  lastModel?: string;
+  paidBy?: string;
   permissions: AgentPermissions;
   lastStatus: AgentStatus;
   lastMessage: string;
@@ -165,6 +171,8 @@ export interface StudioSettings {
   allowOtherApps: boolean;
   maxAgentsAtOnce: number;
   showPointers: boolean;
+  /** The model next to the name on the pointer. */
+  showModels: boolean;
   /** Which steps an agent of each rank may allow for agents below it. */
   rankPowers: Record<Exclude<Rank, 'helper'>, Exclude<RiskCategory, 'none'>[]>;
   askStyle: 'card' | 'pet' | 'pointer' | 'hidden';
@@ -182,6 +190,8 @@ export interface SessionRecord {
   agentName: string;
   provider: AgentProvider;
   model: string;
+  /** Missing on tasks from before it was noted. */
+  paidBy?: string;
   mode: DesktopMode;
   source: TaskSource;
   status: TaskStatus;
