@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import re
 import sys
+import time
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 
 class DesktopError(RuntimeError):
@@ -23,6 +25,17 @@ class PointerOverride(RuntimeError):
 def is_web_address(url: str) -> bool:
     """It goes to the browser as one argument and never through a shell, so "&" and "%" are fine."""
     return bool(re.fullmatch(r"https?://[\w.~-]+(?::\d+)?(?:[/?#][^\s\"<>^|`\\{}]*)?", url, re.I | re.A)) and len(url) <= 2000
+
+
+def keep_guard(guard: AbstractContextManager[None], came: Callable[[], bool], seconds: float = 60.0) -> None:
+    """An app was too slow, so its agent has gone on. The user keeps the keyboard all the same when its window comes up."""
+    try:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline and not came():
+            time.sleep(0.2)
+        time.sleep(2)
+    finally:
+        guard.__exit__(None, None, None)
 
 
 @dataclass

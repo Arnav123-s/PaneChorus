@@ -532,6 +532,34 @@ def test_settings_opens_and_the_user_gets_the_focus_back(desktop, tmp_path):
 ONE_WINDOW_APP = "import tkinter as tk; root = tk.Tk(); root.title('One window only'); root.geometry('300x200+700+100'); root.mainloop()"
 
 
+def test_a_window_that_comes_too_late_does_not_get_the_keyboard(desktop, tmp_path, monkeypatch):
+    mine = subprocess.Popen([sys.executable, "-c", USERS_WINDOW, str(tmp_path / "typed.txt")])
+    slow = "import time, tkinter as tk; time.sleep(4); root = tk.Tk(); root.title('Slow app'); root.geometry('300x200+700+100'); root.after(9000, root.destroy); root.focus_force(); root.mainloop()"
+    monkeypatch.setitem(windows_module.APPS, "paint", ([sys.executable, "-c", slow], {os.path.basename(sys.executable).lower()}))
+    monkeypatch.setattr(windows_module, "PATIENCE", (1, 1))
+    monkeypatch.setattr(desktop, "_already_open", lambda processes, agents: None)  # the user's window is a Python one as well
+    user32 = ctypes.windll.user32
+    user32.FindWindowW.restype = wintypes.HWND
+    try:
+        until = time.monotonic() + 15
+        while windows_module._front() != int(user32.FindWindowW(None, "My own work") or -1) and time.monotonic() < until:
+            time.sleep(0.05)
+        time.sleep(0.5)
+        users = windows_module._front()
+        assert users == int(user32.FindWindowW(None, "My own work") or -1)
+        with pytest.raises(DesktopError, match="in time"):
+            desktop.open_app("paint")
+        fronts, seen, until = [], 0.0, time.monotonic() + 15
+        while time.monotonic() < until and not (seen and time.monotonic() > seen + 1.5):
+            if not seen and user32.FindWindowW(None, "Slow app"):
+                seen = time.monotonic()
+            fronts.append(windows_module._front() == users)
+            time.sleep(0.02)
+        assert seen and all(fronts[-20:]) and fronts.count(False) <= 10, (seen, fronts.count(False), len(fronts))
+    finally:
+        mine.kill()
+
+
 def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path, monkeypatch):
     host = os.path.basename(sys.executable).lower()
     monkeypatch.setitem(windows_module.APPS, "settings", ([sys.executable, "-c", ONE_WINDOW_APP], {host}))

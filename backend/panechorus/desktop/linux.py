@@ -29,7 +29,7 @@ from jeepney.io.blocking import open_dbus_connection
 
 from ..overlay import has_x11
 from ..safety import TERMINALS
-from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address
+from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard
 from .pages import on_lines
 from .rooms import Rooms
 
@@ -42,6 +42,7 @@ MAX_VISITED = 1500
 MAX_PAGE = 6000  # parts of a web page, most of them out of view
 MAX_TEXT = 20_000
 GLIDE_STEPS = 45
+PATIENCE = (15, 40)  # seconds for a new window: of an app that is open already, and of one that has to start first
 
 Ref = tuple[str, str]  # bus name and path of an accessible object
 
@@ -1237,17 +1238,27 @@ class LinuxDesktop:
             def is_agents_app(pid: int) -> bool:
                 return any(n in _process_name(pid) for n in names) or bool(program and _comes_from(pid, program.pid))
 
-            with self._user_keeps_focus(lambda handle: handle not in there, is_agents_app, 0.3, agents, by_app=True):
+            guard, late = self._user_keeps_focus(lambda handle: handle not in there, is_agents_app, 0.3, agents, by_app=True), False
+            guard.__enter__()
+            try:
                 program = subprocess.Popen(command, env=env, cwd=str(Path.home()), start_new_session=True,
                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 threading.Thread(target=program.wait, daemon=True).start()  # or it stays behind as a zombie
-                deadline = time.monotonic() + 15
+                deadline = time.monotonic() + PATIENCE[not any(any(n in w.process for n in names) for w in self.windows())]
                 while time.monotonic() < deadline:
                     time.sleep(0.15)
                     fresh = [w for w in self.windows() if w.handle not in before]
                     ours = [w for w in fresh if any(n in w.process for n in names)] or (fresh if program.poll() is None and len(fresh) == 1 else [])
                     if ours and self._answers(ours[0], older):
                         return self._window(ours[0].handle)
+                late = True
+            finally:
+                if late:
+                    # It may still come, and then it must not take the keyboard either.
+                    came = lambda: any(h not in there and is_agents_app(self._screen.made_by(h)) for h in (self._screen.stack() if self._x11 else ()))  # noqa: E731
+                    threading.Thread(target=keep_guard, args=(guard, came), name="late window", daemon=True).start()
+                else:
+                    guard.__exit__(None, None, None)
             same = [w for w in self.windows() if any(n in w.process for n in names)]
             users = 0 if self.user_window() in agents else self.user_window()
             if same and all(w.handle == users for w in same):

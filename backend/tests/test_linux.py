@@ -25,6 +25,7 @@ from fakes import Script, step
 from Xlib.ext import xtest
 
 from panechorus.desktop import DesktopError, NeedsInput, PointerOverride, UnavailableDesktop, get_desktop
+from panechorus.desktop import linux as linux_module
 from panechorus.desktop.linux import _Screen
 from panechorus.engine import Engine
 from panechorus import card
@@ -124,6 +125,29 @@ def test_an_agent_calculates_without_touching_mouse_or_focus(desktop, user):
         assert "not used" in desktop.click("t", element(desktop, calculator, name).index, False, 28)
     assert wait_for(lambda: any("56" in e.value + e.name for e in desktop.snapshot(calculator.handle, "t").elements))
     assert desktop._screen.pointer() == (5, 5) and desktop._screen.front() == user[0].handle
+
+
+SLOW_APP = """
+import time, tkinter
+time.sleep(3)
+root = tkinter.Tk(); root.title("Slow app"); root.geometry("300x200+300+300"); box = tkinter.Entry(root); box.pack(); box.focus_force(); root.after(5000, root.destroy); root.mainloop()
+"""
+
+
+def test_a_window_that_comes_too_late_does_not_get_the_keyboard(desktop, user, monkeypatch):
+    monkeypatch.setitem(linux_module.APPS, "paint", [[WITH_TK, "-c", SLOW_APP]])
+    monkeypatch.setattr(linux_module, "PATIENCE", (1, 1))
+    with pytest.raises(DesktopError, match="in time"):
+        desktop.open_app("paint")
+    fronts, seen, deadline = Counter(), 0.0, time.monotonic() + 12
+    while time.monotonic() < deadline and not (seen and time.monotonic() > seen + 1.5):
+        if not seen and any(w.title == "Slow app" for w in desktop.windows()):
+            seen = time.monotonic()
+        fronts[desktop._screen.front() == user[0].handle] += 1
+        time.sleep(0.02)
+    assert seen and desktop._screen.front() == user[0].handle and fronts[False] <= 5, (seen, fronts)
+    assert wait_for(lambda: not any(t.name == "late window" for t in threading.enumerate()))
+    assert wait_for(lambda: not any(w.title == "Slow app" for w in desktop.windows()))
 
 
 def test_entries_of_closed_menus_work_without_opening_them(desktop, notepad, user):

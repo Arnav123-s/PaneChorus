@@ -31,7 +31,7 @@ import winreg
 from PIL import Image
 
 from ..safety import BROWSERS, TERMINALS, is_search
-from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address
+from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard
 from .pages import on_lines
 from .rooms import Rooms
 
@@ -108,6 +108,7 @@ KEYS = {
 }
 
 
+PATIENCE = (12, 40)  # seconds for a new window: of an app that is open already, and of one that has to start first
 CHROMIUM = {"msedge.exe", "chrome.exe", "brave.exe", "vivaldi.exe", "opera.exe"}
 
 
@@ -785,18 +786,27 @@ class WindowsDesktop:
                 # A Store app that loses focus before Windows shows it stays hidden for good.
                 return handle not in before and _process_name(handle)[1] in processes | {STORE_HOST} and not _cloaked(handle)
 
-            with _user_keeps_focus(is_new):
+            guard, late = _user_keeps_focus(is_new), False
+            guard.__enter__()
+            try:
                 if command == ["ms-settings:"]:
                     os.startfile(command[0])
                 else:
                     subprocess.Popen(command, creationflags=CREATE_NO_WINDOW, close_fds=True, startupinfo=quiet)
-                deadline = time.monotonic() + 12
+                deadline = time.monotonic() + PATIENCE[not any(w.process in processes for w in self.windows())]
                 while time.monotonic() < deadline:
                     time.sleep(0.2)
                     fresh = [w for w in self.windows() if w.handle not in before and w.process in processes]
                     if fresh:
                         time.sleep(0.5)  # let its controls load
                         return self._window(fresh[0].handle)
+                late = True
+            finally:
+                if late:
+                    # It may still come, and then it must not take the keyboard either.
+                    threading.Thread(target=keep_guard, args=(guard, lambda: any(is_new(w.handle) for w in self.windows())), name="late window", daemon=True).start()
+                else:
+                    guard.__exit__(None, None, None)
             if window := self._already_open(processes, agents):
                 return window
         if processes & CHROMIUM:
