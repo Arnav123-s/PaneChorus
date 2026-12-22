@@ -282,6 +282,7 @@ def test_the_user_and_two_agents_work_at_the_same_time(desktop, tmp_path):
         agent_a=[*[step("open_app", "notepad"), step("open_app", "paint")] * 2, step("open_app", "notepad"), step("write_text", element=1, text="from agent A"), step("write_text", element=1, text="from agent A again")],
         agent_b=[*[step("open_app", "calculator"), step("open_app", "notepad")] * 2, step("open_app", "notepad"), step("write_text", element=1, text="from agent B"), step("write_text", element=1, text="from agent B again")],
     ))
+    engine.shortcuts = False  # every step is scripted here
     base = engine.store.agents[0]
     engine.store.data["agents"] = [{**base, "id": f"agent-{x}", "name": x, "shortTag": x, "lastStatus": "ready"} for x in "ab"]
     typed, moved, stolen, running = [], [], [], threading.Event()
@@ -481,6 +482,7 @@ def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path
         agent_a=[step("open_app", "settings"), *[step("run_command", f"Get-Date -Day {n}") for n in range(1, 8)]],
         agent_b=[step("open_app", "settings")],
     ))
+    engine.shortcuts = False  # every step is scripted here
     engine.store.data["settings"]["byHand"] = False  # or the first agent is done before the second one asks for the window
     base = engine.store.agents[0]
     engine.store.data["agents"] = [{**base, "id": f"agent-{x}", "name": x, "shortTag": x, "lastStatus": "ready"} for x in "ab"]

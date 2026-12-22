@@ -330,6 +330,7 @@ def test_the_user_and_two_agents_work_at_the_same_time(desktop, user, tmp_path):
         agent_a=[step("open_app", "notepad"), step("write_text", element=index, text="Agent A was here"), step("finish", text="ok")],
         agent_b=[step("open_app", "calculator"), step("wait"), step("finish", text="ok")],
     ))
+    engine.shortcuts = False  # every step is scripted here
     agents(engine, "a", "b")
     done = threading.Event()
 
@@ -412,6 +413,7 @@ def test_agents_work_on_a_desktop_of_their_own_while_the_user_stays(desktop, use
     engine = Engine(Store(tmp_path / "home"), desktop, NullOverlay(), Script(
         agent_a=[step("open_app", "notepad"), step("write_text", element="Text Editor", text="from another desktop"), step("finish", text="Done.")],
     ))
+    engine.shortcuts = False  # every step is scripted here
     agents(engine, "a")
     agent = engine.store.agent("agent-a")
     agent["desktop"] = "own"

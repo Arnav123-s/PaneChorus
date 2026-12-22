@@ -20,6 +20,7 @@ WRITES = re.compile(r"^(?:please\s+)?(?:write|type)\b", re.I)
 DRAWS = re.compile(r"^(?:please\s+)?(?:(?:draw|sketch|paint)\b|(?:make|create)\s+(?:me\s+)?an?\s+(?:\w+\s+){0,3}?(?:picture|drawing|wallpaper|card|poster|background)\b)", re.I)
 OPENS = re.compile(r"(?:please\s+)?open\s+(?:the\s+|a\s+|an\s+|my\s+)?(.+?)(?:\s+app)?[.!]?", re.I)
 PLACE = re.compile(r"\s+(?:(?:down\s+)?in|into|on|to)\s+(?:the\s+|a\s+|my\s+|new\s+)*(?:notepad|wordpad|text editor|editor|document|note|window)\b", re.I)
+LONG = re.compile(r"\b(?:long|longer|detailed|essay|story|article|report|speech|chapter|pages?|\d{3,}[ -]words?)\b", re.I)
 DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 
 WRITE_SYSTEM = (
@@ -52,9 +53,11 @@ async def compose(engine: Any, task: Any, part: str) -> str:
     question = f"Write this: {WRITES.sub('', PLACE.sub('', part)).strip(' .:') or part}"
     if task.facts:
         question = f"<facts>\n{task.facts[-1][:2500]}\n</facts>\n\n{question}\nUse only the facts above."
+    # Now and then a small model repeats itself without end. A short text must not take minutes then.
+    writer = {**task.agent, "maxTokens": 1500 if LONG.search(part) else 350}
     text, missing = "", []
     for attempt in range(2):
-        agent = {**task.agent, "temperature": 0.6} if attempt else task.agent
+        agent = {**writer, "temperature": 0.6} if attempt else writer
         try:
             reply = await engine._ask(agent, WRITE_SYSTEM, question + (f"\nIt has to name all of these: {', '.join(missing)}." if missing else ""), WRITE_SCHEMA, None)
         except InvalidAction:

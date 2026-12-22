@@ -6,9 +6,10 @@ import time
 import pytest
 
 from panechorus import drawing, parts, reading, wallpaper
-from panechorus.actions import parse_action
+from panechorus.actions import InvalidAction, parse_action
 from panechorus.engine import EngineError, Task
 from panechorus.files import FileError
+from panechorus.providers import ProviderError
 from panechorus.safety import SAFE
 from panechorus.shortcuts import opens
 from fakes import step
@@ -94,6 +95,21 @@ async def test_the_part_before_says_where_to_write(engine, desktop, until, first
     await until(over(task))
     assert task.status == "completed" and len(engine.ask.prompts) == 1 and "<screen>" not in engine.ask.prompts[0][1]
     assert ("write_text", "Thank you, dear neighbour.") in desktop.calls
+
+
+async def test_a_short_text_cannot_take_minutes(engine, until):
+    limits = []
+
+    async def ask(agent, *question):
+        limits.append(agent.get("maxTokens"))
+        raise InvalidAction("cut off") if len(limits) % 2 else ProviderError("enough")
+
+    for what in ("a to-do list", "a long story"):
+        one = engine()
+        one.ask = ask
+        task = one.start_task("agent-ollama", f"Open Notepad and write {what}")
+        await until(over(task))
+    assert limits == [350, 350, 1500, 1500]
 
 
 async def test_a_text_without_an_app_goes_into_an_editor(engine, desktop, until):
