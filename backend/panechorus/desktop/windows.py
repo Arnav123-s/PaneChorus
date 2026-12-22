@@ -239,6 +239,10 @@ class WindowsDesktop:
             title = _title(handle)
             if cloaked.value or not title or title == "Program Manager":
                 return True
+            kind = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(wintypes.HWND(handle), kind, 64)
+            if kind.value == "Windows.UI.Core.CoreWindow":
+                return True  # a Store app that is still starting: Windows puts it into a frame, which is the real window
             pid, process = _process_name(handle)
             if not _is_own(title, pid, process):
                 found.append(Window(int(handle), title, _app_name(int(handle), process)))

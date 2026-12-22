@@ -342,7 +342,8 @@ def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path
     try:
         first, second, waited, said = asyncio.run(work())
         assert (first.status, second.status) == ("completed", "completed"), (first.steps, second.steps)
-        assert waited, (first.steps, second.steps)
+        windows = [(w.handle, w.title, w.process) for w in desktop.windows()]
+        assert waited, "\n".join([str((t.name, t.window, [(s["title"], s["result"]) for s in t.steps])) for t in (first, second)] + [str(windows), str(said)])
         assert first.window.handle == second.window.handle
         assert first.window.process == "systemsettings.exe"
         assert said == [("b", "a"), ("a", "b")]
