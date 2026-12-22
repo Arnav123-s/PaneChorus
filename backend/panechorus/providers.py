@@ -533,3 +533,21 @@ async def check(agent: dict) -> tuple[str, str]:
         return "offline", "Could not connect. Is the service running?"
     except Exception as exc:  # SDK errors, reported instead of hidden
         return "error", str(exc)[:200]
+
+
+async def download_local(endpoint: str, model: str):
+    """Let Ollama on this computer get a model, and yield how much of it is there, in percent."""
+    timeout = aiohttp.ClientTimeout(total=None, sock_connect=5, sock_read=120)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session, session.post(endpoint.removesuffix("/v1") + "/api/pull", json={"model": model}) as response:
+            async for line in response.content:
+                news = json.loads(line)
+                if news.get("error"):
+                    raise ProviderError(f"Ollama could not download {model}: {news['error']}")
+                if news.get("total"):
+                    yield round(100 * news.get("completed", 0) / news["total"])
+                if news.get("status") == "success":
+                    return
+    except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
+        raise ProviderError("Ollama does not answer. Install it, and open it once.") from exc
+    raise ProviderError("The download stopped too early. Try again.")

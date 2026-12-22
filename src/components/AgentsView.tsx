@@ -10,7 +10,7 @@ import { Button, Card, Field, IconButton, INPUT, Segmented, Toggle } from './ui'
 type Draft = Omit<AgentProfile, 'id' | 'isDefault' | 'lastStatus' | 'lastMessage' | 'lastCheckedAt'> & { id?: string };
 
 const PRESETS: Record<AgentProvider, Partial<Draft>> = {
-  openai_compatible: { model: 'qwen2.5:7b', endpoint: 'http://127.0.0.1:11434/v1', envVarName: '', supportsVision: false },
+  openai_compatible: { model: 'qwen2.5:1.5b', endpoint: 'http://127.0.0.1:11434/v1', envVarName: '', supportsVision: false },
   gemini: { model: 'gemini-3.8-flash', endpoint: '', envVarName: 'GEMINI_API_KEY', supportsVision: true },
   anthropic: { model: 'claude-opus-5-6', endpoint: '', envVarName: 'ANTHROPIC_API_KEY', supportsVision: true },
   codex_cli: { model: 'default', endpoint: '', envVarName: '', supportsVision: false },
@@ -35,7 +35,7 @@ const SERVICES: [string, string, string][] = [
 
 const EMPTY: Draft = {
   name: '', shortTag: '', accountLabel: '', pet: 'cat', cursor: 'pet', cursorColor: CURSOR_PALETTE[0], provider: 'openai_compatible', notes: '',
-  model: 'qwen2.5:7b', endpoint: 'http://127.0.0.1:11434/v1', envVarName: '', supportsVision: false, permissions: DEFAULT_PERMISSIONS,
+  model: 'qwen2.5:1.5b', endpoint: 'http://127.0.0.1:11434/v1', envVarName: '', supportsVision: false, permissions: DEFAULT_PERMISSIONS,
 };
 
 const PERMISSIONS: [keyof AgentPermissions, string][] = [
@@ -197,12 +197,12 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
         </div>
       </Card>
 
-      {draft && <AgentForm initial={draft} onClose={() => setDraft(null)} />}
+      {draft && <AgentForm initial={draft} rooms={Boolean(state.rooms)} onClose={() => setDraft(null)} />}
     </div>
   );
 }
 
-function AgentForm({ initial, onClose }: { initial: Draft; onClose: () => void }) {
+function AgentForm({ initial, rooms, onClose }: { initial: Draft; rooms: boolean; onClose: () => void }) {
   const [form, setForm] = useState(initial);
   const [key, setKey] = useState('');
   const [error, setError] = useState('');
@@ -307,6 +307,18 @@ function AgentForm({ initial, onClose }: { initial: Draft; onClose: () => void }
                 {Object.entries(RANK_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               </select>
             </Field>
+          </div>
+          <div className="sm:col-span-2">
+            <p className="text-sm font-medium mb-1.5">Where it works</p>
+            <Segmented
+              label="Where it works" value={rooms ? form.desktop ?? 'mine' : 'mine'} onChange={(desktop) => rooms && set({ desktop })}
+              options={rooms ? [['mine', 'On my desktop'], ['own', 'On its own desktop'], ['team', 'On the agents’ desktop']] : [['mine', 'On my desktop']]}
+            />
+            <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+              {!rooms ? 'This system does not let PaneChorus open separate desktops.'
+                : (form.desktop ?? 'mine') === 'mine' ? 'You see its windows and its cursor next to yours.'
+                : 'Apps it opens go to a separate desktop, and you stay on yours. Look in at any time from Home. Apps you already had open stay where they are.'}
+            </p>
           </div>
           <fieldset className="sm:col-span-2">
             <legend className="text-sm font-medium mb-1.5">Pet</legend>

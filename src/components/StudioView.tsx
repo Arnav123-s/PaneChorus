@@ -1,5 +1,5 @@
 import {
-  Ban, Calculator, Check, ChevronDown, Crown, CircleAlert, CircleCheck, CircleHelp, HardDrive, Lightbulb, Loader2, Mic, MicOff, MousePointer2,
+  Ban, Calculator, Check, ChevronDown, Crown, CircleAlert, CircleCheck, CircleHelp, HardDrive, Lightbulb, Loader2, Monitor, MousePointer2,
   MousePointerBan, Pause, Pencil, Play, Sparkles, Square, Users, X,
 } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
@@ -12,6 +12,8 @@ import { RankTag } from './RankTag';
 import { Setup } from './Setup';
 import { useLives } from './useLives';
 import type { Look } from '../looks';
+import { understand } from '../voice';
+import { VoiceButton } from './VoiceButton';
 import { Button, Card, IconButton, INPUT, Segmented } from './ui';
 
 const MODE_HINTS: Record<DesktopMode, string> = {
@@ -27,6 +29,7 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
   const [options, setOptions] = useState(false);
   const [share, setShare] = useState(true);
   const [busy, setBusy] = useState<'run' | 'team' | 'ideas' | null>(null);
+  const [voiceProblem, setVoiceProblem] = useState('');
   const box = useRef<HTMLInputElement>(null);
   const ready = state.agents.filter((a) => a.lastStatus === 'ready');
   const checked = state.agents.every((a) => a.lastStatus !== 'unknown');
@@ -44,12 +47,21 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
   const teams = teamsOf(state.tasks);
   const alone = team.filter((a) => !teams.some((group) => group.parts.some((part) => part.agentId === a.id && isActive(part))));
 
-  const start = async (kind: 'run' | 'team', value = text) => {
+  const start = async (kind: 'run' | 'team', value = text, who = chosen) => {
     if (!value.trim()) return;
     setBusy(kind);
-    const request = kind === 'team' ? send('POST', '/team', { goal: value }) : send('POST', '/tasks', { agentId: chosen, task: value, mode });
+    const request = kind === 'team' ? send('POST', '/team', { goal: value }) : send('POST', '/tasks', { agentId: who, task: value, mode });
     if (await run(request)) setText('');
     setBusy(null);
+  };
+
+  const hear = (spoken: string) => {
+    const meant = understand(spoken, ready.filter((a) => !a.paused));
+    if (meant.kind === 'stop') return void run(send('POST', '/stop-all'));
+    if (meant.kind !== 'task') return void run(send('POST', '/agents/all/pause', { paused: meant.kind === 'pause' }));
+    setText(meant.text);
+    if (meant.agentId) setAgentId(meant.agentId);
+    if (state.policy.voiceAutoSend) void start(!meant.agentId && together ? 'team' : 'run', meant.text, meant.agentId ?? chosen);
   };
 
   const suggest = async () => {
@@ -113,18 +125,15 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
                 className={`${INPUT} !h-13 !text-base sm:flex-1`}
               />
               <div className="flex gap-2">
-                <VoiceButton
-                  onText={(spoken) => {
-                    setText(spoken);
-                    if (state.policy.voiceAutoSend) void start(together ? 'team' : 'run', spoken);
-                  }}
-                />
+                {state.settings.voice && <VoiceButton state={state} onText={hear} onProblem={setVoiceProblem} />}
                 <Button type="submit" variant="primary" className="!h-13 !px-7 !text-base flex-1" disabled={!text.trim() || busy !== null}>
                   {busy === 'run' || busy === 'team' ? <Loader2 className="h-5 w-5 animate-spin" /> : <Play className="h-5 w-5" />}
                   {busy === 'team' ? 'Sharing it out…' : 'Start'}
                 </Button>
               </div>
             </div>
+
+            {voiceProblem && <p role="status" className="text-sm text-amber-800 dark:text-amber-200">{voiceProblem}</p>}
 
             {chosen === 'all' && canShare && (
               <div className="pop-in flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -180,6 +189,8 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
           </div>
         </section>
       )}
+
+      <Desktops state={state} run={run} />
 
       {teams.map((group) => (
         <section key={group.id} aria-label="Working together" className="pop-in rounded-3xl border-2 border-dashed border-brand/40 bg-brand/5 p-4">
@@ -289,6 +300,35 @@ function Notice({ children }: { children: React.ReactNode }) {
     <p className="rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
       {children}
     </p>
+  );
+}
+
+/** The way to the desktops that agents have for themselves, and back. Only there once an agent uses one. */
+function Desktops({ state, run }: { state: StudioState; run: Run }) {
+  const open = state.rooms?.open ?? [];
+  if (!open.length) return null;
+  const places = [{ key: '', name: 'My desktop' }, ...open];
+  return (
+    <nav aria-label="Desktops" className="pop-in flex flex-wrap gap-3">
+      {places.map(({ key, name }) => {
+        const there = state.rooms?.visiting === key;
+        const agent = state.agents.find((a) => a.id === key);
+        const guests = agent ? [agent] : state.agents.filter((a) => key === 'team' && a.desktop === 'team');
+        return (
+          <button
+            key={key} type="button" aria-current={there || undefined}
+            onClick={() => run(send('POST', '/rooms/visit', { key }))}
+            className={`flex min-w-40 flex-1 items-center gap-3 rounded-2xl border-2 bg-white dark:bg-slate-900 p-3 text-left transition hover:-translate-y-0.5 sm:max-w-72 ${there ? 'border-brand' : 'border-slate-200 dark:border-slate-700 hover:border-slate-400'}`}
+          >
+            {guests.length ? <span className="flex -space-x-3">{guests.slice(0, 3).map((a) => <Buddy key={a.id} agentId={a.id} color={a.cursorColor} size={36} />)}</span> : <Monitor className="h-7 w-7 text-brand dark:text-brand-soft" />}
+            <span className="min-w-0 text-sm">
+              <b className="block break-words">{agent ? `${agent.name}’s desktop` : key ? 'Agents’ desktop' : name}</b>
+              <span className="text-slate-600 dark:text-slate-300">{there ? 'You are here' : key ? 'Go and look' : 'Go back'}</span>
+            </span>
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -481,48 +521,5 @@ function LiveScreen({ available }: { available: boolean }) {
         )}
       </div>}
     </Card>
-  );
-}
-
-interface Recognition {
-  lang: string;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
-function VoiceButton({ onText }: { onText: (text: string) => void }) {
-  const [listening, setListening] = useState(false);
-  const recognition = useRef<Recognition | null>(null);
-  const win = window as unknown as Record<string, (new () => Recognition) | undefined>;
-  const Speech = win.SpeechRecognition ?? win.webkitSpeechRecognition;
-  useEffect(() => () => recognition.current?.stop(), []);
-  if (!Speech) return null;
-
-  const toggle = () => {
-    if (listening) return recognition.current?.stop();
-    const next = new Speech();
-    next.lang = navigator.language || 'en-US';
-    next.onresult = (event) => {
-      const spoken = event.results[0]?.[0]?.transcript?.trim();
-      if (spoken) onText(spoken);
-    };
-    next.onerror = () => setListening(false);
-    next.onend = () => setListening(false);
-    recognition.current = next;
-    setListening(true);
-    next.start();
-  };
-  return (
-    <Button
-      onClick={toggle}
-      aria-label={listening ? 'Stop dictation' : 'Dictate'}
-      title="Dictate. Your browser's speech service turns your voice into text."
-      className={`!h-13 !w-13 !px-0 ${listening ? '!text-rose-600 !border-rose-500' : ''}`}
-    >
-      {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-    </Button>
   );
 }

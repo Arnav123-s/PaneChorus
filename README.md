@@ -10,6 +10,8 @@ Several AI agents working on your Windows 10 or 11 PC or Linux desktop, each wit
 - **Aware of each other and of you**: every agent sees who else is working, on what and in which app, and which app you are in, so it can plan around you. It is not told what you have open there or what you type, unless you let agents see a picture of the whole screen (under Usage).
 - **See what everyone does**: every agent has its own small pixel pet (cat, dog, bunny, frog, penguin or robot), in the app and as your permission pet. It thinks, types, waves when it has a question, naps when paused and hops when it is done: always what the agent really does. It looks at your mouse, and you can pet it. When you connect an agent it picks its own name and pet, with one short question to its model, and spare names for when it works on several things at once; you can change them. No two agents share a name. Next to it stands which model works and what pays for it, such as “Claude Max plan” or “on this computer”. On the home page they live in a small meadow; click one to give it your task, and rest the mouse on it for a short summary of what it is doing and with whom. You can switch the animations off.
 - **Your look**: seven themes with their own meadow, light, dark or like your computer, three text sizes and the time of day, under Settings.
+- **A desktop of its own**: choose per agent whether it works on your desktop, on one of its own, or on one that agents share, like the virtual desktops of Windows and the workspaces of Linux. Apps it opens go there while you stay where you are. On the home page you go and look with one click, and back with another. Apps you already had open stay on yours. If only your real mouse or keyboard can do a step, and you lend them, the window comes to you for that step. Windows has no official way to do this from a program: where it does not work, as in a Wayland session, agents work on your desktop and the app says so.
+- **Voice, if you want it**: an extra that you download under Settings (42 MB for English) and can remove again without a trace; without it, nothing listens. Press the microphone and say a task, also with the name of an agent (“Mochi, open Calculator”), or “Pause everyone”. It stops by itself when you do, and a short sentence is text in a fraction of a second on a plain 4-core processor. Your voice stays on your computer, unless you choose your browser or a service with an API key (OpenAI, Gemini, Groq). It can learn your voice and ignore other people: in a test with 40 people it knew the right one 99% of the time and took a stranger for them 0.3% of the time. A recording can fool it, so a risky step can never be allowed by voice. Agents can answer out loud, each in its own tone. One switch turns all of it off for good.
 - **Pause**: stop one agent, or all of them, and let them go on later. The others keep working.
 - **In the background**: agents keep working when you cover or minimize their window. Windows itself puts minimized Store apps, such as Settings, to sleep; cover those instead.
 - **Solving clashes together**: if two agents need the same window, such as a document you have open, they write to each other and agree on a solution. Usually both work in it at once: each text is added below the other, and nobody's text is lost. Or one of them opens its own window. Only where neither works, such as an app with one window and no text, does the second one wait. You can read what they write in the chat, and choose per agent who may do this.
@@ -36,13 +38,33 @@ On the first start, PaneChorus walks you through connecting one: an account you 
 
 | Provider | What it needs |
 | --- | --- |
-| Local or other service | [Ollama](https://ollama.com) or LM Studio running, with a model pulled (`ollama pull qwen2.5:7b`), or a service such as OpenAI, OpenRouter, Groq, Mistral, DeepSeek or xAI with its key |
+| Local or other service | [Ollama](https://ollama.com) or LM Studio running, with a model pulled (PaneChorus can download one, see below), or a service such as OpenAI, OpenRouter, Groq, Mistral, DeepSeek or xAI with its key |
 | Google Gemini | API key |
 | Anthropic Claude | API key. Claude Opus 5.6 requires 30-day data retention |
 | Codex, Claude Code, Gemini or GitHub Copilot CLI | The official program of your subscription, signed in with the **Sign in** button. PaneChorus also looks for the copy that the Claude or Codex desktop app may bring along, and uses the newest one, so updates of the app count here too. It shows whether you are signed in, and with what, without using up any of your plan. Only the first hello, when the agent picks its name, is one short question. Check that your plan allows this use |
 | OpenCode or Hermes Agent | The program itself, with the services you connected to it. Both can run commands without asking by default; PaneChorus starts them without any tools of their own, so they can only answer |
 
 API keys are read from an environment variable or saved in Windows Credential Manager or your Linux keyring, never in PaneChorus files. Small local models make mistakes; larger models follow multi-step tasks much better.
+
+PaneChorus offers three local models and downloads the one you choose: Light (`qwen2.5:1.5b`), Balanced (`granite4:3b`) and Strong (`gemma4:e2b`). They did all tasks of `demo/model_check.py` on a plain 4-core processor without a graphics card. That is a small check of 7 tasks and 14 questions about whether a task is done, so treat it as a first impression:
+
+| Model | Tasks done | Questions right | A usual task | Size | License |
+| --- | --- | --- | --- | --- | --- |
+| `gemma4:e2b` | 7 of 7 | 14 of 14 | 12 s | 4.6 GB | Apache 2.0 |
+| `qwen2.5:1.5b` | 7 of 7 | 14 of 14 | 13 s | 1.0 GB | Apache 2.0 |
+| `granite4:3b` | 7 of 7 | 14 of 14 | 17 s | 2.1 GB | Apache 2.0 |
+| `qwen3:4b` | 7 of 7 | 14 of 14 | 23 s | 2.5 GB | Apache 2.0 |
+| `qwen2.5:7b` | 7 of 7 | 14 of 14 | 28 s | 4.7 GB | Apache 2.0 |
+| `qwen2.5:3b` | 7 of 7 | 13 of 14 | 19 s | 1.9 GB | Research only |
+| `llama3.2:3b` | 7 of 7 | 12 of 14 | 10 s | 2.0 GB | Llama license |
+| `qwen3.5:2b` | 7 of 7 | 12 of 14 | 19 s | 2.7 GB | Apache 2.0 |
+| `phi4-mini` | 7 of 7 | 12 of 14 | 23 s | 2.5 GB | MIT |
+| `ministral-3:3b` | 7 of 7 | 12 of 14 | 28 s | 3.0 GB | Apache 2.0 |
+| `smollm2:1.7b` | 7 of 7 | 10 of 14 | 18 s | 1.8 GB | Apache 2.0 |
+| `qwen3:1.7b` | 6 of 7 | 11 of 14 | 10 s | 1.4 GB | Apache 2.0 |
+| `granite4:1b` | 5 of 7 | 12 of 14 | 11 s | 3.3 GB | Apache 2.0 |
+| `gemma3:4b` | 3 of 7 | 11 of 14 | 19 s | 3.4 GB | Gemma terms |
+| `llama3.2:1b` | 2 of 7 | 8 of 14 | 5 s | 1.3 GB | Llama license |
 
 New models need no update of PaneChorus: “default” follows your plan, and the model field lists what your API service offers at that moment. If a new version of one of these programs drops an option that keeps it from acting by itself, PaneChorus says so and does not use it without that option.
 

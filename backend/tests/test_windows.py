@@ -528,3 +528,26 @@ def test_two_agents_write_in_the_same_document_together(desktop, notepad, tmp_pa
 
 def test_memory_check_answers(desktop):
     assert desktop.low_memory() is False
+
+
+def test_an_agents_window_works_on_a_desktop_of_its_own(desktop, notepad):
+    rooms = desktop.rooms
+    assert rooms, "This Windows does not let pyvda make a desktop."
+    switcher, front = rooms._switcher, desktop.user_window()
+    home, there = switcher.here(), notepad.handle
+    try:
+        rooms.put(there, "agent-a", "Mochi")
+        assert switcher.here() == home and rooms.has(there) == "agent-a"
+        assert there in [w.handle for w in desktop.windows()]  # its agent still finds it
+        desktop.write_text("t", editor(desktop, notepad).index, "from another desktop")
+        assert editor(desktop, notepad).value.strip() == "from another desktop" and switcher.here() == home
+        with pytest.raises(DesktopError, match="not visible"):
+            desktop.screenshot(there)
+        rooms.visit("agent-a")
+        assert switcher.here() == switcher.of(there)
+        rooms.visit("")
+        assert switcher.here() == home and rooms.keys() == ["agent-a"]
+    finally:
+        rooms.bring(there)
+        rooms.tidy()
+    assert not rooms.keys() and not switcher.exists(rooms._made.get("agent-a", "gone")), front

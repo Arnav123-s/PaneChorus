@@ -26,7 +26,7 @@ from panechorus.engine import FINISHED_SYSTEM, Engine, all_done, finished_questi
 from panechorus.overlay import NullOverlay  # noqa: E402
 from panechorus.store import Store  # noqa: E402
 
-MODELS = {"Qwen": "qwen2.5:3b", "Llama": "llama3.2:3b"}
+MODELS = {"Qwen": "qwen2.5:1.5b", "Llama": "llama3.2:3b"}
 
 
 class Desk(FakeDesktop):

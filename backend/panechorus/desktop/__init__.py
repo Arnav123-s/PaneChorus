@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 
 class DesktopError(RuntimeError):
@@ -48,6 +48,7 @@ class Desktop(Protocol):
     available: bool
     system: str  # "windows" or "linux"
     note: str  # what does not work on this computer, in words for the user
+    rooms: Any  # desktops of their own for agents, see rooms.py, or None where the system has none
 
     def windows(self) -> list[Window]: ...
     def user_window(self) -> int: ...
@@ -68,6 +69,7 @@ class UnavailableDesktop:
     """Used where agents cannot act: chat and settings work, desktop control says plainly that it cannot."""
 
     available = False
+    rooms = None
     system = {"win32": "windows", "darwin": "mac"}.get(sys.platform, "linux")
 
     def __init__(self, note: str) -> None:

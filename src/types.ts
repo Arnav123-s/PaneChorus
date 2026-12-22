@@ -47,6 +47,8 @@ export interface AgentProfile {
   pet?: string;
   /** How it appears on the screen while it works, see cursors.py. */
   cursor?: string;
+  /** Where its windows are: with yours, on a desktop of its own, or on one that agents share. */
+  desktop?: 'mine' | 'own' | 'team';
   /** Given out by the user. Missing means helper. */
   rank?: Rank;
   /** For when it works on several things at once: a name for each. */
@@ -176,6 +178,26 @@ export interface StudioSettings {
   /** Which steps an agent of each rank may allow for agents below it. */
   rankPowers: Record<Exclude<Rank, 'helper'>, Exclude<RiskCategory, 'none'>[]>;
   askStyle: 'card' | 'pet' | 'pointer' | 'hidden';
+  /** Off: nothing listens and nobody talks, until it is switched on again. */
+  voice: boolean;
+  /** Who turns speech into text: 'app' (this computer), 'browser', or the id of an agent whose service does it. */
+  voiceHears: string;
+  /** 'computer' or the id of an agent whose service does it. */
+  voiceSpeaks: string;
+  voiceOnlyMe: boolean;
+}
+
+export type VoicePart = 'english' | 'languages' | 'owner';
+
+export interface VoiceState {
+  /** False where the voice program does not exist for this kind of computer. */
+  possible: boolean;
+  parts: VoicePart[];
+  /** To download, in MB. */
+  sizes: Record<VoicePart, number>;
+  progress: { part: VoicePart; percent: number; error: string } | null;
+  knowsOwner: boolean;
+  services: { id: string; hears: boolean; speaks: boolean }[];
 }
 
 export interface RoutingConfig {
@@ -210,6 +232,11 @@ export interface StudioState {
   desktopAvailable: boolean;
   /** What does not work on this computer, or empty. */
   desktopNote: string;
+  voice: VoiceState;
+  /** A local model that is on its way. */
+  download: { model: string; percent: number; error: string } | null;
+  /** Desktops that agents have for themselves. Null where the system has none. */
+  rooms: { open: { key: string; name: string }[]; visiting: string } | null;
   system: 'windows' | 'linux' | 'mac';
   agents: AgentProfile[];
   policy: SafetyPolicy;

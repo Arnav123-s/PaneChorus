@@ -3,6 +3,7 @@ import { MODE_LABELS, RANK_LABELS } from '../labels';
 import type { DesktopMode, SafetyPolicy, SettingsPatch, StudioSettings, StudioState } from '../types';
 import type { Look } from '../looks';
 import { LookPicker } from './LookPicker';
+import { VoiceCard } from './VoiceCard';
 import { Card, Field, INPUT, Toggle } from './ui';
 
 const CONFIRM: [keyof SafetyPolicy, string, string][] = [
@@ -26,6 +27,7 @@ export function SafetyView({ state, run, look, dark, change }: {
   return (
     <div className="space-y-5 max-w-3xl">
       <LookPicker look={look} dark={dark} change={change} />
+      <VoiceCard state={state} run={run} save={save} />
       <Card title="Ask me before" hint="Checked by PaneChorus itself, from what is really on screen. A model cannot switch this off or talk its way past it.">
         <div className="divide-y divide-slate-100 dark:divide-slate-800">
           {CONFIRM.map(([key, title, hint]) => (

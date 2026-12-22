@@ -19,10 +19,10 @@ jobs:
       fail-fast: false
       matrix:
         part: [1/2, 2/2]
-        model: [{ name: Qwen, id: "qwen2.5:3b" }, { name: Llama, id: "llama3.2:3b" }]
+        model: [{ name: Qwen, id: "qwen2.5:1.5b" }, { name: Llama, id: "llama3.2:3b" }]
         include:
           - part: ""
-            model: { name: together, id: "qwen2.5:3b llama3.2:3b" }
+            model: { name: together, id: "qwen2.5:1.5b llama3.2:3b" }
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

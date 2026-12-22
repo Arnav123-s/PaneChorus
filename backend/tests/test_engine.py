@@ -958,3 +958,51 @@ def test_a_small_model_that_should_write_does_not_wander_into_menus(make_engine,
     assert engine._detour(task, label) is detour
     task.last_text = "hello"  # written, so for example saving may come next
     assert engine._detour(task, label) is False
+
+
+@pytest.mark.parametrize("text,written,only", [
+    ("Open Notepad and write a shopping list with milk, eggs and bread", "", True),
+    ("Open Notepad and write a shopping list with milk, eggs and bread", "milk", False),
+    ("Write how much free space there is into Notepad", "", False),
+    ("Run a command and write down what it says", "", False),
+    ("Work out 3 times 4", "", False),
+])
+def test_a_small_model_that_should_write_runs_no_commands(make_engine, text, written, only):
+    engine = make_engine(agent_ollama=[])
+    assert engine._only_writes(type("T", (), {"text": text, "last_text": written})()) is only
+
+
+async def test_an_agent_opens_its_apps_on_its_own_desktop_if_there_is_one(make_engine, desktop, until):
+    class Rooms:
+        names, visiting, moved, broken = {}, "", [], False
+
+        def put(self, handle, key, name):
+            if self.broken:
+                raise DesktopError("No.")
+            self.moved.append((desktop.open[handle]["window"].title, key, name))
+
+        def keys(self):
+            return ["team"] if self.moved else []
+
+        def tidy(self):
+            pass
+
+        has = lambda self, handle: ""  # noqa: E731
+
+    desktop.rooms = Rooms()
+    engine = make_engine(agent_ollama=[step("open_app", "notepad"), step("finish", text="Done.")] * 4)
+    agent = engine.store.agent("agent-ollama")
+    for where, mode in (("mine", "co_work"), ("own", "co_work"), ("own", "guide"), ("team", "co_work")):
+        agent["desktop"], desktop.rooms.broken = where, False
+        engine.ask.answers["agent-ollama"] = [step("open_app", "notepad"), step("finish", text="Done.")]
+        task = engine.start_task("agent-ollama", "Open Notepad", mode)
+        await until(lambda: engine.approvals or done(task)())
+        engine.stop_all()
+        await until(done(task))
+    assert [m[1:] for m in desktop.rooms.moved] == [("agent-ollama", "Local Ollama"), ("team", "Agents")]
+    assert engine.state()["rooms"]["open"][0]["key"] == "team"
+    desktop.rooms.broken = True  # then it works where the user is, and says so
+    engine.ask.answers["agent-ollama"] = [step("open_app", "notepad"), step("finish", text="Done.")]
+    task = engine.start_task("agent-ollama", "Open Notepad")
+    await until(done(task))
+    assert task.status == "completed" and "on the user's desktop: No." in task.steps[0]["result"]

@@ -45,7 +45,7 @@ jobs:
 
       - name: Cache models
         uses: actions/cache@v4
-        with: { path: ollama-models, key: "models-qwen2.5-3b-llama3.2-3b" }
+        with: { path: ollama-models, key: "models-qwen2.5-1.5b-llama3.2-3b" }
       - name: Install Ollama and get the models
         run: |
           curl.exe -fsSL --retry 3 -o ollama.zip https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip
@@ -54,7 +54,7 @@ jobs:
           $server = Start-Process ollama\ollama.exe serve -WindowStyle Hidden -PassThru
           $server.PriorityClass = 'BelowNormal' # two models on four cores must not freeze the desktop
           Start-Sleep 5
-          ollama\ollama.exe pull qwen2.5:3b
+          ollama\ollama.exe pull qwen2.5:1.5b
           ollama\ollama.exe pull llama3.2:3b
 
       - name: Use the app on the real desktop and record it

@@ -32,6 +32,7 @@ def _agent(**values: Any) -> dict[str, Any]:
         "notes": "",
         "pet": "cat",
         "cursor": "pet",  # how it appears on the screen, see cursors.py
+        "desktop": "mine",  # or "own" or "team": where its windows are, see desktop/rooms.py
         "rank": "helper",
         "permissions": dict(DEFAULT_PERMISSIONS),
         "lastStatus": "unknown",
@@ -53,7 +54,7 @@ DEFAULT_STATE: dict[str, Any] = {
             cursorColor="#7256A8",
             accountLabel="This PC",
             provider="openai_compatible",
-            model="qwen2.5:7b",
+            model="qwen2.5:1.5b",
             endpoint="http://127.0.0.1:11434/v1",
             isDefault=True,
             notes="Private: runs on your own hardware. Install Ollama and pull the model first.",
@@ -154,6 +155,11 @@ DEFAULT_STATE: dict[str, Any] = {
         "showModels": True,  # next to the name on the pointer
         # Which steps an agent of each rank may allow for agents below it. Everything else goes to the user.
         "rankPowers": {"submanager": [], "manager": ["system_config"], "head": ["system_config"]},
+        # Off: no microphone button, nothing listens and nobody talks, until the user switches it on again.
+        "voice": True,
+        "voiceHears": "app",  # voice.py on this computer, "browser", or the id of an agent whose service does it
+        "voiceSpeaks": "computer",  # or the id of an agent whose service does it
+        "voiceOnlyMe": False,
         "askStyle": "card",  # or "pet", "pointer" or "hidden", see companion.py
     },
     "routing": {"visionAgentId": "", "terminalAgentId": "", "safetyReviewAgentId": ""},

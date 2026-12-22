@@ -25,6 +25,7 @@ class FakeDesktop:
         self.idle = 5000
         self.memory_is_low = False
         self.single_window = ""
+        self.rooms = None
 
     def add(self, title: str, process: str, elements: list[tuple[str, str, str]]) -> int:
         handle = 100 + len(self.open)

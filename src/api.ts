@@ -35,6 +35,23 @@ export async function fetchScreen(signal: AbortSignal): Promise<Blob> {
   return response.blob();
 }
 
+export async function sendSound(sound: Int16Array): Promise<{ text: string; owner: boolean | null }> {
+  const response = await fetch('/api/voice/hear', {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' }, body: sound.slice().buffer,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error ?? 'That did not work.');
+  return data;
+}
+
+export async function fetchSpeech(agentId: string, text: string): Promise<Blob> {
+  const response = await fetch('/api/voice/say', {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ agentId, text }),
+  });
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? 'That did not work.');
+  return response.blob();
+}
+
 export type Connection = 'connecting' | 'open' | 'closed';
 
 /** Live state from the service. There is no offline or demo data to fall back to. */

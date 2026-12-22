@@ -30,6 +30,7 @@ from jeepney.io.blocking import open_dbus_connection
 from ..overlay import has_x11
 from ..safety import TERMINALS
 from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window
+from .rooms import Rooms
 
 A11Y = "org.a11y.atspi."
 PROPERTIES = "org.freedesktop.DBus.Properties"
@@ -280,10 +281,33 @@ class _Screen:
         self.root.send_event(message, event_mask=self.X.SubstructureRedirectMask | self.X.SubstructureNotifyMask)
         self.display.sync()
 
+    def desktop_of(self, handle: int) -> int | None:
+        """The number of its workspace. None if it is on all of them."""
+        found = self._get(self.window(handle), "_NET_WM_DESKTOP")
+        return None if found is None or not len(found) or found[0] == 0xFFFFFFFF else int(found[0])
+
+    def elsewhere(self, handle: int) -> bool:
+        """On a workspace that the user is not looking at."""
+        there = self.desktop_of(handle)
+        return there is not None and there != self.number("_NET_CURRENT_DESKTOP")
+
+    def number(self, name: str) -> int:
+        found = self._get(self.root, name)
+        return int(found[0]) if found is not None and len(found) else 0
+
+    def tell(self, name: str, value: int, handle: int = 0) -> None:
+        """Ask the window manager for something."""
+        from Xlib.protocol import event
+
+        message = event.ClientMessage(window=self.window(handle) if handle else self.root, client_type=self.display.intern_atom(name),
+                                      data=(32, [value, 2 if handle else self.X.CurrentTime, 0, 0, 0]))
+        self.root.send_event(message, event_mask=self.X.SubstructureRedirectMask | self.X.SubstructureNotifyMask)
+        self.display.sync()
+
     def at(self, x: int, y: int) -> int:
         """The window that the user sees at this point."""
         for handle in self.stack():
-            if not self.minimized(handle):
+            if not self.minimized(handle) and not self.elsewhere(handle):
                 left, top, right, bottom = self.box(handle)
                 if left <= x < right and top <= y < bottom:
                     return handle
@@ -353,6 +377,67 @@ class _Screen:
             if spare:
                 self.display.change_keyboard_mapping(spare, [(0, 0)])
                 self.display.sync()
+
+
+class _Workspaces:
+    """How Linux window managers do it, see ``rooms.py``. The number of a workspace is its name."""
+
+    def __init__(self, screen: Callable[[], _Screen]) -> None:
+        self._screen = screen
+
+    def _wait(self, done: Callable[[], bool]) -> bool:
+        for _ in range(20):
+            if done():
+                return True
+            time.sleep(0.05)
+        return False
+
+    def here(self) -> int:
+        return self._screen().number("_NET_CURRENT_DESKTOP")
+
+    def exists(self, desktop: int) -> bool:
+        return desktop < self._screen().number("_NET_NUMBER_OF_DESKTOPS")
+
+    def add(self, name: str) -> int:
+        screen = self._screen()
+        count = screen.number("_NET_NUMBER_OF_DESKTOPS")
+        screen.tell("_NET_NUMBER_OF_DESKTOPS", count + 1)
+        if self._wait(lambda: screen.number("_NET_NUMBER_OF_DESKTOPS") > count):
+            return count
+        # GNOME decides about the number itself and always keeps an empty one at the end.
+        if count > 1 and self.here() != count - 1 and not self.used(count - 1):
+            return count - 1
+        raise DesktopError("This desktop does not let PaneChorus add a workspace.")
+
+    def remove(self, desktop: int) -> None:
+        count = self._screen().number("_NET_NUMBER_OF_DESKTOPS")
+        if desktop == count - 1:  # another one in between would give the ones behind it a new number
+            self._screen().tell("_NET_NUMBER_OF_DESKTOPS", count - 1)
+            self._wait(lambda: self._screen().number("_NET_NUMBER_OF_DESKTOPS") < count)
+
+    def go(self, desktop: int) -> None:
+        self._screen().tell("_NET_CURRENT_DESKTOP", desktop)
+        if not self._wait(lambda: self.here() == desktop):
+            raise DesktopError("The desktop did not switch.")
+
+    def of(self, handle: int) -> int | None:
+        return self._screen().desktop_of(handle)
+
+    def move(self, handle: int, desktop: int) -> None:
+        self._screen().tell("_NET_WM_DESKTOP", desktop, handle)
+        if not self._wait(lambda: self.of(handle) == desktop):
+            raise DesktopError("The window did not move to the other workspace.")
+
+    def everywhere(self, on: bool) -> None:
+        screen = self._screen()
+        for handle in screen.stack():
+            pid = screen.pid(handle)
+            if _is_own(screen.title(handle), pid, _process_name(pid)):
+                screen.tell("_NET_WM_DESKTOP", 0xFFFFFFFF if on else self.here(), handle)
+
+    def used(self, desktop: int) -> bool:
+        screen = self._screen()
+        return any(screen.desktop_of(h) == desktop for h in screen.stack())
 
 
 _starts: queue.SimpleQueue[threading.Thread] | None = None
@@ -514,8 +599,11 @@ class LinuxDesktop:
             "This is a Wayland session: agents read, click and write, but cannot show their cursors, press keys or borrow your mouse. "
             "Choose an X11 (Xorg) session when you sign in for everything."
         )
+        self.rooms = None
         if self._x11:
             self._screen.front()
+            if self._screen.number("_NET_NUMBER_OF_DESKTOPS"):
+                self.rooms = Rooms(_Workspaces(lambda: self._screen))
 
     @property
     def _bus(self) -> _Bus:
@@ -987,7 +1075,7 @@ class LinuxDesktop:
                 box = self._window(handle).rect
                 left, top = max(box[0], area["left"]), max(box[1], area["top"])
                 right, bottom = min(box[2], area["left"] + area["width"]), min(box[3], area["top"] + area["height"])
-                if right - left < 10 or bottom - top < 10 or self._screen.minimized(handle):
+                if right - left < 10 or bottom - top < 10 or self._screen.minimized(handle) or self._screen.elsewhere(handle):
                     raise DesktopError("That window is not visible.")
                 area = {"left": left, "top": top, "width": right - left, "height": bottom - top}
             shot = grabber.grab(area)

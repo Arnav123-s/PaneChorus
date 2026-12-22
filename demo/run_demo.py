@@ -310,7 +310,7 @@ class Demo:
         self.say("1. Two real local models are connected. Each one is tested against its own server.")
         self.go("My agents")
         self.page.get_by_role("button", name="Check", exact=True).first.click()
-        expect(self.page.get_by_text("Connected, qwen2.5:3b is available.")).to_be_visible(timeout=20_000)
+        expect(self.page.get_by_text("Connected, qwen2.5:1.5b is available.")).to_be_visible(timeout=20_000)
         ready = [a["name"] for a in api("GET", "/state")["agents"] if a["lastStatus"] == "ready"]
         report("Two different models are ready", len(ready) >= 2, ", ".join(ready))
         time.sleep(3)
@@ -497,7 +497,7 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
 
     # Load both models first, so the video does not start with a long wait.
-    for model in ("qwen2.5:3b", "llama3.2:3b"):
+    for model in ("qwen2.5:1.5b", "llama3.2:3b"):
         body = json.dumps({"model": model, "prompt": "Hi", "stream": False, "options": {"num_predict": 1}}).encode()
         urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:11434/api/generate", data=body), timeout=300).read()
 
@@ -521,7 +521,7 @@ def main() -> None:
         report("The packaged app starts", state["desktopAvailable"], f"Version {state['version']}")
 
         qwen = next(a for a in state["agents"] if a["id"] == "agent-ollama")
-        api("PUT", "/agents", {**qwen, "name": "Qwen", "shortTag": "Qwen", "model": "qwen2.5:3b", "pet": "cat", "notes": "Local model on this PC."})
+        api("PUT", "/agents", {**qwen, "name": "Qwen", "shortTag": "Qwen", "model": "qwen2.5:1.5b", "pet": "cat", "notes": "Local model on this PC."})
         api("PUT", "/agents", {**qwen, "id": "", "name": "Llama", "shortTag": "Llama", "model": "llama3.2:3b", "cursorColor": "#BE123C", "pet": "dog", "notes": "A second local model on this PC."})
         for agent in api("GET", "/state")["agents"]:
             if agent["name"] in ("Qwen", "Llama"):

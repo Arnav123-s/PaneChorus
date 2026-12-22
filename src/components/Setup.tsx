@@ -21,12 +21,18 @@ const KEYS: { provider: AgentProvider; name: string; color: string; model: strin
   { provider: 'gemini', name: 'Gemini', color: '#3B6EA5', model: 'gemini-3.8-flash', endpoint: '', envVarName: 'GEMINI_API_KEY', vision: true, where: 'aistudio.google.com' },
 ];
 const BASE = { accountLabel: '', notes: '', model: 'default', endpoint: '', envVarName: '', supportsVision: false, permissions: DEFAULT_PERMISSIONS };
-const LOCAL_MODEL = 'qwen2.5:7b';
+/** From demo/model_check.py compare: these did all of its tasks. The others it tried are in the README. */
+const LOCAL_MODELS = [
+  { id: 'qwen2.5:1.5b', name: 'Light', size: '1 GB', by: 'Alibaba Qwen', says: 'A good start for almost any computer.' },
+  { id: 'granite4:3b', name: 'Balanced', size: '2 GB', by: 'IBM Granite', says: 'For computers with some memory to spare.' },
+  { id: 'gemma4:e2b', name: 'Strong', size: '5 GB', by: 'Google Gemma', says: 'Fast answers, but large. For computers with much memory.' },
+];
 
 /** The first start, for somebody who never did this: three ways, one choice, and a check that is real. */
 export function Setup({ state, run, onMore }: { state: StudioState; run: Run; onMore: () => void }) {
   const [way, setWay] = useState<Way | null>(null);
   const [checking, setChecking] = useState('');
+  const [local, setLocal] = useState(LOCAL_MODELS[0].id);
   const find = (provider: AgentProvider) =>
     state.agents.find((a) => a.provider === provider && (provider !== 'openai_compatible' || a.endpoint.includes(':11434')));
 
@@ -49,6 +55,14 @@ export function Setup({ state, run, onMore }: { state: StudioState; run: Run; on
     })());
     setChecking('');
   };
+
+  const getLocal = () =>
+    run((async () => {
+      const id = find('openai_compatible')?.id
+        ?? ((await send('PUT', '/agents', { ...BASE, provider: 'openai_compatible', name: 'Local', shortTag: 'Local', model: local, endpoint: 'http://127.0.0.1:11434/v1', cursorColor: '#2F7F73' })) as { id: string }).id;
+      await send('POST', `/agents/${id}/download`, { model: local });
+    })());
+  const coming = state.download && !state.download.error ? state.download : null;
 
   return (
     <section aria-label="First start" className="pop-in rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm p-6 sm:p-8">
@@ -88,12 +102,26 @@ export function Setup({ state, run, onMore }: { state: StudioState; run: Run; on
         <ol className="mt-6 space-y-4 text-sm">
           <Step number={1}>Install <a href="https://ollama.com/download" target="_blank" rel="noreferrer" className="underline font-semibold">Ollama</a>. It runs the model on your computer.</Step>
           <Step number={2}>
-            Open a terminal and get a model (about 5 GB):
-            <Command text={`ollama pull ${LOCAL_MODEL}`} />
+            Choose a model. All three are open, free, and stay on this computer.
+            <div role="radiogroup" aria-label="Model" className="mt-2 grid gap-2 sm:grid-cols-3">
+              {LOCAL_MODELS.map((m) => (
+                <label key={m.id} className={`cursor-pointer rounded-xl border-2 p-3 transition has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-brand ${local === m.id ? 'border-brand bg-brand/10' : 'border-slate-200 dark:border-slate-700 hover:border-slate-400'}`}>
+                  <input type="radio" name="local-model" className="sr-only" checked={local === m.id} onChange={() => setLocal(m.id)} />
+                  <b className="text-base">{m.name}</b> <span className="text-slate-600 dark:text-slate-300">{m.size}</span>
+                  <span className="mt-0.5 block">{m.says}</span>
+                  <span className="mt-1 block text-slate-500 dark:text-slate-400">{m.by}, {m.id}</span>
+                </label>
+              ))}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <Button variant="primary" disabled={Boolean(coming)} onClick={() => void getLocal()}>{coming ? `Downloading… ${coming.percent}%` : 'Download'}</Button>
+              {coming && <progress aria-label="Download" max={100} value={coming.percent} className="h-2 flex-1 accent-brand" />}
+              {state.download?.error && <span role="alert" className="text-rose-700 dark:text-rose-300">{state.download.error}</span>}
+            </div>
           </Step>
           <Step number={3}>
             <Result agent={find('openai_compatible')} busy={checking === 'openai_compatible'}
-              onCheck={() => void check('openai_compatible', { name: 'Local', model: LOCAL_MODEL, endpoint: 'http://127.0.0.1:11434/v1', cursorColor: '#2F7F73' })} />
+              onCheck={() => void check('openai_compatible', { name: 'Local', model: local, endpoint: 'http://127.0.0.1:11434/v1', cursorColor: '#2F7F73' })} />
           </Step>
         </ol>
       )}

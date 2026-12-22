@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hmac
 import json
 import re
@@ -12,10 +13,11 @@ from typing import Any
 
 from aiohttp import WSMsgType, web
 
-from . import __version__, companion, cursors, providers, secrets_store
+from . import __version__, companion, cursors, providers, secrets_store, service_voice
 from .desktop import DesktopError
 from .engine import Engine, EngineError, new_id
 from .providers import ProviderError
+from .voice import PARTS, VoiceError
 from .safety import RANKS, RISK_POLICY_KEYS
 from .store import DEFAULT_PERMISSIONS, PROVIDERS
 
@@ -45,7 +47,7 @@ async def guard(request: web.Request, handler):
             return web.json_response({"error": "Open PaneChorus from its own window."}, status=401)
     try:
         response = await handler(request)
-    except (EngineError, DesktopError, ProviderError) as exc:
+    except (EngineError, DesktopError, ProviderError, VoiceError) as exc:
         return web.json_response({"error": str(exc)}, status=400)
     except json.JSONDecodeError:
         return web.json_response({"error": "Invalid request."}, status=400)
@@ -289,6 +291,10 @@ async def settings(request):
                 valid = value in CHOICES[key]
             elif key in LIMITS:
                 valid = type(value) is int and LIMITS[key][0] <= value <= LIMITS[key][1]
+            elif key in ("voiceHears", "voiceSpeaks"):
+                agent = engine.store.agent(value) if isinstance(value, str) else None
+                what = "hears" if key == "voiceHears" else "speaks"
+                valid = value in (("app", "browser") if what == "hears" else ("computer",)) or bool(agent and service_voice.offers(agent)[what])
             elif group == "routing":
                 valid = value == "" or engine.store.agent(value) is not None
             else:
@@ -327,6 +333,7 @@ def clean_agent(data: dict[str, Any]) -> dict[str, Any]:
     return {**text, "notes": text["notes"][:500], "supportsVision": bool(data.get("supportsVision")), "permissions": permissions,
             "rank": data["rank"] if data.get("rank") in RANKS else "helper",
             "pet": data["pet"] if data.get("pet") in companion.PETS else "cat",
+            "desktop": data["desktop"] if data.get("desktop") in ("mine", "own", "team") else "mine",
             "cursor": data["cursor"] if data.get("cursor") in cursors.STYLES else "pet"}
 
 
@@ -386,6 +393,9 @@ async def delete_agent(request):
             chat["members"].remove(agent["id"])
             if not chat["members"]:  # an empty list would mean everyone
                 engine.store.data["chats"].remove(chat)
+    for key, instead in (("voiceHears", "app"), ("voiceSpeaks", "computer")):
+        if engine.store.data["settings"][key] == request.match_info["id"]:
+            engine.store.data["settings"][key] = instead
     for key, value in engine.store.data["routing"].items():
         if value == agent["id"]:
             engine.store.data["routing"][key] = ""
@@ -444,6 +454,93 @@ async def introduce_agents(request):
     return web.json_response({"named": await request.app[ENGINE].introduce_all()})
 
 
+@routes.post("/api/agents/{id}/download")
+async def download_model(request):
+    engine, model = request.app[ENGINE], str((await body(request)).get("model") or "")
+    agent = engine.store.agent(request.match_info["id"])
+    if not agent or not re.fullmatch(r"[\w.-]+(/[\w.-]+)*(:[\w.-]+)?", model):
+        raise EngineError("Which model, and for which agent?")
+    engine.get_local_model(agent, model)
+    return ok()
+
+
+def with_voice(request) -> Engine:
+    engine = request.app[ENGINE]
+    if not engine.store.data["settings"]["voice"]:
+        raise EngineError("Voice is switched off under Settings.")
+    return engine
+
+
+@routes.post("/api/voice/install")
+async def install_voice(request):
+    engine, part = with_voice(request), str((await body(request)).get("part") or "")
+    if part not in PARTS:
+        raise EngineError("Unknown part.")
+    engine._spawn(engine.voice.install(part))
+    return ok()
+
+
+@routes.post("/api/voice/remove")
+async def remove_voice(request):
+    engine, part = request.app[ENGINE], str((await body(request)).get("part") or "")
+    await engine.voice.remove(part)  # also while voice is off
+    if part in ("", "owner"):
+        engine.store.data["settings"]["voiceOnlyMe"] = False
+        engine.store.save()
+        engine.on_change()
+    return ok()
+
+
+@routes.post("/api/voice/ready")
+async def ready_voice(request):
+    await with_voice(request).voice.warm_up()
+    return ok()
+
+
+@routes.post("/api/voice/hear")
+async def hear(request):
+    engine, sound = with_voice(request), await request.read()
+    settings = engine.store.data["settings"]
+    only_me = settings["voiceOnlyMe"]
+    if settings["voiceHears"] == "app":
+        return web.json_response(await engine.voice.hear(sound, only_me))
+    agent = engine.store.agent(settings["voiceHears"])
+    if not agent:
+        raise EngineError("Choose who listens, under Settings.")
+    if only_me and not await engine.voice.is_owner(sound):  # nobody else's words leave this computer
+        return web.json_response({"text": "", "owner": False})
+    return web.json_response({"text": await service_voice.hear(agent, sound), "owner": True if only_me else None})
+
+
+@routes.post("/api/voice/owner")
+async def learn_owner(request):
+    sounds = (await body(request)).get("sounds")
+    if not isinstance(sounds, list) or not 1 <= len(sounds) <= 5:
+        raise EngineError("Invalid request.")
+    try:
+        recordings = [base64.b64decode(sound, validate=True) for sound in sounds]
+    except (TypeError, ValueError) as exc:
+        raise EngineError("Invalid request.") from exc
+    await with_voice(request).voice.learn_owner(recordings)
+    return ok()
+
+
+@routes.post("/api/voice/say")
+async def say(request):
+    engine, data = with_voice(request), await body(request)
+    agent = engine.store.agent(engine.store.data["settings"]["voiceSpeaks"])
+    if not agent:
+        raise EngineError("Choose who speaks, under Settings.")
+    sound_of = sum(str(data.get("agentId") or "").encode())
+    return web.Response(body=await service_voice.speak(agent, str(data.get("text") or ""), sound_of), content_type="audio/wav")
+
+
+@routes.post("/api/rooms/visit")
+async def visit_room(request):
+    await request.app[ENGINE].visit_room(str((await body(request)).get("key") or ""))
+    return ok()
+
+
 @routes.put("/api/agents/{id}/key")
 async def save_key(request):
     engine = request.app[ENGINE]
@@ -459,7 +556,7 @@ async def save_key(request):
 
 
 def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bridge_token: str = "") -> web.Application:
-    app = web.Application(middlewares=[guard], client_max_size=256 * 1024)
+    app = web.Application(middlewares=[guard], client_max_size=4 * 1024 * 1024)
     app[ENGINE], app[TOKEN], app[PORTS], app[SOCKETS] = engine, token, ports, set()
     app[BRIDGE_TOKEN] = bridge_token
     app.add_routes(routes)

@@ -404,3 +404,62 @@ def test_two_agents_write_in_the_same_document_together(desktop, notepad, tmp_pa
 
 def test_memory_check_answers(desktop):
     assert desktop.low_memory() is False
+
+
+def test_agents_work_on_a_desktop_of_their_own_while_the_user_stays(desktop, user, tmp_path):
+    screen, window, letter = desktop._screen, *user
+    home, count = screen.number("_NET_CURRENT_DESKTOP"), screen.number("_NET_NUMBER_OF_DESKTOPS")
+    engine = Engine(Store(tmp_path / "home"), desktop, NullOverlay(), Script(
+        agent_a=[step("open_app", "notepad"), step("write_text", element="Text Editor", text="from another desktop"), step("finish", text="Done.")],
+    ))
+    agents(engine, "a")
+    agent = engine.store.agent("agent-a")
+    agent["desktop"] = "own"
+    indexes = {}
+    look = desktop.snapshot
+
+    def snapshot(handle, owner):  # the script names the element, its number is only known then
+        shot = look(handle, owner)
+        indexes.update({e.name or e.type: e.index for e in shot.elements if e.type in ("Edit", "Document")})
+        for queue in engine.ask.answers.values():
+            for answer in queue:
+                if answer.get("action") == "write_text" and indexes:
+                    answer["element"] = next(iter(indexes.values()))
+        return shot
+
+    desktop.snapshot = snapshot
+
+    async def work():
+        task = engine.start_task("agent-a", "x", "co_work")
+        for _ in range(1500):
+            if not engine.running():
+                break
+            await asyncio.sleep(0.02)
+        assert task.status == "completed", (task.summary, [(s["title"], s["result"]) for s in task.steps])
+        mine = task.window.handle
+        assert screen.desktop_of(mine) not in (home, None) and screen.number("_NET_CURRENT_DESKTOP") == home and screen.front() == window.handle
+        assert editor(desktop, task.window).value == "from another desktop"
+        with pytest.raises(DesktopError, match="not visible"):
+            desktop.screenshot(mine)  # else it would be a picture of the user's own window
+        assert engine.state()["rooms"] == {"open": [{"key": "agent-a", "name": agent["name"]}], "visiting": ""}
+        await engine.visit_room("agent-a")
+        assert screen.number("_NET_CURRENT_DESKTOP") == screen.desktop_of(mine)
+        await engine.visit_room("")
+        assert screen.number("_NET_CURRENT_DESKTOP") == home and desktop.rooms.keys() == ["agent-a"]  # there is still work on it
+        close(desktop, task.window)
+        assert wait_for(lambda: mine not in screen.stack())
+        await engine.close()
+
+    asyncio.run(work())
+    assert screen.number("_NET_NUMBER_OF_DESKTOPS") == count
+
+
+def test_the_window_comes_to_the_user_when_it_needs_the_real_keyboard(desktop, notepad):
+    screen, home = desktop._screen, desktop._screen.number("_NET_CURRENT_DESKTOP")
+    desktop.rooms.put(notepad.handle, "team", "Agents")
+    assert desktop.rooms.has(notepad.handle) == "team" and screen.elsewhere(notepad.handle)
+    desktop.rooms.bring(notepad.handle)
+    assert not desktop.rooms.has(notepad.handle) and screen.desktop_of(notepad.handle) == home
+    desktop.press_keys(notepad.handle, "ctrl+a", borrow=True)
+    desktop.rooms.put(notepad.handle, "team", "Agents")
+    assert desktop.rooms.has(notepad.handle) == "team"

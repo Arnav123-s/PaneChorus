@@ -11,14 +11,18 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from . import providers
 from .actions import ACTIONS, Action, FINISHED_SCHEMA, InvalidAction, exact_schema, parse_action, schema_for
 from .companion import PETS
 from .cursors import first_word
 from .desktop import Desktop, DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window
+from .desktop.rooms import SHARED
 from .safety import RANKS, SAFE, Risk, classify, may_answer, needs_approval
+from .service_voice import offers
 from .store import Store
+from .voice import Voice
 
 APPS = ["notepad", "calculator", "paint", "wordpad", "explorer", "settings", "browser"]
 ALSO_CALLED = {"notepad": "text editor|editor|gedit|kate|mousepad", "calculator": "calc", "explorer": "file manager|nautilus|dolphin", "browser": "firefox|chrome|chromium|edge"}
@@ -315,6 +319,8 @@ class Engine:
         self._io = ThreadPoolExecutor(max_workers=8, thread_name_prefix="io")
         self._events: asyncio.AbstractEventLoop | None = None
         self._background: set[asyncio.Task] = set()
+        self.voice = Voice(store.directory, lambda: self.on_change())
+        self.download: dict | None = None  # a local model that is on its way
         self._writing: dict[int, asyncio.Lock] = {}  # per window, so that no text gets lost between looking and writing
 
     async def _ask(self, agent: dict, *question) -> providers.Reply:
@@ -334,8 +340,60 @@ class Engine:
             "suggestions": self.suggestions, "chatBusy": self.chat_busy,
             "desktopAvailable": self.desktop.available,
             "desktopNote": self.desktop.note,
+            "rooms": self.rooms(),
+            "download": self.download,
+            "voice": {**self.voice.state(), "services": [{"id": a["id"], **offers(a)} for a in data["agents"] if offers(a)["hears"]]},
             "system": self.desktop.system,
         }
+
+    def rooms(self) -> dict | None:
+        """The desktops that agents have for themselves, or None where the system has none."""
+        rooms = self.desktop.rooms
+        return rooms and {"open": [{"key": key, "name": rooms.names.get(key, "")} for key in rooms.keys()], "visiting": rooms.visiting}
+
+    async def visit_room(self, key: str) -> None:
+        """Take the user to such a desktop, or back to their own."""
+        if not self.desktop.rooms:
+            raise EngineError("This system has no separate desktops.")
+        await self.in_background(self.desktop.rooms.visit, key)
+        self.on_change()
+
+    async def _to_its_room(self, task: Task, window: Window) -> str:
+        """Move a window that this agent opened to the desktop where it works. Says so if that did not work: the window stays where it is then."""
+        where, rooms = task.agent.get("desktop", "mine"), self.desktop.rooms
+        if where == "mine" or not rooms or task.mode != "co_work" or window.handle in task.shared:
+            return ""
+        key, name = (SHARED, "Agents") if where == "team" else (task.agent["id"], task.agent["name"])
+        try:
+            await self.in_background(rooms.put, window.handle, key, name)
+        except DesktopError as exc:
+            return f" It is on the user's desktop: {exc}"
+        return ""
+
+    def get_local_model(self, agent: dict, model: str) -> None:
+        """Download a model for an agent that uses Ollama on this computer. It switches to the model once that is there."""
+        host = urlsplit(agent["endpoint"]).hostname
+        if agent["provider"] != "openai_compatible" or host not in ("127.0.0.1", "localhost", "::1"):
+            raise EngineError("Only for a model on this computer.")
+        if self.download and not self.download["error"]:
+            raise EngineError("Another model is still downloading.")
+        self.download = {"model": model, "percent": 0, "error": ""}
+
+        async def get() -> None:
+            try:
+                async for percent in providers.download_local(agent["endpoint"], model):
+                    if self.download["percent"] != percent:
+                        self.download["percent"] = percent
+                        self.on_change()
+                agent["model"] = model
+                self.store.save()
+                self.download = None
+                agent["lastStatus"], agent["lastMessage"] = await providers.check(agent)
+            except providers.ProviderError as exc:
+                self.download["error"] = str(exc)
+            self.on_change()
+
+        self._spawn(get())
 
     def _spawn(self, coroutine) -> asyncio.Task:
         task = asyncio.get_running_loop().create_task(coroutine)
@@ -464,7 +522,13 @@ class Engine:
         for task in list(self._background):
             task.cancel()
         await asyncio.gather(*self._background, return_exceptions=True)
+        await self.voice.stop()
         self.overlay.close()
+        if self.desktop.rooms:
+            try:
+                await asyncio.wait_for(self.in_background(self.desktop.rooms.tidy), 5)
+            except (DesktopError, TimeoutError, RuntimeError):
+                pass
         self._ui.shutdown(wait=False, cancel_futures=True)
         self._io.shutdown(wait=False, cancel_futures=True)
 
@@ -708,6 +772,8 @@ class Engine:
             return schema_for(actions)
         if not ABOUT_WEB.search(task.text):
             actions = [a for a in actions if a != "open_url"]
+        if "write_text" in actions and self._only_writes(task):
+            actions = [a for a in actions if a != "run_command"]
         usable = [(label, e.type) for label, e in zip(task.labels, task.snapshot.elements if task.snapshot else []) if e.enabled]
         return exact_schema(
             actions, self._sensible_apps(task), self._sensible_windows(task), [t.tag for t in self.running() if t is not task],
@@ -715,6 +781,12 @@ class Engine:
             [label for label, kind in usable if kind != "Text" and not (kind == "MenuItem" and self._detour(task, label))],
             given_command(task.text),
         )
+
+    @staticmethod
+    def _only_writes(task: Task) -> bool:
+        """For small local models: their text is still to be written, and the task says nothing about commands."""
+        return (not task.last_text and bool(re.search(r"\b(?:write|type)\b", task.text, re.I))
+                and not re.search(r"\b(?:run|command|powershell|bash|shell|terminal|free space|disk|folder|file)\b", task.text, re.I))
 
     @staticmethod
     def _detour(task: Task, label: str) -> bool:
@@ -929,10 +1001,11 @@ class Engine:
         return risk
 
     async def _execute(self, task: Task, action: Action, borrow: bool) -> str:
-        policy = self.store.data["policy"]
         kind = action.action
         if kind in ("open_app", "open_url"):
             agents = frozenset(t.window.handle for t in self.running() if t.window)
+            separate = task.agent.get("desktop", "mine") != "mine"
+            before = {w.handle for w in await self.in_background(self.desktop.windows)} if separate else set()
             if kind == "open_app":
                 opened = await self.in_background(self.desktop.open_app, action.target, action.text, agents)
             else:
@@ -942,8 +1015,9 @@ class Engine:
             task.window = opened
             task.opened.add(opened.handle)
             task.apps[opened.handle] = action.target.strip().lower()
+            moved = await self._to_its_room(task, opened) if separate and opened.handle not in before else ""
             self._point(task, None)
-            return f"Opened {task.window.title!r}."
+            return f"Opened {task.window.title!r}.{moved}"
         if kind == "focus_window":
             windows: list[Window] = getattr(task, "windows", [])
             match = re.fullmatch(r"w?(\d+)", action.target.strip().lower())
@@ -969,6 +1043,17 @@ class Engine:
             return output
         if task.window is None:
             raise DesktopError("Open or focus a window first.")
+        if borrow and self.desktop.rooms and (room := await self.in_background(self.desktop.rooms.has, task.window.handle)):
+            # The real mouse and keyboard are where the user is, so the window comes there for this one step.
+            await self.in_background(self.desktop.rooms.bring, task.window.handle)
+            try:
+                return await self._execute_in_window(task, action, borrow)
+            finally:
+                await self.in_background(self.desktop.rooms.put, task.window.handle, room, self.desktop.rooms.names.get(room, ""))
+        return await self._execute_in_window(task, action, borrow)
+
+    async def _execute_in_window(self, task: Task, action: Action, borrow: bool) -> str:
+        policy, kind = self.store.data["policy"], action.action
         if kind == "click":
             return await self._on_ui(
                 self.desktop.click, task.id, action.element, task.mode == "control",
@@ -1021,6 +1106,8 @@ class Engine:
         self.on_change()
 
     def settings_changed(self) -> None:
+        if not self.store.data["settings"]["voice"]:
+            self._spawn(self.voice.stop())
         for task in self.running():
             if task.pointer:
                 self._draw_pointer(task)

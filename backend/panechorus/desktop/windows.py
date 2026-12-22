@@ -29,6 +29,7 @@ from PIL import Image
 
 from ..safety import TERMINALS
 from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window
+from .rooms import Rooms
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -219,6 +220,93 @@ def _cursor() -> tuple[int, int]:
     return point.x, point.y
 
 
+class _VirtualDesktops:
+    """How Windows does it, see ``rooms.py``. Microsoft has no official way to do this from a program, so a new Windows can need a new pyvda."""
+
+    def __init__(self, com: Callable[[], None]) -> None:
+        self._com = com
+        self._module().VirtualDesktop.current()  # fails here if this Windows is unknown
+
+    def _module(self):
+        self._com()
+        import pyvda
+
+        return pyvda
+
+    def _desktop(self, desktop: str):
+        return next((d for d in self._module().get_virtual_desktops() if str(d.id) == desktop), None)
+
+    def here(self) -> str:
+        return str(self._module().VirtualDesktop.current().id)
+
+    def exists(self, desktop: str) -> bool:
+        return self._desktop(desktop) is not None
+
+    def add(self, name: str) -> str:
+        made = self._module().VirtualDesktop.create()
+        try:
+            made.rename(name)
+        except Exception:  # older Windows has no names for them
+            pass
+        return str(made.id)
+
+    def remove(self, desktop: str) -> None:
+        self._desktop(desktop).remove(self._module().VirtualDesktop.current())
+
+    def go(self, desktop: str) -> None:
+        there = self._desktop(desktop)
+        if not there:
+            raise DesktopError("That desktop is no longer there.")
+        there.go()
+        for _ in range(40):
+            if self.here() == desktop:
+                return
+            time.sleep(0.05)
+        raise DesktopError("Windows did not switch to that desktop.")
+
+    def of(self, handle: int) -> str | None:
+        try:
+            return str(self._module().AppView(handle).desktop_id)
+        except Exception:  # closed, or a kind of window that belongs to no desktop
+            return None
+
+    def move(self, handle: int, desktop: str) -> None:
+        there = self._desktop(desktop)
+        try:
+            self._module().AppView(handle).move(there)
+        except Exception as exc:
+            raise DesktopError("Windows did not move the window to the other desktop.") from exc
+        for _ in range(40):
+            if self.of(handle) == desktop:
+                return
+            time.sleep(0.05)
+        raise DesktopError("Windows did not move the window to the other desktop.")
+
+    def everywhere(self, on: bool) -> None:
+        for handle in _all_windows():
+            if _title(handle).startswith(OWN_TITLE) and user32.IsWindowVisible(wintypes.HWND(handle)):
+                try:
+                    view = self._module().AppView(handle)
+                    view.pin() if on else view.unpin()
+                except Exception:  # not a window that can be on a desktop, such as a pointer
+                    continue
+
+    def used(self, desktop: str) -> bool:
+        return any(user32.IsWindowVisible(wintypes.HWND(h)) and _title(h) and self.of(h) == desktop for h in _all_windows())
+
+
+def _all_windows() -> list[int]:
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(handle, _):
+        found.append(int(handle))
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return found
+
+
 class WindowsDesktop:
     available = True
     system = "windows"
@@ -229,6 +317,10 @@ class WindowsDesktop:
         self._launch_lock = threading.Lock()
         self._controls: dict[str, tuple[int, dict[int, auto.Control]]] = {}
         self._commands: dict[subprocess.Popen, str] = {}
+        try:
+            self.rooms = Rooms(_VirtualDesktops(self._com))
+        except Exception:  # a Windows without them, or one that pyvda does not know yet
+            self.rooms = None
 
     def _com(self) -> None:
         if not getattr(self._thread, "ready", None):
@@ -244,7 +336,8 @@ class WindowsDesktop:
             if not user32.IsWindowVisible(wintypes.HWND(handle)):
                 return True
             title = _title(handle)
-            if _cloaked(handle) or not title or title == "Program Manager":
+            hidden = _cloaked(handle) and not (self.rooms and self.rooms.has(int(handle)))
+            if hidden or not title or title == "Program Manager":
                 return True
             kind = ctypes.create_unicode_buffer(64)
             user32.GetClassNameW(wintypes.HWND(handle), kind, 64)
@@ -609,7 +702,7 @@ class WindowsDesktop:
                 left, top = max(rect.left, area["left"]), max(rect.top, area["top"])
                 right = min(rect.right, area["left"] + area["width"])
                 bottom = min(rect.bottom, area["top"] + area["height"])
-                if right - left < 10 or bottom - top < 10:
+                if right - left < 10 or bottom - top < 10 or _cloaked(handle):
                     raise DesktopError("That window is not visible.")
                 area = {"left": left, "top": top, "width": right - left, "height": bottom - top}
             shot = grabber.grab(area)

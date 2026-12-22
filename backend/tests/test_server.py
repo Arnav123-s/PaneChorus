@@ -371,3 +371,71 @@ def test_where_windows_desktop_apps_keep_their_cli(monkeypatch, tmp_path):
         path.chmod(0o755)
     assert providers._installed("claude") == [str(claude)] and providers._installed("codex") == [str(codex)]
     assert providers._installed("gemini") == []
+
+
+async def test_a_local_model_is_downloaded_from_inside_the_app(client):
+    asked, go = [], asyncio.Event()
+
+    async def pull(request):
+        asked.append((await request.json())["model"])
+        answer = web.StreamResponse()
+        await answer.prepare(request)
+        if asked[-1] == "gone":
+            await answer.write(b'{"error":"file does not exist"}\n')
+            return answer
+        await answer.write(b'{"status":"pulling","total":200,"completed":50}\n')
+        await go.wait()
+        await answer.write(b'{"status":"pulling","total":200,"completed":200}\n{"status":"success"}\n')
+        return answer
+
+    async def settled(done):
+        for _ in range(200):
+            if done():
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError(client.engine.download)
+
+    async def ask(model):
+        return (await client.post("/api/agents/agent-ollama/download", json={"model": model}, headers=AUTH)).status
+
+    app = web.Application()
+    app.router.add_post("/api/pull", pull)
+    agent = client.engine.store.agent("agent-ollama")
+    async with TestServer(app) as service:
+        agent["endpoint"], before = str(service.make_url("/v1")), agent["model"]
+        assert await ask("small:1b") == 200
+        await settled(lambda: client.engine.download["percent"] == 25)
+        assert agent["model"] == before and await ask("other:1b") == 400  # one at a time
+        go.set()
+        await settled(lambda: client.engine.download is None and agent["lastStatus"] == "ready")
+        assert agent["model"] == "small:1b"
+        assert await ask("gone") == 200
+        await settled(lambda: client.engine.download["error"])
+        assert "file does not exist" in client.engine.download["error"] and agent["model"] == "small:1b"
+        assert await ask("no; rm") == 400
+    agent["endpoint"] = "https://api.example.com/v1"
+    assert await ask("small:1b") == 400
+    assert asked == ["small:1b", "gone"]
+
+
+async def test_voice_can_be_switched_off_for_good(client):
+    async def setting(**what):
+        return (await client.put("/api/settings", json={"settings": what}, headers=AUTH)).status
+
+    async def post(path, **data):
+        response = await client.post(f"/api/voice/{path}", json=data, headers=AUTH)
+        return response.status, (await response.json())["error"] if response.status != 200 else ""
+
+    assert client.engine.state()["voice"]["parts"] == []
+    assert "not downloaded" in (await post("hear"))[1]
+    assert await setting(voiceHears="agent-gemini") == 200 and await setting(voiceHears="agent-ollama") == 400  # a local model has no voice service
+    assert await setting(voiceSpeaks="browser") == 400 and await setting(voiceHears=5) == 400
+    assert await setting(voice=False, voiceOnlyMe=True) == 200
+    for path, data in (("install", {"part": "english"}), ("ready", {}), ("hear", {}), ("owner", {"sounds": ["AAAA"]}), ("say", {"text": "x"})):
+        assert await post(path, **data) == (400, "Voice is switched off under Settings.")
+    assert (await post("remove"))[0] == 200  # but it can always go
+    assert client.engine.store.data["settings"]["voiceOnlyMe"] is False
+    assert json.loads(client.engine.store.path.read_text(encoding="utf-8"))["settings"]["voice"] is False  # also after a restart
+    assert await setting(voice=True) == 200
+    assert (await client.delete("/api/agents/agent-gemini", headers=AUTH)).status == 200
+    assert client.engine.store.data["settings"]["voiceHears"] == "app"

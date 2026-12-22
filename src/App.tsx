@@ -14,7 +14,10 @@ import { SystemView } from './components/SystemView';
 import { Button } from './components/ui';
 import { isActive } from './labels';
 import { useLook } from './looks';
-import type { NavSection } from './types';
+import { useSpokenNews } from './voice';
+import type { AgentTask, Approval, NavSection } from './types';
+
+const NONE: never[] = [];
 
 const TITLES: Record<NavSection, string> = {
   studio: 'Home',
@@ -30,6 +33,7 @@ export default function App() {
   const [section, setSection] = useState<NavSection>('studio');
   const [menuOpen, setMenuOpen] = useState(false);
   const { look, dark, change } = useLook();
+  useSpokenNews((state?.approvals ?? NONE) as Approval[], (state?.tasks ?? NONE) as AgentTask[], state?.settings);
 
   if (!state || connection !== 'open') {
     return (
