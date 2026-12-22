@@ -310,6 +310,7 @@ class HeldKeys(threading.Thread):
     def __init__(self, wrong: Callable[[], bool]) -> None:
         super().__init__(name="held keys", daemon=True)
         self._wrong, self._held, self._since, self._off_until = wrong, [], 0.0, 0.0
+        self._passing, self._sent = 0, 0.0  # how many keys that waited are on their way now, and since when
         self._ready, self._done, self._tap = threading.Event(), threading.Event(), None
         self.start()
         self._ready.wait(1)
@@ -331,11 +332,15 @@ class HeldKeys(threading.Thread):
         while not self._done.is_set():
             with pool():
                 q.CFRunLoopRunInMode(q.kCFRunLoopDefaultMode, 0.005, True)
-                if self._held and (time.monotonic() > self._since + self.MOST or not self._wrong()):
+                if self._held and not self._overtakes() and (time.monotonic() > self._since + self.MOST or not self._wrong()):
                     self._go_on()
         with pool():
+            self._wrong, until = lambda: False, time.monotonic() + 0.5
+            while (self._held or self._overtakes()) and time.monotonic() < until:
+                if not self._overtakes():
+                    self._go_on()
+                q.CFRunLoopRunInMode(q.kCFRunLoopDefaultMode, 0.005, True)
             self._go_on()
-            q.CFRunLoopRunInMode(q.kCFRunLoopDefaultMode, 0.02, False)  # they come by here once more
             q.CGEventTapEnable(self._tap, False)
             q.CFMachPortInvalidate(self._tap)
 
@@ -345,19 +350,25 @@ class HeldKeys(threading.Thread):
             Quartz.CGEventTapEnable(self._tap, True)
             return event
         if Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUserData) == self.OURS:
+            self._passing -= 1
             return event
         now = time.monotonic()
-        if not self._held and (now < self._off_until or not self._wrong()):
+        if not self._held and not self._overtakes() and (now < self._off_until or not self._wrong()):
             return event
         if not self._held:
             self._since = now
         self._held.append(Quartz.CGEventCreateCopy(event))
         return None
 
+    def _overtakes(self) -> bool:
+        """Whether a key that goes on now would arrive before those that have waited, which come by here once more."""
+        return self._passing > 0 and time.monotonic() < self._sent + 0.2
+
     def _go_on(self) -> None:
-        if time.monotonic() > self._since + self.MOST:
+        if self._held and time.monotonic() > self._since + self.MOST:
             self._off_until = time.monotonic() + 2  # it did not come back, so do not make the user wait again
         held, self._held = self._held, []
+        self._passing, self._sent = len(held), time.monotonic()
         for event in held:
             Quartz.CGEventSetIntegerValueField(event, Quartz.kCGEventSourceUserData, self.OURS)
             Quartz.CGEventPost(Quartz.kCGSessionEventTap, event)

@@ -240,7 +240,7 @@ class Me:
         self.saved = folder / "my-own-work.txt"
         self.saved.unlink(missing_ok=True)
         self.process = COMPUTER.my_window(self.saved)
-        self.typed, self.pushed = "", 0
+        self.typed, self.pushed, self.places = "", 0, []
         self.resting = threading.Event()  # the keyboard is needed for something else
         self.busy_hand = threading.Event()  # the mouse is needed for something else, such as answering a card
         self.stop = threading.Event()
@@ -260,7 +260,7 @@ class Me:
         time.sleep(0.3)
 
     def _work(self) -> None:
-        at, tick = None, 0
+        at, before, tick = None, None, 0
         while not self.stop.is_set():
             for letter in MY_TEXT[(tick // 60) % len(MY_TEXT)]:
                 while self.resting.is_set() and not self.stop.is_set():
@@ -273,8 +273,10 @@ class Me:
                     at = None
                 else:
                     now = COMPUTER.mouse()
-                    self.pushed += at is not None and now != at
-                    at = (round(COMPUTER.size[0] * 0.29 + 220 * math.sin(tick / 14)), COMPUTER.size[1] - 220 + round(60 * math.cos(tick / 9)))
+                    if at is not None and now not in (at, before):  # a busy computer still shows where I moved it before
+                        self.pushed += 1
+                        self.places.append((now, at))
+                    before, at = at, (round(COMPUTER.size[0] * 0.29 + 220 * math.sin(tick / 14)), COMPUTER.size[1] - 220 + round(60 * math.cos(tick / 9)))
                     COMPUTER.move(*at)
                 COMPUTER.key(letter)
                 self.typed += letter
@@ -286,7 +288,7 @@ class Me:
         time.sleep(0.5)
         arrived = self.saved.read_text()
         same = arrived == self.typed
-        detail = f"Typed {len(self.typed)} characters, {len(arrived)} arrived in my window. Mouse moved by someone else: {self.pushed} times."
+        detail = f"Typed {len(self.typed)} characters, {len(arrived)} arrived in my window. Mouse moved by someone else: {self.pushed} times{f' {self.places[:5]}' if self.places else ''}."
         return len(self.typed) >= 60 and same and not self.pushed, detail + ("" if same else f"\nTyped:   {self.typed}\nArrived: {arrived}")
 
     def close(self) -> None:

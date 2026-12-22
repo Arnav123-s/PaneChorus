@@ -80,7 +80,14 @@ def safari(place):
                 for _ in range(6): say("typed"); time.sleep(.3)
             say("end")
     print("title", mac.ask(frame, "AXTitle")); other.kill(); subprocess.run(["pkill", "-TERM", "-f", "/Safari.app/Contents/MacOS/Safari"]); time.sleep(3)
-JOBS = {"start": [(first_start, ""), (first_start, "-TERM"), (first_start, "-9")], "plain": [(keys_to_chrome, "plain")], "sky": [(keys_to_chrome, "sky")], "signed": [(keys_to_chrome, "signed")], "asleep": [(asleep, True), (asleep, False)], "safari": [(safari, p) for p in ("beside", "minimized", "same")]}
+def help_page(place):
+    sys.path.insert(0, "demo"); import kiteshop
+    m.APPS["browser"] = ["Google Chrome"]; w = d.open_url(kiteshop.start() + "/help")
+    if place: mac.put(d._frames[w.handle][1], "AXMinimized", True); time.sleep(1.5)
+    for n in range(3):
+        page, view = d._page(w.handle); around = mac.ask(page, "AXParent"); s = d.snapshot(w.handle, "t"); whole = d._whole_page(page)
+        print("window", s.window.rect, "page", m._box({k: mac.ask(page, k) for k in ("AXPosition", "AXSize")}), "in", mac.ask(around, "AXRole"), "view", view, "above/below", s.above, s.below, "parts", len(whole), [(t[:22], b) for _, t, b in whole][-4:], "elements", len(s.elements)); print("  ", d.scroll(w.handle, "down"), flush=True)
+JOBS = {"help": [(help_page, ""), (help_page, "minimized")], "start": [(first_start, ""), (first_start, "-TERM"), (first_start, "-9")], "plain": [(keys_to_chrome, "plain")], "sky": [(keys_to_chrome, "sky")], "signed": [(keys_to_chrome, "signed")], "asleep": [(asleep, True), (asleep, False)], "safari": [(safari, p) for p in ("beside", "minimized", "same")]}
 if len(sys.argv) < 2:
     for name in JOBS: print(f"\n######## {name}", "ended with", subprocess.run([sys.executable, __file__, name], timeout=200).returncode, flush=True)
 else:

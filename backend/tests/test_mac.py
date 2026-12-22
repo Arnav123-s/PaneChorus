@@ -344,6 +344,18 @@ def test_pet_follows_the_mouse_and_opens_its_card(desktop):
         overlay.close()
 
 
+def test_keys_that_waited_arrive_in_the_right_order(desktop, user):
+    began = time.monotonic()
+    keys = mac.HeldKeys(lambda: (time.monotonic() - began) % 0.05 < 0.025)  # the keyboard is at the wrong window every now and then
+    typed = "the quick brown fox jumps over the lazy dog " * 8
+    try:
+        for letter in typed:
+            mac.type_text(letter)  # one every 4 ms, so some come just when others go on
+    finally:
+        keys.close()
+    assert wait_for(lambda: user[1].read_text() == typed), user[1].read_text()
+
+
 def test_the_stop_keys_work_everywhere(desktop, user):
     overlay, stopped = create_overlay(), []
     try:
