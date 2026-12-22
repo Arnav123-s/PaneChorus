@@ -20,7 +20,6 @@ WRITES = re.compile(r"^(?:please\s+)?(?:write|type)\b", re.I)
 DRAWS = re.compile(r"^(?:please\s+)?(?:(?:draw|sketch|paint)\b|(?:make|create)\s+(?:me\s+)?an?\s+(?:\w+\s+){0,3}?(?:picture|drawing|wallpaper|card|poster|background)\b)", re.I)
 OPENS = re.compile(r"(?:please\s+)?open\s+(?:the\s+|a\s+|an\s+|my\s+)?(.+?)(?:\s+app)?[.!]?", re.I)
 PLACE = re.compile(r"\s+(?:(?:down\s+)?in|into|on|to)\s+(?:the\s+|a\s+|my\s+|new\s+)*(?:notepad|wordpad|text editor|editor|document|note|window)\b", re.I)
-ITS_NAME = re.compile(r"\b(?:its|the|their) (?:\w+ )?(?:name|title)\b", re.I)
 LONG = re.compile(r"\b(?:long|longer|detailed|essay|story|article|report|speech|chapter|pages?|\d{3,}[ -]words?)\b", re.I)
 DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 
@@ -76,7 +75,7 @@ async def compose(engine: Any, task: Any, part: str) -> str:
     facts = surfing.facts_for(task, part)
     if facts:
         # The page also has the name of the shop, and a small model may take that one.
-        named = surfing.opened(task) if ITS_NAME.search(part) else ""
+        named = surfing.opened(task) if surfing.ITS_NAME.search(part) else ""
         facts = f"Its name: {named}\n{facts}" if named else facts
         question = f"<facts>\n{facts}\n</facts>\n\n{question}\nUse only the facts above."
     elif topic := parts.off_topic(part, ""):

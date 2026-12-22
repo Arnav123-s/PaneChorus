@@ -78,6 +78,20 @@ async def test_the_name_is_the_one_of_the_opened_result(engine, desktop, until):
     assert "Its name: Kite Falcon\n" in engine.asked[0][1]
 
 
+@pytest.mark.parametrize("stubborn", [False, True])
+async def test_the_name_in_a_small_window(engine, desktop, until, monkeypatch, stubborn):
+    """There is more of the page below, so the page is asked first. On Windows the wrong name came in that way."""
+    monkeypatch.setattr("website.SHOWN", 6)
+    wrong, right = "Its name is the Little shop, and its price is 42 euros.", "Kite Falcon, 42 euros"
+
+    def page(prompt):
+        return {"on_page": "42 euros" in prompt, "answer": right if "has to have the name Kite Falcon" in prompt and not stubborn else wrong}
+    engine = engine(on_page=page, text=lambda prompt: {"text": right if not stubborn or "name all of these: Kite Falcon" in prompt else wrong})
+    task = await run(engine, until, "Open shop.example.com and search for kites, then open the second result and write its name and price in Notepad")
+    assert task.status == "completed" and told(desktop) == [right], (task.steps, engine.asked)
+    assert "on_page" in [kind for kind, _ in engine.asked] and all("Its name: Kite Falcon\n" in prompt for _, prompt in engine.asked)
+
+
 async def test_two_results_are_compared(engine, desktop, until):
     engine = engine(text=lambda prompt: {"text": "Falcon costs more."} if "Price: 42" in prompt and "Price: 18" in prompt else {"text": "wrong"})
     task = await run(engine, until, f"Search {SHOP} for kites, open the first result, go back, open the second result, then write a comparison of both in Notepad")

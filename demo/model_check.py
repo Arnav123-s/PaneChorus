@@ -22,6 +22,7 @@ sys.stdout.reconfigure(encoding="utf-8")  # texts from the web can contain any l
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend" / "tests")]
 
+import website  # noqa: E402
 from website import SHOP, Web  # noqa: E402
 from panechorus import drawing, parts, providers, reading, shortcuts, wallpaper  # noqa: E402
 from panechorus.actions import FINISHED_SCHEMA  # noqa: E402
@@ -339,6 +340,11 @@ async def main() -> None:
         await judge(name, STATES[part - 1 :: parts])
         if part == 1:
             await topics(name)
+            for lines in (5, 6, 7):  # small windows, where the page goes on below
+                website.SHOWN = lines
+                with tempfile.TemporaryDirectory() as folder:
+                    results.append(await run(Path(folder), name, *next(c for c in CASES if "its name and price" in c[0])))
+            website.SHOWN = 14
     print(f"{sum(results)} of {len(results)} tasks passed")
     sys.exit(0 if all(results) else 1)
 

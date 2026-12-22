@@ -49,6 +49,7 @@ _FIELDS = {"Edit", "ComboBox", "Document"}
 _COMMON = set("the a an of on in at to for and or is are it its this that with from by me tell show find write what which who how when where does do please page site notepad short one two sentence".split())
 _NO_ANSWER = re.compile(r"\b(?:(?:does|do|did|is|are|was) ?(?:not|n[o']t)|doesn['’]t|no information|cannot find|not (?:listed|mentioned|given|found|there|on (?:this|the) page))\b", re.I)
 _NOTHING = "none of these"
+ITS_NAME = re.compile(r"\b(?:its|the|their) (?:\w+ )?(?:name|title)\b", re.I)
 _REPEATS = re.compile(r"\b(?:search|results?)\b", re.I)  # a search field and "4 results for ..." only repeat what was typed
 MOST_LINKS, MOST_TEXT, MOST_SCREENS = 40, 2500, 5
 
@@ -106,7 +107,7 @@ def facts_for(task: Any, part: str) -> str:
 
 def opened(task: Any) -> str:
     """The name of the thing whose page the agent has opened last, such as a product."""
-    head = task.facts[-1].split("\n")[0].lower() if task.facts else ""
+    head = next((f.split("\n")[0].lower() for f in reversed(task.facts) if f.startswith("Page ")), "")  # the last fact can be an answer about it
     for step in reversed(task.steps):
         if step["status"] == "completed" and (match := re.fullmatch(r'Click hyperlink "(.+)"', step["title"], re.I)):
             return match[1] if len(match[1]) > 2 and match[1].lower() in head else ""
@@ -268,12 +269,21 @@ async def _ask(engine: Any, task: Any, system: str, question: str, schema: dict)
 async def answer(engine: Any, task: Any, question: str) -> str:
     """The answer, if the page or the pages before it say it."""
     several = len(task.facts) > 1 and _SEVERAL.search(question)
-    for facts in (to_the_point(task.facts[-1], question) if task.facts and not several else "", facts_for(task, question)):
-        if facts:
-            said = await _ask(engine, task, ANSWER_SYSTEM, f"<page>\n{facts}\n</page>\n\n{question}", ANSWER_SCHEMA)
-            words = str(said.get("answer") or "").strip()
-            if said.get("on_page") and believable(words, facts, question):
+    named = opened(task) if ITS_NAME.search(question) and not several else ""  # the page also has the name of the shop
+    everything, hint = facts_for(task, question), ""
+    tries = [to_the_point(task.facts[-1], question) if task.facts and not several else "", everything]
+    for facts in tries:
+        if not facts:
+            continue
+        page = f"Its name: {named}\n{facts}" if named else facts
+        said = await _ask(engine, task, ANSWER_SYSTEM, f"<page>\n{page}\n</page>\n\n{question}{hint}", ANSWER_SCHEMA)
+        words = str(said.get("answer") or "").strip()
+        if said.get("on_page") and believable(words, facts, question):
+            if named.lower() in words.lower():
                 return words
+            if not hint:
+                hint = f"\nIt has to have the name {named}."
+                tries.append(everything)
     return ""
 
 

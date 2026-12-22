@@ -50,27 +50,27 @@ On the first start, PaneChorus walks you through connecting one: an account you 
 
 API keys are read from an environment variable or saved in Windows Credential Manager or your Linux keyring, never in PaneChorus files. Small local models make mistakes; larger models follow multi-step tasks much better.
 
-PaneChorus offers three local models and downloads the one you choose: Light (`qwen2.5:1.5b`), Balanced (`granite4:3b`) and Strong (`gemma4:e2b`). They did all tasks of `demo/model_check.py` on a plain 4-core processor without a graphics card. That is a small check of 16 tasks, five of them with several steps, and 14 questions about whether a task is done, so treat it as a first impression. The times are short because PaneChorus does the clear steps itself and only asks the model for what needs one, such as the words of a letter:
+PaneChorus offers three local models and downloads the one you choose: Light (`qwen2.5:1.5b`), Balanced (`granite4:3b`) and Strong (`gemma4:e2b`). They did all tasks of `demo/model_check.py` on a plain 4-core processor without a graphics card. That is a small check of 23 tasks, some of them with several steps or on web pages, and 14 questions about whether a task is done, so treat it as a first impression. The times are short because PaneChorus does the clear steps itself and only asks the model for what needs one, such as the words of a letter:
 
 | Model | Tasks done | Questions right | A usual task | Size | License |
 | --- | --- | --- | --- | --- | --- |
-| `qwen2.5:1.5b` | 16 of 16 | 14 of 14 | 1 s | 1.0 GB | Apache 2.0 |
-| `granite4:3b` | 16 of 16 | 14 of 14 | 2 s | 2.1 GB | Apache 2.0 |
-| `qwen3:4b` | 16 of 16 | 14 of 14 | 3 s | 2.5 GB | Apache 2.0 |
-| `gemma4:e2b` | 16 of 16 | 14 of 14 | 3 s | 4.6 GB | Apache 2.0 |
-| `qwen2.5:7b` | 16 of 16 | 14 of 14 | 3 s | 4.7 GB | Apache 2.0 |
-| `qwen3.5:4b` | 16 of 16 | 14 of 14 | 5 s | 3.3 GB | Apache 2.0 |
-| `nemotron-3-nano:4b` | 16 of 16 | 14 of 14 | 8 s | 2.8 GB | NVIDIA license |
-| `qwen2.5:3b` | 16 of 16 | 13 of 14 | 2 s | 1.9 GB | Research only |
-| `ministral-3:3b` | 16 of 16 | 12 of 14 | 2 s | 3.0 GB | Apache 2.0 |
-| `llama3.2:3b` | 16 of 16 | 12 of 14 | 3 s | 2.0 GB | Llama license |
-| `phi4-mini` | 16 of 16 | 12 of 14 | 3 s | 2.5 GB | MIT |
-| `granite4:1b` | 16 of 16 | 12 of 14 | 3 s | 3.3 GB | Apache 2.0 |
-| `qwen3:1.7b` | 16 of 16 | 11 of 14 | 1 s | 1.4 GB | Apache 2.0 |
-| `smollm2:1.7b` | 16 of 16 | 10 of 14 | 2 s | 1.8 GB | Apache 2.0 |
-| `gemma3:4b` | 16 of 16 | 10 of 14 | 5 s | 3.4 GB | Gemma terms |
-| `qwen3.5:2b` | 14 of 16 | 12 of 14 | 3 s | 2.7 GB | Apache 2.0 |
-| `llama3.2:1b` | 14 of 16 | 8 of 14 | 1 s | 1.3 GB | Llama license |
+| `qwen2.5:1.5b` | 23 of 23 | 14 of 14 | 1 s | 1.0 GB | Apache 2.0 |
+| `granite4:3b` | 23 of 23 | 14 of 14 | 2 s | 2.1 GB | Apache 2.0 |
+| `gemma4:e2b` | 23 of 23 | 14 of 14 | 2 s | 4.6 GB | Apache 2.0 |
+| `qwen3:4b` | 23 of 23 | 14 of 14 | 3 s | 2.5 GB | Apache 2.0 |
+| `nemotron-3-nano:4b` | 23 of 23 | 14 of 14 | 4 s | 2.8 GB | NVIDIA license |
+| `qwen2.5:7b` | 23 of 23 | 14 of 14 | 5 s | 4.7 GB | Apache 2.0 |
+| `qwen2.5:3b` | 23 of 23 | 13 of 14 | 2 s | 1.9 GB | Research only |
+| `llama3.2:3b` | 23 of 23 | 12 of 14 | 2 s | 2.0 GB | Llama license |
+| `ministral-3:3b` | 23 of 23 | 12 of 14 | 2 s | 3.0 GB | Apache 2.0 |
+| `phi4-mini` | 23 of 23 | 12 of 14 | 3 s | 2.5 GB | MIT |
+| `qwen3.5:2b` | 23 of 23 | 12 of 14 | 3 s | 2.7 GB | Apache 2.0 |
+| `granite4:1b` | 23 of 23 | 12 of 14 | 3 s | 3.3 GB | Apache 2.0 |
+| `qwen3:1.7b` | 23 of 23 | 11 of 14 | 1 s | 1.4 GB | Apache 2.0 |
+| `smollm2:1.7b` | 23 of 23 | 10 of 14 | 1 s | 1.8 GB | Apache 2.0 |
+| `gemma3:4b` | 23 of 23 | 10 of 14 | 4 s | 3.4 GB | Gemma terms |
+| `qwen3.5:4b` | 22 of 23 | 14 of 14 | 5 s | 3.3 GB | Apache 2.0 |
+| `llama3.2:1b` | 22 of 23 | 8 of 14 | 1 s | 1.3 GB | Llama license |
 
 New models need no update of PaneChorus: “default” follows your plan, and the model field lists what your API service offers at that moment. If a new version of one of these programs drops an option that keeps it from acting by itself, PaneChorus says so and does not use it without that option.
 
