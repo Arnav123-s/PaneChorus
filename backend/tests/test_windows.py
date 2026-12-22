@@ -464,6 +464,7 @@ def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path
         agent_a=[step("open_app", "settings"), *[step("run_command", f"Get-Date -Day {n}") for n in range(1, 8)]],
         agent_b=[step("open_app", "settings")],
     ))
+    engine.store.data["settings"]["byHand"] = False  # or the first agent is done before the second one asks for the window
     base = engine.store.agents[0]
     engine.store.data["agents"] = [{**base, "id": f"agent-{x}", "name": x, "shortTag": x, "lastStatus": "ready"} for x in "ab"]
 

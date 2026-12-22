@@ -781,7 +781,7 @@ class Engine:
             return schema_for(actions)
         if not ABOUT_WEB.search(task.text):
             actions = [a for a in actions if a != "open_url"]
-        if "write_text" in actions and self._only_writes(task):
+        if self._only_writes(task):
             actions = [a for a in actions if a != "run_command"]
         if "write_text" in actions and self._writes_now(task):
             actions = ["write_text"]  # or they say that they are done, or wait

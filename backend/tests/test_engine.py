@@ -1041,6 +1041,13 @@ async def test_a_small_model_writes_when_the_place_for_its_text_is_open(make_eng
     assert not engine._writes_now(task)  # it may look for another way
 
 
+def test_a_small_model_runs_no_command_before_the_editor_is_open(make_engine):
+    engine = make_engine(agent_ollama=[])
+    task = Task("t", engine.store.agent("agent-ollama"), "Open Notepad and write the sentence: My pointer can be hidden", "co_work", "studio")
+    task.windows = []
+    assert "run_command" not in json.dumps(engine._schema(task)) and "open_app" in json.dumps(engine._schema(task))
+
+
 async def test_a_small_model_does_not_stop_after_half_of_the_task(make_engine, desktop, until):
     engine = make_engine(agent_ollama=[step("open_app", "notepad"), {**step("write_text", element=1, text="Hello"), "last": True}, step("finish"), step("open_app", "calculator"), step("finish")])
     engine.ask.finished = True  # it would say so itself

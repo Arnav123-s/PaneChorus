@@ -226,6 +226,13 @@ class _VirtualDesktops:
 
     def __init__(self, com: Callable[[], None]) -> None:
         self._com = com
+        release = platform.release
+        if "Server" in release():  # such as "2025Server", which pyvda takes for a Windows before 10
+            platform.release = lambda: "10"
+        try:
+            self._module()  # it only looks when it is loaded
+        finally:
+            platform.release = release
         self._module().VirtualDesktop.current()  # fails here if this Windows is unknown
 
     def _module(self):
