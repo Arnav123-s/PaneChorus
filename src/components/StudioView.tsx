@@ -304,7 +304,7 @@ function TeamMember({ agent, task, run }: { agent: AgentProfile; task?: AgentTas
       <Buddy agentId={agent.id} color={agent.cursorColor} size={52} mood={moodOf(task, agent)} name={agent.name} />
       <div className="min-w-0 flex-1">
         <p className="font-semibold truncate">{agent.name}{agent.rank && agent.rank !== 'helper' && <RankTag rank={agent.rank} />}</p>
-        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{originOf(agent)}</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">{originOf(agent)}</p>
         <p className="text-sm text-slate-600 dark:text-slate-300 line-clamp-2">{task ? doingNow(task) : paused ? 'Taking a nap' : 'Ready when you are'}</p>
         {partners.length > 0 && <p className="text-xs text-slate-500 dark:text-slate-400 truncate">with {partners.join(', ')}</p>}
         {(working || paused) && (
