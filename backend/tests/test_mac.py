@@ -68,7 +68,7 @@ def quit_app(name):
 def plain_apps():
     """No question about iCloud, and no documents of the last time."""
     for words in (("com.apple.TextEdit", "NSShowAppCentricOpenPanelInsteadOfUntitledFile", "-bool", "false"), ("com.apple.TextEdit", "NSQuitAlwaysKeepsWindows", "-bool", "false"),
-                  ("com.apple.TextEdit", "ApplePersistenceIgnoreState", "-bool", "true")):
+                  ("com.apple.TextEdit", "ApplePersistenceIgnoreState", "-bool", "true"), ("com.apple.TextEdit", "NSAutomaticCapitalizationEnabled", "-bool", "false")):
         subprocess.run(["defaults", "write", *words], check=True)
 
 
@@ -93,11 +93,13 @@ def user(desktop, tmp_path):
     """The user's own window, in front and with the keyboard."""
     path = tmp_path / "letter.txt"
     app = own_window(path)
-    assert wait_for(lambda: mac.front_app() == app.pid and path.exists(), 15), (mac.front_app(), app.pid, desktop.windows())
-    assert wait_for(lambda: any(w.title == "Letter by the user" for w in desktop.windows()))
-    yield next(w for w in desktop.windows() if w.title == "Letter by the user"), path
-    app.kill()
-    app.wait()
+    try:
+        assert wait_for(lambda: mac.front_app() == app.pid and path.exists(), 15), (mac.front_app(), app.pid, path.exists(), desktop.windows())
+        assert wait_for(lambda: any(w.title == "Letter by the user" for w in desktop.windows()))
+        yield next(w for w in desktop.windows() if w.title == "Letter by the user"), path
+    finally:
+        app.kill()
+        app.wait()
 
 
 def editor(desktop, window, owner="t"):

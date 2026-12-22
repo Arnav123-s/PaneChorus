@@ -521,7 +521,7 @@ async def test_programs_and_sign_in_on_a_mac(tmp_path, monkeypatch):
     monkeypatch.setattr(providers, "_MAC_PROGRAMS", (brew,))
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     assert providers._installed("gemini") == [str(brew / "gemini")] and providers._installed("claude") == [str(desktop_copy)]
-    assert providers._cli_environment()["PATH"].split(":")[:3] == ["/usr/bin", "/bin", str(brew)]
+    assert providers._cli_environment()["PATH"].startswith(f"/usr/bin:/bin:{brew}:")
 
     async def found(program):
         return str(desktop_copy)

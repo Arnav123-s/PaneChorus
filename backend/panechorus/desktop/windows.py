@@ -382,6 +382,21 @@ def _all_windows() -> list[int]:
     return found
 
 
+class _Connected(auto.UIAutomationInitializerInThread):
+    """The connection of one thread to the accessibility service.
+
+    Python may throw this object away on any other thread, and that one, which may be in the middle of its work, would lose its connection instead.
+    """
+
+    def __init__(self) -> None:
+        self._thread = threading.get_ident()
+        super().__init__()
+
+    def Uninitialize(self) -> None:
+        if threading.get_ident() == self._thread:
+            super().Uninitialize()
+
+
 class WindowsDesktop:
     available = True
     aliases = APP_ALIASES
@@ -401,7 +416,7 @@ class WindowsDesktop:
 
     def _com(self) -> None:
         if not getattr(self._thread, "ready", None):
-            self._thread.ready = auto.UIAutomationInitializerInThread()
+            self._thread.ready = _Connected()
             auto.SetGlobalSearchTimeout(2)
 
     # -- reading ----------------------------------------------------------

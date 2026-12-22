@@ -498,10 +498,12 @@ class MacDesktop(Commands):
         with self._launch_lock:  # so two agents never confuse each other's new window
             before = {w.handle for w in self.windows()}
             pid, late, asked = mac.running(bundle), False, 0.0
-            names = f"{bundle}/Contents/"
+
+            def of_app(pid: int) -> bool:
+                return mac.belongs(mac.program(pid), bundle)
 
             def is_agents(front: int, window: int) -> bool:
-                return window not in before and mac.program(front).startswith(names)
+                return window not in before and of_app(front)
 
             guard = self._user_keeps_focus(pid, set(), 0.3, is_agents)
             guard.__enter__()
@@ -517,7 +519,7 @@ class MacDesktop(Commands):
                 deadline = time.monotonic() + PATIENCE
                 begun = time.monotonic()
                 while time.monotonic() < deadline:
-                    fresh = [w for w in self.windows() if w.handle not in before and mac.program(self._frames[w.handle][0]).startswith(names)]
+                    fresh = [w for w in self.windows() if w.handle not in before and of_app(self._frames[w.handle][0])]
                     ready = [w for w in fresh if self._is_ready(w.handle)]
                     if ready:
                         return ready[0]
@@ -529,11 +531,11 @@ class MacDesktop(Commands):
             finally:
                 if late:
                     # It may still come, and then it must not take the keyboard either.
-                    came = lambda: any(w.handle not in before and mac.program(self._frames[w.handle][0]).startswith(names) for w in self.windows())  # noqa: E731
+                    came = lambda: any(w.handle not in before and of_app(self._frames[w.handle][0]) for w in self.windows())  # noqa: E731
                     threading.Thread(target=keep_guard, args=(guard, came), name="late window", daemon=True).start()
                 else:
                     guard.__exit__(None, None, None)
-            same = [w for w in self.windows() if mac.program(self._frames[w.handle][0]).startswith(names)]
+            same = [w for w in self.windows() if of_app(self._frames[w.handle][0])]
             users = 0 if self.user_window() in agents else self.user_window()
             if same and all(w.handle == users for w in same):
                 raise DesktopError("That app only has one window and the user is working in it.")

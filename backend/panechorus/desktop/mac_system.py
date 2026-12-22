@@ -56,11 +56,17 @@ def program(pid: int) -> str:
     return found.value.decode("utf-8", "replace") if _proc.proc_pidpath(pid, found, 4096) > 0 else ""
 
 
+def belongs(path: str, bundle: str) -> bool:
+    """Whether a program is part of this app. Only the name counts, because Safari really is in another folder than the one that everybody sees."""
+    return f"/{os.path.basename(bundle)}/Contents/" in path
+
+
 def running(bundle: str) -> int:
     """The process of the app in this folder, or 0. Of several, the first one."""
+    main = f"/{os.path.basename(bundle)}/Contents/MacOS/"
     pids = (ctypes.c_int * 8192)()
     count = _proc.proc_listallpids(pids, ctypes.sizeof(pids))
-    return min((pid for pid in pids[:max(count, 0)] if pid > 0 and program(pid).startswith(f"{bundle}/Contents/MacOS/")), default=0)
+    return min((pid for pid in pids[:max(count, 0)] if pid > 0 and main in program(pid)), default=0)
 
 
 def number(name: str) -> int:

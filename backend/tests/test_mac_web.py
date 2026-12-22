@@ -34,7 +34,7 @@ def browser(request, monkeypatch):
         pytest.skip(f"needs {names[0]}")
     monkeypatch.setitem(mac_module.APPS, "browser", names)
     yield request.param
-    subprocess.run(["pkill", "-9", "-f", f"{mac_module._bundle(names)}/Contents/MacOS/"], capture_output=True)
+    subprocess.run(["pkill", "-9", "-f", f"/{names[0]}.app/Contents/MacOS/"], capture_output=True)
     time.sleep(1)
 
 

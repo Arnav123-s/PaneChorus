@@ -556,6 +556,7 @@ class _FocusGuard:
         self._done = threading.Event()
         self._ready = threading.Event()
         self._appearing_until = 0.0  # a window of the agent has just come up
+        self._holding_until = self._held_at = 0.0
         self._thread = threading.Thread(target=self._watch, name="focus guard", daemon=True)
         if _starts:
             _starts.put(self._thread)
@@ -593,7 +594,7 @@ class _FocusGuard:
         self._ready.set()
         try:
             while not self._done.is_set():
-                appearing = time.monotonic() < self._appearing_until
+                appearing = time.monotonic() < self._appearing_until or self._holding_until
                 select.select([screen.display], [], [], 0.004 if appearing else 0.02)
                 while screen.display.pending_events():
                     event = screen.display.next_event()
@@ -614,6 +615,7 @@ class _FocusGuard:
                         self._leaving_until = time.monotonic() + 1.5  # the user opened something, so do not hold on to the old window
                     elif event.type == x11.MapNotify and event.window.id in said:
                         self._appearing_until = time.monotonic() + 1
+                        self._holding_until = self._holding_until and min(self._held_at + 0.3, time.monotonic() + 0.1)
                         restore[event.window.id] = time.monotonic() + 0.3
                     elif event.type == x11.FocusOut or (event.type == x11.PropertyNotify and event.atom == active):
                         self._give_back()
@@ -622,6 +624,7 @@ class _FocusGuard:
                         self._restore(handle, said.pop(handle))
                         del restore[handle]
                 self._give_back()
+                self._let_go()
         finally:
             for handle, before in said.items():
                 self._restore(handle, before)
@@ -629,6 +632,25 @@ class _FocusGuard:
                 screen.window(handle).delete_property(user_time)
             screen.display.sync()
             screen.display.close()
+
+    def _hold_the_keys(self, handle: int) -> None:
+        """Right before its window shows, an app often asks for the keyboard itself, which is too quick to be taken back.
+
+        So the keys wait in the X server for a moment, at most 0.3 s, and then all go to the window of the user. If this program ends, they go on at once.
+        """
+        if self._holding_until or handle == self._returning or self._screen.front() != self._previous:
+            return
+        x11, self._held_at = self._screen.X, time.monotonic()
+        # The keys are frozen, and the mouse goes on.
+        if self._screen.root.grab_keyboard(True, x11.GrabModeAsync, x11.GrabModeSync, x11.CurrentTime) == x11.GrabSuccess:
+            self._holding_until = self._held_at + 0.15
+
+    def _let_go(self) -> None:
+        clock = time.monotonic()
+        if self._holding_until and (clock > self._held_at + 0.3 or (clock > self._holding_until and self._screen.display.get_input_focus().focus == self._users_focus)):
+            self._holding_until = 0.0
+            self._screen.display.ungrab_keyboard(self._screen.X.CurrentTime)
+            self._screen.display.flush()
 
     def _give_time(self, handle: int) -> None:
         """Window managers compare the two windows, and without a time of its own the user's window would lose."""
@@ -694,7 +716,10 @@ class _FocusGuard:
         """Applications can say it again before the window shows, so this runs on every change."""
         screen, window = self._screen, self._screen.window(handle)
         hints, protocols = screen._get(window, "WM_HINTS"), screen._get(window, "WM_PROTOCOLS")
-        if elsewhere := screen._get(window, "_NET_WM_USER_TIME_WINDOW"):
+        elsewhere = screen._get(window, "_NET_WM_USER_TIME_WINDOW")
+        if elsewhere or (hints and len(hints) > 1 and hints[0] & 1 and hints[1]):  # GTK makes such a window for its user time a few milliseconds before it shows
+            self._hold_the_keys(handle)
+        if elsewhere:
             # GTK keeps the user time in a window of its own and writes it again and again, so that must not count for now.
             said[self._elsewhere] = (self._window_type, list(elsewhere))
             window.delete_property(self._elsewhere)
