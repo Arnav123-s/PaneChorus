@@ -47,7 +47,10 @@ def install(file: Path) -> None:
         run(file, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
     elif sys.platform == "darwin":
         disk = tempfile.mkdtemp()
-        run("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", disk, file)
+        for last in (False, False, True):  # macOS is sometimes busy with another disk image
+            if subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", disk, str(file)], check=last, timeout=180).returncode == 0:
+                break
+            time.sleep(5)
         assert os.readlink(f"{disk}/Applications") == "/Applications"
         run("ditto", f"{disk}/PaneChorus.app", HOME)
         run("hdiutil", "detach", "-force", disk)

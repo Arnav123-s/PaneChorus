@@ -21,6 +21,7 @@ from typing import Any, Callable
 from . import DOWNLOADS, RELEASES, __version__
 
 FIRST, EVERY = 20, 24 * 3600  # seconds after the start, and between two looks
+BUSY = 3  # seconds until the next try, when macOS is busy with another disk image
 FILES = {"windows": "PaneChorus-setup.exe", "mac": "PaneChorus.dmg", "linux": "panechorus.deb"}
 LINUX_HOME = Path("/opt/panechorus")
 BUNDLE = "io.github.arnav123-s.panechorus"
@@ -207,7 +208,7 @@ class Updates:
         app = Path(sys.executable).resolve().parents[2]
         disk, new = self.folder / "disk", app.with_name(f".{app.name}.new")
         disk.mkdir()
-        await _run("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", str(disk), str(packed))
+        await _open_image(packed, disk)
         try:
             shutil.rmtree(new, ignore_errors=True)
             await _run("ditto", str(disk / "PaneChorus.app"), str(new))
@@ -242,6 +243,14 @@ def _clean() -> dict[str, str]:
 def _later(script: str, *arguments: str) -> None:
     subprocess.Popen(["/bin/sh", "-c", script, "sh", str(os.getpid()), *arguments], env=_clean(), start_new_session=True, close_fds=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+async def _open_image(packed: Path, disk: Path) -> None:
+    for last in (False, False, True):
+        await _run("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", str(disk), str(packed), check=last)
+        if os.path.ismount(disk):
+            return
+        await asyncio.sleep(BUSY)
 
 
 async def _run(*command: str, check: bool = True, env: dict[str, str] | None = None) -> str:

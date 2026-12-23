@@ -110,6 +110,26 @@ async def test_a_failed_installation_leaves_it_running(releases, updater, monkey
     assert not updater.ended and updater.percent is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a Mac, played with a shell")
+@pytest.mark.parametrize("busy", [2, 9])
+async def test_a_mac_that_is_busy_with_another_disk_image_gets_a_moment(tmp_path, monkeypatch, busy):
+    """On a real one: "hdiutil: attach failed - Resource temporarily unavailable"."""
+    tries, disk = tmp_path / "tries", tmp_path / "disk"
+    program = tmp_path / "hdiutil"
+    program.write_text(f'#!/bin/sh\necho x >> "{tries}"\n[ $(wc -l < "{tries}") -gt {busy} ] && mkdir "{disk}"\n')
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setattr(updates.os.path, "ismount", lambda place: place == disk and disk.exists())
+    monkeypatch.setattr(updates, "BUSY", 0.01)
+    if busy == 2:
+        await updates._open_image(tmp_path / "PaneChorus.dmg", disk)
+        assert disk.exists()
+    else:
+        with pytest.raises(updates.UpdateError):
+            await updates._open_image(tmp_path / "PaneChorus.dmg", disk)
+    assert len(tries.read_text().split()) == 3
+
+
 def test_knows_how_it_was_installed(tmp_path, monkeypatch):
     assert installed() == ""  # from its source
     program = tmp_path / "PaneChorus.exe"
@@ -162,7 +182,9 @@ def test_a_second_start_shows_the_window_of_the_first(tmp_path, monkeypatch):
     assert not mcp_bridge.show_window(6)  # another one, at another port
 
 
-def test_quit_from_the_app(tmp_path):
+@pytest.mark.parametrize("times", [1, 2])
+def test_quit_from_the_app(tmp_path, times):
+    """``times``: a double click must not break off the tidying up."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -172,9 +194,11 @@ def test_quit_from_the_app(tmp_path):
         import urllib.request
 
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ask = urllib.request.Request(f"http://127.0.0.1:{port}/api/quit", method="POST", headers={"Authorization": "Bearer t"})
         for _ in range(150):
             try:
-                opener.open(urllib.request.Request(f"http://127.0.0.1:{port}/api/quit", method="POST", headers={"Authorization": "Bearer t"}), timeout=2)
+                for _ in range(times):
+                    opener.open(ask, timeout=5)
                 break
             except OSError:
                 time.sleep(0.1)

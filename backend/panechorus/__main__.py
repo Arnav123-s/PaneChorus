@@ -193,7 +193,13 @@ def main() -> None:
     def leave():
         raise web.GracefulExit  # as with Ctrl+C
 
-    app[QUIT] = app[UPDATES].quit = lambda: asyncio.get_running_loop().call_later(0.3, leave)  # after the answer
+    leaving = []
+
+    def quit_once():
+        if not leaving:  # a second one would break off the tidying up of the first
+            leaving.append(asyncio.get_running_loop().call_later(0.3, leave))  # after the answer
+
+    app[QUIT] = app[UPDATES].quit = quit_once
     app[UPDATES].arguments = sys.argv[1:]
 
     async def ready(_app):

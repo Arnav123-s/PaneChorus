@@ -38,7 +38,8 @@ jobs:
           pip install -r backend/requirements-dev.txt -r demo/requirements.txt
           python installer/build.py
           disk=$PWD/disk  # the whole path: "detach disk" looks for a device of that name
-          mkdir "$disk" && hdiutil attach -nobrowse -readonly -mountpoint "$disk" release/PaneChorus.dmg
+          mkdir "$disk"
+          for i in 1 2 3; do hdiutil attach -nobrowse -readonly -mountpoint "$disk" release/PaneChorus.dmg && break; sleep 5; done  # macOS is sometimes busy with the last one
           ditto "$disk/PaneChorus.app" /Applications/PaneChorus.app
           hdiutil detach -force "$disk"
       - uses: actions/upload-artifact@v4
