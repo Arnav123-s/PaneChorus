@@ -25,6 +25,11 @@ if sys.argv[1:] == ["--overlay"]:  # the cursors on a Mac, see overlay_mac.py
 
     serve()
     sys.exit()
+if sys.argv[1:] == ["--keys"]:  # holds the user's keys for a moment on a Mac, see desktop/mac_keys.py
+    from .desktop.mac_keys import serve
+
+    serve()
+    sys.exit()
 
 from aiohttp import web
 
@@ -134,6 +139,10 @@ def main() -> None:
                 os.environ.pop("LD_LIBRARY_PATH", None)
                 if before:
                     os.environ["LD_LIBRARY_PATH"] = before
+        if sys.platform == "darwin":
+            from .desktop.mac_keys import keys
+
+            keys.start()  # it keeps the normal priority
         os.nice(5)
     # A fresh secret on every start. PANECHORUS_TOKEN exists for development and tests.
     token = os.environ.pop("PANECHORUS_TOKEN", "") or secrets.token_urlsafe(32)

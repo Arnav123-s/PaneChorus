@@ -22,6 +22,7 @@ from typing import Any, Callable, Iterator
 from ..safety import TERMINALS, is_search, is_search_button
 from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard, whereabouts
 from . import mac_system as mac
+from .mac_keys import keys as held_keys
 from .mac_system import Gone, ask, several
 from .pages import NO_PLACE, on_lines, with_places
 from .posix import Commands, _clean_env, _normal
@@ -124,8 +125,8 @@ class _FocusGuard:
         if same_app and self._window is not None and mac.number_of(self._window) != previous[1]:  # another agent's window has the keyboard just now
             self._window = next((w for w in ask(mac.app(previous[0]), "AXWindows", ()) if mac.number_of(w) == previous[1]), self._window)
         self._users_until = self._asked_at = 0.0
-        self._taken = False  # a window of the agent has the keyboard right now
-        self._keys = mac.HeldKeys(lambda: self._taken or mac.front_app() != self._previous[0])
+        self._said = None  # what the program that holds the user's keys knows: their app, and whether a window of the agent has the keyboard right now
+        self._tell(False, wait=True)
         self._done = threading.Event()
         self._thread = threading.Thread(target=self._watch, name="focus guard", daemon=True)
         self._thread.start()
@@ -133,7 +134,12 @@ class _FocusGuard:
     def close(self) -> None:
         self._done.set()
         self._thread.join()
-        self._keys.close()
+        held_keys.done(id(self))
+
+    def _tell(self, taken: bool, wait: bool = False) -> None:
+        if self._said != (now := (self._previous[0], taken)):
+            self._said = now
+            held_keys.guard(id(self), *now, wait=wait)
 
     def _watch(self) -> None:
         while not self._done.wait(0.004):
@@ -146,17 +152,17 @@ class _FocusGuard:
             self._users_until = clock + 0.4
         pid = mac.front_app()
         if not pid or (pid == self._previous[0] and not self._same_app):
-            self._taken = False
+            self._tell(False)
             return
         window = _focused_window(pid)
         if (pid, window) == self._previous or (pid == self._previous[0] and not window):
-            self._taken = False
+            self._tell(False)
         elif clock < self._users_until or not (self._is_agents(pid, window) or whereabouts.is_agents((pid, window))):
             self._previous, self._window = (pid, window), ask(mac.app(pid), "AXFocusedWindow")
             whereabouts.users = self._previous
-            self._taken = False
+            self._tell(False)
         else:
-            self._taken = True
+            self._tell(True)
             if clock > self._asked_at + 0.03:  # it needs a moment
                 self._asked_at = clock
                 give_focus(self._previous[0], self._window)

@@ -26,6 +26,7 @@ from panechorus import card, companion, wallpaper
 from panechorus.desktop import DesktopError, NeedsInput, PointerOverride, get_desktop
 from panechorus.desktop import mac as mac_module
 from panechorus.desktop import mac_system as mac
+from panechorus.desktop.mac_keys import keys as held_keys
 from panechorus.engine import Engine
 from panechorus.overlay import create_overlay
 from panechorus.store import Store
@@ -347,13 +348,22 @@ def test_pet_follows_the_mouse_and_opens_its_card(desktop):
 
 def test_keys_that_waited_arrive_in_the_right_order(desktop, user):
     began = time.monotonic()
-    keys = mac.HeldKeys(lambda: (time.monotonic() - began) % 0.05 < 0.025)  # the keyboard is at the wrong window every now and then
+    done = threading.Event()
+
+    def guard():
+        held_keys.guard(1, mac.front_app(), False, wait=True)
+        while not done.wait(0.025):  # the keyboard is at the wrong window every now and then
+            held_keys.guard(1, mac.front_app(), (time.monotonic() - began) % 0.05 < 0.025)
+        held_keys.done(1)
+
+    threading.Thread(target=guard, daemon=True).start()
+    time.sleep(1)
     typed = "the quick brown fox jumps over the lazy dog " * 8
     try:
         for letter in typed:
             mac.type_text(letter)  # one every 4 ms, so some come just when others go on
     finally:
-        keys.close()
+        done.set()
     assert wait_for(lambda: user[1].read_text() == typed), user[1].read_text()
 
 
