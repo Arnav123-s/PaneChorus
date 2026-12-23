@@ -19,16 +19,27 @@ def help_page(place):
     for ref, words, box in d._whole_page(page): print("  ", words[:30], box, "raw", mac.ask(ref, "AXPosition"), mac.ask(ref, "AXSize"), mac.ask(ref, "AXFrame"), mac.ask(ref, "AXRole"))
     for n in range(4):
         s = d.snapshot(w.handle, "t"); print("above/below", s.above, s.below, [e.name[:20] for e in s.elements][-5:]); print("  ", d.scroll(w.handle, "down"), flush=True)
-def slow_chrome():
-    m.APPS["browser"] = ["Google Chrome"]; w = d.open_url(shop); frame = d._frames[w.handle][1]; mac.put(frame, "AXMinimized", True); time.sleep(1.5)
-    for again in range(3):
-        s = d.snapshot(w.handle, "t"); f = {e.name: d._controls["t"][1][e.index][0] for e in s.elements}; ref = f["Note"]; t = time.time()
-        if again < 2: print("put", mac.put(ref, "AXValue", f"text {again}"))
-        else:
-            with d._told_it_has_focus(w.handle) as pid: print("focus", mac.put(ref, "AXFocused", True)); time.sleep(.3); print(mac.ask(ref, "AXFocused")); mac.type_text("typed", pid); time.sleep(.5)
-        for wait in (.1, .5, 1, 2):
-            time.sleep(wait); print("  ", round(time.time() - t, 1), "same ref", repr(mac.ask(ref, "AXValue")), "characters", mac.ask(ref, "AXNumberOfCharacters"), "looked again", [e.value for e in d.snapshot(w.handle, "x").elements if e.name == "Note"], "minimized", mac.ask(frame, "AXMinimized"), flush=True)
-JOBS = {"help": [(help_page, ""), (help_page, "minimized"), (help_page, "safari")], "slow": [(slow_chrome,)]}
+def lost_letters():
+    """Where do letters of a user get lost who types in another window of the same app?"""
+    from test_mac import Typing, editor
+    for name, value in (("NSShowAppCentricOpenPanelInsteadOfUntitledFile", "false"), ("NSQuitAlwaysKeepsWindows", "false"), ("ApplePersistenceIgnoreState", "true")): subprocess.run(["defaults", "write", "com.apple.TextEdit", name, "-bool", value])
+    keys = m.held_keys; real = keys.guard, keys.done
+    theirs, mine = d.open_app("notepad"), d.open_app("notepad"); field = d._control("u", editor(d, mine, "u").index)[1]
+    for turn in range(3):
+        for how in ("nobody", "guard on and off", "agent without held keys", "agent"):
+            d._bring_to_front(mine.handle); mac.put(field, "AXFocused", True); mac.put(field, "AXValue", ""); time.sleep(.4)
+            keys.guard, keys.done = (lambda *a, **k: None, lambda *a: None) if how == "agent without held keys" else real
+            typing, until, n = Typing(), time.time() + 5, 0
+            while time.time() < until:
+                n += 1
+                if how == "guard on and off": keys.guard(7, mac.front_app(), False, wait=True); time.sleep(.05); keys.done(7)
+                elif how != "nobody": d.write_text("t", editor(d, theirs).index, f"line {n} by the agent")
+                time.sleep(.1)
+            typed = typing.stop(); there = str(mac.ask(field, "AXValue")).lower(); other = str(mac.ask(d._control("t", editor(d, theirs).index)[1], "AXValue"))
+            import difflib
+            gone = [(op, a, typed[max(a - 6, 0):b + 6], there[max(c - 6, 0):e + 6]) for op, a, b, c, e in difflib.SequenceMatcher(None, typed, there, autojunk=False).get_opcodes() if op != "equal"]
+            print(f"{how}: typed {len(typed)}, arrived {len(there)}, steps {n}", gone[:8], "the other window:", other[:40], flush=True)
+JOBS = {"help": [(help_page, ""), (help_page, "minimized")], "letters": [(lost_letters,)]}
 if len(sys.argv) < 2:
     for name in JOBS: print(f"\n######## {name}", "ended with", subprocess.run([sys.executable, __file__, name], timeout=200).returncode, flush=True)
 else:

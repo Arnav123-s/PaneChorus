@@ -32,3 +32,19 @@ def test_at_the_end_nothing_is_below_and_a_hidden_link_does_not_count():
 
 def test_a_page_without_any_place_stays_empty():
     assert with_places([(1, "a", None), (2, "b", None)], VIEW) == []
+
+
+def test_chrome_on_a_mac_squeezes_what_is_out_of_view_into_one_pixel():
+    """As measured there: the view ends at 683, and everything below it is said to be from 682 to 683."""
+    view = (22, 140, 1002, 683)
+    shows = [("Which wind is good?", 476, 507), ("A light breeze", 528, 549), ("How long is the line?", 631, 661)]
+    hidden = ["Every kite comes with 30 metres", "Do you repair kites?", "Yes, most tears are mended", "Where are you?"]
+    page = [(w, w, (204, a, 805, b)) for w, a, b in shows] + [(w, w, (204, 682, 805, 683)) for w in hidden]
+    placed = with_places(page, view)
+    assert [w for w, _, box in placed if box[3] > 684] == hidden
+    tops = [box[1] for *_, box in placed]
+    assert tops == sorted(set(tops))
+
+    page = [(w, w, (204, 140, 805, 141)) for w in hidden] + [(w, w, (204, a, 805, b)) for w, a, b in shows]
+    assert [w for w, _, box in with_places(page, view) if box[1] < 139] == hidden
+    assert [w for w, _, box in with_places([*page[-3:], (1, "last", (204, 682, 805, 683))], view) if box[3] > 684] == [1]

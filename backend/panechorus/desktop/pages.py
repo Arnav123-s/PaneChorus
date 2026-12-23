@@ -40,13 +40,23 @@ def on_lines(found: list[Item], element_of: Callable[[Item], Element]) -> list[I
     return kept
 
 
+def is_squeezed(box: Box, view: Box) -> bool:
+    return box[3] - box[1] <= 1 and (box[1] <= view[1] + 1 or box[3] >= view[3] - 1)
+
+
 def with_places(parts: list[tuple[Any, str, Box | None]], view: Box) -> list[tuple[Any, str, Box]]:
-    """A guess for parts of a page that have no place because they are out of view: they follow each other above or below, as far apart as those that show."""
+    """A guess for parts of a page that have no place because they are out of view: they follow each other above or below, as far apart as those that show.
+
+    Chrome on a Mac squeezes them into a strip of one pixel at the edge of the view instead, which says no more than no place at all.
+    """
+    squeezed = {n for n, (_, _, box) in enumerate(parts) if box and is_squeezed(box, view)}
+    parts = [(ref, words, None if n in squeezed else box) for n, (ref, words, box) in enumerate(parts)]
     seen = [n for n, (_, _, box) in enumerate(parts) if box and box[1] < view[3] - 1 and box[3] > view[1] + 1]
     if not seen:
         return [p for p in parts if p[2]]
     first, last = seen[0], seen[-1]
-    over, under = sum(not box for *_, box in parts[:first]) >= NO_PLACE, sum(not box for *_, box in parts[last + 1:]) >= NO_PLACE
+    over = min(squeezed, default=first) < first or sum(not box for *_, box in parts[:first]) >= NO_PLACE
+    under = max(squeezed, default=last) > last or sum(not box for *_, box in parts[last + 1:]) >= NO_PLACE
     each = max(8, (view[3] - view[1]) // (last - first + 1))
     placed = []
     for n, (ref, words, box) in enumerate(parts):

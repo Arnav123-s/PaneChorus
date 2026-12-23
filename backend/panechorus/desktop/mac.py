@@ -788,14 +788,19 @@ class MacDesktop(Commands):
     def _type_into(self, handle: int, ref: Any, wanted: str) -> bool:
         with self._told_it_has_focus(handle) as pid:
             for _ in range(3):  # the browser can lose the focus meanwhile, because the user gets it back
-                mac.put(ref, "AXFocused", True)
-                until = time.monotonic() + 1
-                while not ask(ref, "AXFocused", False) and time.monotonic() < until:
-                    time.sleep(0.05)
-                if not ask(ref, "AXFocused", False):
+                for _ in range(5):
+                    # Again each time: a minimized Chrome only says what has changed when it is told to do the next thing.
+                    mac.put(ref, "AXFocused", True)
+                    time.sleep(0.1)
+                    if ask(ref, "AXFocused", False):
+                        break
+                else:
                     continue
-                if mac.put(ref, "AXValue", wanted) and self._holds(ref, wanted):
-                    return True
+                if mac.put(ref, "AXValue", wanted):
+                    for _ in range(2):
+                        if self._holds(ref, wanted):
+                            return True
+                        mac.put(ref, "AXFocused", True)
                 mac.tell_focus(pid, handle, True)
                 mac.keys(["cmd", "a"], pid)
                 mac.type_text(wanted, pid) if wanted else mac.keys(["backspace"], pid)
@@ -853,21 +858,26 @@ class MacDesktop(Commands):
         return False
 
     def _go_to(self, handle: int, url: str) -> bool:
-        """Type an address into the address bar of this window."""
+        """Type an address into the address bar of this window. True if it went there."""
         if not self.types_quietly(handle):
             return False
         with self._told_it_has_focus(handle) as pid:
-            mac.keys(["cmd", "l"], pid)
-            time.sleep(0.15)
-            mac.type_text(url, pid)
-            mac.keys(["delete"], pid)  # what the browser added from its history
-            bar = ask(mac.app(pid), "AXFocusedUIElement")
-            if bar is None or not self._holds(bar, url):
-                return False
-            was = self._face(handle)
-            mac.keys(["enter"], pid)
-            self._loaded(handle, was, 3.0)
-        return True
+            for _ in range(3):  # the browser can lose the focus meanwhile, because the user gets it back
+                mac.tell_focus(pid, handle, True)
+                mac.keys(["cmd", "l"], pid)
+                time.sleep(0.15)
+                mac.type_text(url, pid)
+                mac.keys(["delete"], pid)  # what the browser added from its history
+                bar = ask(mac.app(pid), "AXFocusedUIElement")
+                if bar is None or not self._holds(bar, url):
+                    continue
+                was = self._face(handle)
+                mac.keys(["enter"], pid)
+                self._loaded(handle, was, 3.0)
+                now = self._face(handle)
+                if now is None or now != was or now[0].rstrip("/") == url.rstrip("/"):
+                    return True
+        return False
 
     def press_keys(self, handle: int, keys: str, borrow: bool = False) -> str:
         self._window(handle)

@@ -16,8 +16,9 @@ jobs:
       - run: sudo xattr -dr com.apple.quarantine '/Applications/Google Chrome.app'
       - run: python probe/facts.py
         timeout-minutes: 12
-      - run: python -m pytest -q --tb=short tests/test_mac.py tests/test_mac_web.py
+      - run: python -m pytest -q --tb=short -p spy tests/test_mac.py tests/test_mac_web.py
         working-directory: backend
+        env: { PYTHONPATH: ../probe }
         if: always()
       - uses: actions/upload-artifact@v4
         if: always()

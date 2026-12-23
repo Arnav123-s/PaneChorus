@@ -30,7 +30,7 @@ from PIL import Image, ImageDraw
 
 from . import card, companion, cursors
 
-LEVEL = 26  # above the menu bar and the Dock
+LEVEL = 26  # above the menu bar and the Dock. What takes clicks, the card with a question, is one higher
 DOCK = 20  # what is on this level or above is not a window that somebody works in
 FAR = (-9000, -9000)
 
@@ -107,6 +107,7 @@ def serve() -> None:
 
     threading.Thread(target=listen, daemon=True).start()
     screen.run(commands)
+    os._exit(0)  # the thread that still reads would make Python end with an error
 
 
 class _Screen:
@@ -219,7 +220,7 @@ class _Screen:
         window.setBackgroundColor_(kit.NSColor.clearColor())
         window.setHasShadow_(False)
         window.setHidesOnDeactivate_(False)
-        window.setLevel_(LEVEL)
+        window.setLevel_(LEVEL if press is None else LEVEL + 1)
         window.setAnimationBehavior_(kit.NSWindowAnimationBehaviorNone)
         window.setIgnoresMouseEvents_(press is None)
         # On every Space and beside full screen apps, and not something that the user can switch to.
