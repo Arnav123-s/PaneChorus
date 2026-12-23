@@ -820,27 +820,18 @@ class MacDesktop(Commands):
 
     def _type_there(self, handle: int, ref: Any, wanted: str) -> bool:
         """Into a field of a web page: as a whole, which Safari only takes in the field that has the focus, or else with keys that only this window gets."""
-        frame = self._frames[handle][1]
-        with self._stays_minimized(handle):
-            if ask(frame, "AXMinimized", False) and self._window(handle).process == "safari":
-                # Here it takes the text without the focus, which would bring the window up.
-                with self._with_keys(handle) as (_, moment):
-                    with moment():
-                        written = mac.put(ref, "AXValue", wanted)
-                    if written and self._holds(ref, wanted):
-                        return True
+        pid, frame = self._frames[handle]
+        if not ask(frame, "AXMinimized", False) or self._window(handle).process != "safari":
             return self._type_into(handle, ref, wanted)
-
-    @contextmanager
-    def _stays_minimized(self, handle: int) -> Iterator[None]:
-        """Safari brings a minimized window back for a field that gets the focus."""
-        frame = self._frames[handle][1]
-        minimized = ask(frame, "AXMinimized", False)
-        try:
-            yield
-        finally:
-            if minimized and not ask(frame, "AXMinimized", False):
-                mac.put(frame, "AXMinimized", True)
+        # Here it takes the text without the focus, which would bring the window up. That takes longer than the keys of the user can wait.
+        with self._with_keys(handle) as (_, moment):
+            for _ in range(2):
+                with moment():
+                    written = mac.put(ref, "AXValue", wanted)
+                if written and self._holds(ref, wanted):
+                    return True
+        with self._user_keeps_focus(pid, {handle}, linger=0.1), self._aside(handle):
+            return self._type_into(handle, ref, wanted)
 
     @contextmanager
     def _aside(self, handle: int) -> Iterator[None]:

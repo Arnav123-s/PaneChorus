@@ -121,6 +121,24 @@ def test_keys_reach_a_minimized_browser(desktop, user, browser, shop, monkeypatc
     assert mac.ask(frame, "AXMinimized") and mac.ask(frame, "AXPosition") == place
 
 
+def test_a_minimized_browser_that_does_not_take_text_at_once(desktop, user, browser, shop, monkeypatch):
+    letter, path = user
+    window = desktop.open_url(shop)
+    frame = desktop._frames[window.handle][1]
+    mac.put(frame, "AXMinimized", True)
+    time.sleep(1.5)
+    desktop._bring_to_front(letter.handle)
+    field, quiet, tries = find(desktop, window, "Edit", "Search"), desktop._holds, []
+    monkeypatch.setattr(desktop, "_holds", lambda ref, wanted: tries.append(wanted) or (len(tries) > 2 and quiet(ref, wanted)))
+    typing = Typing(0.05)
+    try:
+        assert "read them back" in desktop.write_text("t", field, "red kite")
+    finally:
+        typed = typing.stop()
+    assert wait_for(lambda: path.read_text() == typed), (path.read_text(), typed, typing.fronts)
+    assert len(tries) > 2 and mac.ask(frame, "AXMinimized")
+
+
 def test_the_user_types_in_the_same_browser(desktop, browser, shop):
     """Both windows belong to one browser, which has only one idea of who has the keyboard."""
     mine, agents = desktop.open_url(shop), desktop.open_url(shop)
