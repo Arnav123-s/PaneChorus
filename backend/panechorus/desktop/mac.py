@@ -15,7 +15,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from urllib.parse import urlsplit
 from typing import Any, Callable, Iterator
@@ -126,6 +126,7 @@ class _FocusGuard:
         if same_app and self._window is not None and mac.number_of(self._window) != previous[1]:  # another agent's window has the keyboard just now
             self._window = next((w for w in ask(mac.app(previous[0]), "AXWindows", ()) if mac.number_of(w) == previous[1]), self._window)
         self._users_until = self._asked_at = 0.0
+        self._holding, self._saying = False, threading.Lock()
         self._said = None  # what the program that holds the user's keys knows: their app, and whether a window of the agent has the keyboard right now
         self._tell(False, wait=True)
         self._done = threading.Event()
@@ -138,9 +139,20 @@ class _FocusGuard:
         held_keys.done(id(self))
 
     def _tell(self, taken: bool, wait: bool = False) -> None:
-        if self._said != (now := (self._previous[0], taken)):
-            self._said = now
-            held_keys.guard(id(self), *now, wait=wait)
+        with self._saying:
+            if self._said != (now := (self._previous[0], taken or self._holding)):
+                self._said = now
+                held_keys.guard(id(self), *now, wait=wait)
+
+    @contextmanager
+    def holding(self) -> Iterator[None]:
+        """What the user types waits from now on, because a window of the agent needs one key itself."""
+        self._holding = True
+        self._tell(True, wait=True)
+        try:
+            yield
+        finally:
+            self._holding = False
 
     def _watch(self) -> None:
         while not self._done.wait(0.004):
@@ -164,7 +176,7 @@ class _FocusGuard:
             self._tell(False)
         else:
             self._tell(True)
-            if clock > self._asked_at + 0.03:  # it needs a moment
+            if not self._holding and clock > self._asked_at + 0.03:  # it needs a moment
                 self._asked_at = clock
                 give_focus(self._previous[0], self._window)
 
@@ -612,7 +624,7 @@ class MacDesktop(Commands):
         return False
 
     @contextmanager
-    def _user_keeps_focus(self, pid: int, windows: set[int], linger: float = 0.0, is_agents: Callable[[int, int], bool] | None = None) -> Iterator[None]:
+    def _user_keeps_focus(self, pid: int, windows: set[int], linger: float = 0.0, is_agents: Callable[[int, int], bool] | None = None) -> Iterator[_FocusGuard | None]:
         """While an agent works in these windows of the app ``pid``, hand the keyboard straight back whenever one of them takes it."""
         previous = _focus()
         known = set(self._frames)
@@ -620,11 +632,11 @@ class MacDesktop(Commands):
         me = object()
         users = whereabouts.begin(me, previous, lambda window: mine(*window)) if previous[0] else None
         if not users:
-            yield  # the user is not in a window of their own
+            yield None  # the user is not in a window of their own
             return
         guard = _FocusGuard(users, mine, same_app=users[0] == pid)
         try:
-            yield
+            yield guard
             time.sleep(linger)  # dialogs can open a moment later
         finally:
             guard.close()
@@ -858,10 +870,51 @@ class MacDesktop(Commands):
             level = below
         return False
 
+    def _address_bar(self, handle: int) -> Any:
+        level = [self._frames[handle][1]]
+        for _ in range(16):
+            if found := next((ref for ref in level if ask(ref, "AXRole") == "AXTextField"), None):
+                return found
+            level = [part for ref in level if ask(ref, "AXRole") not in ("AXWebArea", *SKIP) for part in mac.children(ref)][:300]
+        return None
+
+    def _put_address(self, handle: int, url: str) -> bool:
+        """Put an address into the address bar as a whole. Then only Enter needs the keyboard, for less than a tenth of a second."""
+        pid, bar = self._frames[handle][0], self._address_bar(handle)
+        if bar is None:
+            return False
+        with self._user_keeps_focus(pid, {handle}, linger=0.1) as guard:
+            for _ in range(3):
+                was = self._face(handle)
+                mac.put(bar, "AXValue", url)
+                if not self._holds(bar, url):
+                    continue
+                with guard.holding() if guard else nullcontext():
+                    mac.put(bar, "AXFocused", True)
+                    mac.tell_focus(pid, handle, True)
+                    time.sleep(0.03)
+                    if there := ask(bar, "AXValue") == url:
+                        mac.keys(["enter"], pid)
+                        time.sleep(0.03)
+                    if mac.front_app() != pid:
+                        mac.tell_focus(pid, handle, False)
+                if not there:
+                    continue
+                self._loaded(handle, was, 3.0)
+                now = self._face(handle)
+                if now is None or now != was or now[0].rstrip("/") == url.rstrip("/"):
+                    return True
+        return False
+
     def _go_to(self, handle: int, url: str) -> bool:
-        """Type an address into the address bar of this window. True if it went there."""
+        """Go to an address with the address bar of this window. True if it went there."""
         if not self.types_quietly(handle):
             return False
+        if self._window(handle).process != "safari":
+            if self._put_address(handle, url):
+                return True
+            if mac.front_app() == self._frames[handle][0]:
+                return False  # the user types in the same browser, and their letters would come between those of the address
         went = False
         with self._told_it_has_focus(handle) as pid:
             for _ in range(3):  # the browser can lose the focus meanwhile, because the user gets it back

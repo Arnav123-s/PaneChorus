@@ -71,21 +71,24 @@ def address(name, process):
     try:
         mine, his = d.open_url(shop), d.open_url(shop); pid = d._frames[his.handle][0]
         bar = the_bar(his.handle); print("bar", about(bar), "its window", ask(bar, "AXWindow") is not None)
-        for front in ("another app", "the same browser"):
-            if front == "the same browser": d._bring_to_front(mine.handle); note = d._control("u", next(e.index for e in d.snapshot(mine.handle, "u").elements if e.name == "Note"))[1]; mac.put(note, "AXFocused", True)
+        for front in ("another app", "minimized", "the same browser"):
+            if front == "the same browser": mac.put(d._frames[his.handle][1], "AXMinimized", False); time.sleep(1); d._bring_to_front(mine.handle); note = d._control("u", next(e.index for e in d.snapshot(mine.handle, "u").elements if e.name == "Note"))[1]; mac.put(note, "AXFocused", True)
             else: mac.put(mac.app(me.pid), "AXFrontmost", True)
             time.sleep(.6)
-            for n, confirm in enumerate(("AXConfirm", "enter", "told enter", "focus, told enter")):
-                url = f"{shop}/search?q=v{n}{front[:3]}"; bar = the_bar(his.handle); was = d._face(his.handle)
+            if name == "Safari" and front == "minimized": mac.put(d._frames[his.handle][1], "AXMinimized", True); time.sleep(1.5); mac.put(mac.app(me.pid), "AXFrontmost", True); time.sleep(.5)
+            for n, confirm in enumerate(("told cmdL value enter", "focus value AXConfirm", "told focus value AXConfirm", "told focus value enter", "told cmdL value AXConfirm")):
+                url = f"{shop}/search?q=v{n}{front[:3]}"; bar = the_bar(his.handle); was = d._face(his.handle); did = []
                 with Fronts():
-                    t = time.time(); put = mac.put(bar, "AXValue", url); time.sleep(.15); holds = ask(bar, "AXValue"); got = None
-                    if confirm == "AXConfirm": got = mac.do(bar, "AXConfirm")
-                    if confirm == "focus, told enter": got = mac.put(bar, "AXFocused", True)
-                    if "told" in confirm: mac.tell_focus(pid, his.handle, True); time.sleep(.03)
-                    if "enter" in confirm: mac.keys(["enter"], pid)
-                    if "told" in confirm: time.sleep(.03); mac.tell_focus(pid, his.handle, False)
-                    time.sleep(1.5)
-                print(f"   {front}, {confirm}: put {put} holds {str(holds)[-24:]!r} confirm {got} now {(d._face(his.handle) or ['?'])[0][-24:]!r} was {(was or ['?'])[0][-14:]!r}", flush=True)
+                    for step in confirm.split():
+                        if step == "told": mac.tell_focus(pid, his.handle, True); time.sleep(.03)
+                        if step == "cmdL": mac.keys(["cmd", "l"], pid); time.sleep(.12)
+                        if step == "focus": did.append(mac.put(bar, "AXFocused", True)); time.sleep(.05)
+                        if step == "value": did.append(mac.put(bar, "AXValue", url)); time.sleep(.05); did.append(str(ask(bar, "AXValue"))[-16:])
+                        if step == "AXConfirm": did.append(mac.do(bar, "AXConfirm"))
+                        if step == "enter": mac.keys(["enter"], pid)
+                    time.sleep(.03); mac.tell_focus(pid, his.handle, False); time.sleep(2)
+                got, put, holds = did, "", ask(his and d._frames[his.handle][1], "AXMinimized")
+                print(f"   {front}, {confirm}: minimized {holds} did {got} now {(d._face(his.handle) or ['?'])[0][-24:]!r} was {(was or ['?'])[0][-14:]!r}", flush=True)
                 if front != "another app": mac.tell_focus(pid, mine.handle, True); d._bring_to_front(mine.handle)
     finally: me.kill(); quit_it(name)
 def has_page(handle):
@@ -94,6 +97,15 @@ def has_page(handle):
         if any(ask(r, "AXRole") == "AXWebArea" for r in level): return True
         level = [c for r in level if ask(r, "AXRole") not in m.SKIP for c in mac.children(r)][:300]
     return False
+def names():
+    """Which path does the Mac give for a running Chrome?"""
+    import ctypes
+    m.APPS["browser"] = ["Google Chrome"]; chrome = m._bundle(["Google Chrome"]) + "/Contents/MacOS/Google Chrome"
+    for n in range(4):
+        p = subprocess.Popen([chrome, "--new-window", "--no-first-run", shop], stdout=-3, stderr=-3)
+        for _ in range(8):
+            time.sleep(1); b = ctypes.create_string_buffer(4096); k = mac._proc.proc_pidpath(p.pid, b, 4096); print("  ", n, p.poll(), k, b.value, mac.begun_from(p.pid), mac.running(m._bundle(["Google Chrome"])) == p.pid, flush=True)
+        quit_it("Google Chrome")
 def no_page():
     """A minimized Chrome goes to another page and does not say what is on it. What makes it?"""
     m.APPS["browser"] = ["Google Chrome"]; me = a_user()
@@ -135,7 +147,8 @@ def spans():
             with Fronts(): w = d.open_url(shop); print(name, "opened", w)
             for minimized in (False, True):
                 if minimized: mac.put(d._frames[w.handle][1], "AXMinimized", True); time.sleep(1.5); mac.put(mac.app(me.pid), "AXFrontmost", True); time.sleep(.5)
-                d._go_to(w.handle, shop); field = next(e.index for e in d.snapshot(w.handle, "t").elements if e.type == "Edit" and e.name == "Search")
+                print("   to the start:", d._go_to(w.handle, shop)); field = next((e.index for e in d.snapshot(w.handle, "t").elements if e.type == "Edit" and e.name == "Search"), None)
+                if field is None: print("   no field", d._face(w.handle)); continue
                 for what, work in (("write", lambda: d.write_text("t", field, "red kite")), ("enter", lambda: d.press_keys(w.handle, "enter")), ("back", lambda: d.press_keys(w.handle, "alt+left")), ("address", lambda: d.open_url(f"{shop}/search?q=x", frozenset(), w.handle))):
                     t = time.time()
                     try:
@@ -181,7 +194,7 @@ def listening():
             on[0] = False; h.join(); mac_keys.subprocess.Popen = real; time.sleep(.5)
             print(f"ends after {quiet} s without a key: sent {sent[0]}, arrived {len(open('/tmp/me.txt').read()) - had}, guards {times[0]}", flush=True); keys._program.stdin.close(); time.sleep(.5)
     finally: me.kill()
-JOBS = {"listening": [(listening,)], "letters": [(lost_letters,)], "chrome address": [(address, "Google Chrome", "")], "safari address": [(address, "Safari", "")], "no page": [(no_page,)], "spans": [(spans,)]}
+JOBS = {"names": [(names,)], "safari address": [(address, "Safari", "")], "no page": [(no_page,)], "spans": [(spans,)]}
 if len(sys.argv) < 2:
     for name in JOBS:
         try: print(f"\n######## {name}", "ended with", subprocess.run([sys.executable, __file__, name], timeout=150).returncode, flush=True)

@@ -111,9 +111,11 @@ async def test_an_answer_further_down_the_page(engine, desktop, until):
     assert 1 <= sum(s["action"] == "scroll" for s in task.steps) <= 3
 
 
+@pytest.mark.parametrize("title_last", [False, True])
 @pytest.mark.parametrize("lines", range(5, 20))
-async def test_an_answer_that_is_cut_off_at_the_edge(engine, desktop, until, monkeypatch, lines):
+async def test_an_answer_that_is_cut_off_at_the_edge(engine, desktop, until, monkeypatch, lines, title_last):
     """The question can be the last line that shows. A small model then takes an answer that belongs to another question."""
+    desktop.title_last = title_last
     monkeypatch.setattr("website.SHOWN", lines)
     engine = engine(on_page=lambda prompt: {"on_page": True, "answer": "Within 45 days." if "45 days" in prompt else "From Monday to Friday."})
     task = await run(engine, until, f"Open {SHOP}/questions and tell me how long I can send things back")

@@ -53,9 +53,13 @@ class Gone(LookupError):
 def program(pid: int) -> str:
     """The whole path of a running program."""
     found = ctypes.create_string_buffer(4096)
-    if _proc.proc_pidpath(pid, found, 4096) > 0:
-        return found.value.decode("utf-8", "replace")
-    # Chrome puts updates of itself in place while it runs, and then the file that it was started from is gone. The process still knows its name.
+    path = found.value.decode("utf-8", "replace") if _proc.proc_pidpath(pid, found, 4096) > 0 else ""
+    # Chrome updates itself while it runs. So its file can be gone, or be known by the name of the copy that Chrome keeps for that in a temporary folder.
+    return path if path and not path.startswith("/private/var/folders/") else begun_from(pid) or path
+
+
+def begun_from(pid: int) -> str:
+    """The path that a program was started with."""
     which, size = (ctypes.c_int * 3)(1, 49, pid), ctypes.c_size_t(1 << 20)  # CTL_KERN, KERN_PROCARGS2
     begin = ctypes.create_string_buffer(size.value)
     if pid <= 0 or _c.sysctl(which, 3, begin, ctypes.byref(size), None, ctypes.c_size_t(0)) or size.value <= 4:

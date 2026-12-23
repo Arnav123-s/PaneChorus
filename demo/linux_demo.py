@@ -412,7 +412,7 @@ class Demo:
 
     def pointers(self) -> None:
         self.say("2. Like live pointers in Google Slides: hide or show the pointer of one agent. The agent works on either way.")
-        self.give("Qwen", "Open Notepad and write a thank-you note to a neighbour who fed my cat")  # its own words, so there is time to hide it
+        self.give("Qwen", "Open Notepad and write a long thank-you letter to a neighbour who fed my cat for three weeks")  # its own words, so there is time to hide it
 
         looks = []  # when, how much of its color was there, and what the agent did
 

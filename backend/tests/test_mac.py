@@ -315,16 +315,28 @@ REQUEST = {
 }
 
 
-def press_as_the_user(x, y):
-    """With the mouse of the test, which is another program than the service for the overlay only if it says so."""
-    source = "import Quartz as q, sys, time\nx, y = map(float, sys.argv[1:])\n" \
-             "for kind in (q.kCGEventMouseMoved, q.kCGEventLeftMouseDown, q.kCGEventLeftMouseUp):\n" \
-             "    q.CGEventPost(q.kCGHIDEventTap, q.CGEventCreateMouseEvent(None, kind, (x, y), 0)); time.sleep(0.05)"
-    subprocess.run([sys.executable, "-c", source, str(x), str(y)], check=True)
-    time.sleep(0.3)
+@pytest.fixture
+def press_as_the_user():
+    """With the mouse of the test, which is another program than the service for the overlay only if it says so. It runs already, so a click comes at once."""
+    source = "import Quartz as q, sys, time\nprint('ready', flush=True)\n" \
+             "for line in sys.stdin:\n" \
+             "    for kind in (q.kCGEventMouseMoved, q.kCGEventLeftMouseDown, q.kCGEventLeftMouseUp):\n" \
+             "        q.CGEventPost(q.kCGHIDEventTap, q.CGEventCreateMouseEvent(None, kind, tuple(map(float, line.split())), 0)); time.sleep(0.05)\n" \
+             "    print('done', flush=True)"
+    hand = subprocess.Popen([sys.executable, "-c", source], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+    assert hand.stdout.readline() == "ready\n"
+
+    def press(x, y):
+        hand.stdin.write(f"{x} {y}\n")
+        assert hand.stdout.readline() == "done\n"
+        time.sleep(0.3)
+
+    yield press
+    hand.stdin.close()
+    hand.wait(5)
 
 
-def test_card_is_answered_without_taking_the_focus(desktop, notepad):
+def test_card_is_answered_without_taking_the_focus(desktop, notepad, press_as_the_user):
     overlay, answers = create_overlay(), []
     try:
         desktop._bring_to_front(notepad.handle)
@@ -449,6 +461,11 @@ def test_an_app_that_is_updated_while_it_runs_is_still_known(tmp_path):
     app = subprocess.Popen([str(program), "20"])
     try:
         assert wait_for(lambda: mac.running(str(tmp_path / "Clock.app")) == app.pid)
+        for copy in ("Clock.bundle", "copy-of-Clock.app"):  # as Chrome does it
+            (tmp_path / copy).mkdir()
+            os.link(program, tmp_path / copy / "Clock")
+            (tmp_path / copy / "Clock").read_bytes()
+            assert mac.running(str(tmp_path / "Clock.app")) == app.pid
         program.unlink()
         shutil.copy("/bin/sleep", program)
         assert mac.running(str(tmp_path / "Clock.app")) == app.pid and mac.program(app.pid).endswith("/Clock.app/Contents/MacOS/Clock")
