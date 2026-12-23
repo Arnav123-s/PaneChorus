@@ -315,7 +315,11 @@ class Demo:
         self.page.get_by_role("button", name=mode, exact=True).click()
         self.page.get_by_label("Task").press_sequentially(task, delay=18)
         self.page.get_by_role("button", name="Start", exact=True).click()
-        expect(self.page.get_by_label("Task")).to_have_value("", timeout=10_000)
+        began = time.monotonic()
+        # The answer goes through the disk cache of the browser, and the disk of a test PC can stand still for many seconds.
+        expect(self.page.get_by_label("Task")).to_have_value("", timeout=40_000)
+        if (late := time.monotonic() - began) > 5:
+            print(f"The app took {late:.1f} s to take this task: {task}", flush=True)
 
     # -- scenes -----------------------------------------------------------
     def agents(self) -> None:
