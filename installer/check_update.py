@@ -35,6 +35,7 @@ elif sys.platform == "darwin":
 else:
     HOME = Path("/opt/panechorus")
     PROGRAM = HOME / "PaneChorus"
+APT = ("sudo", "timeout", "170", "apt-get")  # its own limit: this script may not stop what runs as root, and would wait forever
 
 
 def run(*command: str | Path, **more) -> subprocess.CompletedProcess:
@@ -51,7 +52,7 @@ def install(file: Path) -> None:
         run("ditto", f"{disk}/PaneChorus.app", HOME)
         run("hdiutil", "detach", "-force", disk)
     else:
-        run("sudo", "apt-get", "install", "-y", "-qq", file.resolve())
+        run(*APT, "install", "-y", "-qq", file.resolve())
 
 
 def uninstall() -> None:
@@ -61,7 +62,7 @@ def uninstall() -> None:
     elif sys.platform == "darwin":
         shutil.rmtree(HOME)
     else:
-        run("sudo", "apt-get", "remove", "-y", "-qq", "panechorus")
+        run(*APT, "remove", "-y", "-qq", "panechorus")
     assert not PROGRAM.exists()
 
 

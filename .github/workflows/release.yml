@@ -72,13 +72,14 @@ jobs:
         run: |
           python installer/build.py --version 0.9.0 --test-server http://127.0.0.1:8791 --out old
           python installer/build.py --version "$VERSION" --out release
+      - name: Get a desktop for the test
+        if: runner.os == 'Linux'
+        run: | # a package server that trickles keeps apt waiting forever, and a new try mostly gets a better one
+          for i in 1 2 3; do sudo timeout -k 10 90 apt-get update && break; done
+          sudo timeout -k 10 240 apt-get install -y xvfb dbus-x11
       - name: The older version installs, updates itself and is removed
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq xvfb dbus-x11 > /dev/null
-            start="xvfb-run -a dbus-run-session --"
-          fi
+          [ "$RUNNER_OS" = Linux ] && start="xvfb-run -a dbus-run-session --"
           $start python installer/check_update.py --old "old/${{ matrix.file }}" --new "release/${{ matrix.file }}" --version "$VERSION"
       - uses: actions/upload-artifact@v4
         with: { name: "installer-${{ matrix.file }}", path: "release/${{ matrix.file }}", retention-days: 14, if-no-files-found: error }
