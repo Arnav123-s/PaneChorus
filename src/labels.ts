@@ -76,6 +76,7 @@ export const SOURCE_LABELS: Record<TaskSource, string> = {
   proactive: 'Suggestion',
   group_chat: 'Group chat',
   other_app: 'Another AI app',
+  schedule: 'Scheduled',
 };
 
 const GREEN = 'text-emerald-700 dark:text-emerald-400';

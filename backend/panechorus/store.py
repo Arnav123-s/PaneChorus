@@ -171,6 +171,7 @@ DEFAULT_STATE: dict[str, Any] = {
     "chats": [{"id": "all", "name": "Everyone", "members": []}],  # no members means every agent
     "messages": [],
     "sessions": [],
+    "schedule": [],  # tasks for later, see schedule.py
 }
 
 
@@ -197,7 +198,7 @@ class Store:
             return
         for key in ("policy", "settings", "routing"):
             self.data[key].update({k: v for k, v in saved.get(key, {}).items() if k in self.data[key]})
-        for key in ("agents", "chats", "messages", "sessions"):
+        for key in ("agents", "chats", "messages", "sessions", "schedule"):
             if isinstance(saved.get(key), list):
                 self.data[key] = saved[key]
         for agent in self.data["agents"]:

@@ -6,6 +6,7 @@ import { ApprovalStack } from './components/ApprovalStack';
 import { GroupChatView } from './components/GroupChatView';
 import { HistoryView } from './components/HistoryView';
 import { SafetyView } from './components/SafetyView';
+import { ScheduleView } from './components/ScheduleView';
 import { Sidebar } from './components/Sidebar';
 import { Team } from './components/Buddy';
 import { FinishedToasts } from './components/FinishedToasts';
@@ -26,6 +27,7 @@ const TITLES: Record<NavSection, string> = {
   studio: 'Home',
   chat: 'Chat',
   agents: 'My agents',
+  schedule: 'Scheduled tasks',
   history: 'History',
   safety: 'Settings',
   system: 'Help and status',
@@ -140,9 +142,10 @@ export default function App() {
           <ApprovalStack approvals={state.approvals} tasks={state.tasks} run={run} />
           <Oops key={section} onHome={section === 'studio' ? undefined : () => setSection('studio')}>
           <div className={`fade-in space-y-5 ${section === 'chat' ? 'lg:min-h-0 lg:flex-1' : ''}`}>
-          {section === 'studio' && <StudioView state={state} run={run} look={look} onOpenAgents={() => setSection('agents')} />}
+          {section === 'studio' && <StudioView state={state} run={run} look={look} onOpenAgents={() => setSection('agents')} onOpenSchedule={() => setSection('schedule')} />}
           {section === 'chat' && <GroupChatView state={state} run={run} onOpenStudio={() => setSection('studio')} />}
           {section === 'agents' && <AgentsView state={state} run={run} />}
+          {section === 'schedule' && <ScheduleView state={state} run={run} onOpenHome={() => setSection('studio')} />}
           {section === 'history' && <HistoryView sessions={state.sessions} run={run} onAgain={(text) => {
             keep('task', text);
             setSection('studio');

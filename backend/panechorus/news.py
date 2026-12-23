@@ -80,6 +80,11 @@ class News:
         title = f"{task.name} is done" if task.status == "completed" else f"{task.name} could not finish"
         self._tell(task.id, title, shorten(f"{task.whole.strip().rstrip('.')}." if task.status == "completed" else task.summary), task.agent)
 
+    def missed(self, item: dict, agent: dict) -> None:
+        """A scheduled task could not start for a long time. The user may count on it, so they hear it."""
+        if self._settings["notify"] == "all" and not self.looking:
+            self._tell(item["id"], "A scheduled task did not start", shorten(f"{item['task'].strip().rstrip('.')}. {item['last']['summary']}"), agent)
+
     def _questions(self) -> None:
         for gone in set(self._told) - set(self.engine.approvals):
             if timer := self._told.pop(gone):

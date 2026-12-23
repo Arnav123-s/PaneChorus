@@ -1,4 +1,4 @@
-import { Bot, History, House, LifeBuoy, MessageSquare, Settings, X } from 'lucide-react';
+import { Bot, CalendarClock, History, House, LifeBuoy, MessageSquare, Settings, X } from 'lucide-react';
 import { originOf } from '../labels';
 import type { AgentProfile, NavSection } from '../types';
 import { Buddy } from './Buddy';
@@ -7,6 +7,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof House }[] = [
   { id: 'studio', label: 'Home', icon: House },
   { id: 'chat', label: 'Chat', icon: MessageSquare },
   { id: 'agents', label: 'My agents', icon: Bot },
+  { id: 'schedule', label: 'Scheduled', icon: CalendarClock },
   { id: 'history', label: 'History', icon: History },
   { id: 'safety', label: 'Settings', icon: Settings },
   { id: 'system', label: 'Help and status', icon: LifeBuoy },
