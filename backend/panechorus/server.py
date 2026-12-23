@@ -9,23 +9,30 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from aiohttp import WSCloseCode, WSMsgType, web
 
 from . import __version__, companion, cursors, providers, secrets_store, service_voice
 from .desktop import DesktopError
 from .engine import Engine, EngineError, new_id
+from .news import KINDS, News
 from .providers import ProviderError
 from .voice import PARTS, VoiceError
 from .safety import RANKS, RISK_POLICY_KEYS
 from .store import DEFAULT_PERMISSIONS, PROVIDERS
+from .tray import NullTray
+from .updates import UpdateError, Updates
 
 ENGINE = web.AppKey("engine", Engine)
 TOKEN = web.AppKey("token", str)
 BRIDGE_TOKEN = web.AppKey("bridge_token", str)
 PORTS = web.AppKey("ports", set)
 SOCKETS = web.AppKey("sockets", set)
+UPDATES = web.AppKey("updates", Updates)
+NEWS = web.AppKey("news", News)
+WINDOW: web.AppKey[Callable[[], None]] = web.AppKey("window")  # opens the window
+QUIT: web.AppKey[Callable[[], None]] = web.AppKey("quit")
 SEND_LIMIT = 5.0  # seconds for the window to take an update
 
 routes = web.RouteTableDef()
@@ -48,7 +55,7 @@ async def guard(request: web.Request, handler):
             return web.json_response({"error": "Open PaneChorus from its own window."}, status=401)
     try:
         response = await handler(request)
-    except (EngineError, DesktopError, ProviderError, VoiceError) as exc:
+    except (EngineError, DesktopError, ProviderError, VoiceError, UpdateError) as exc:
         return web.json_response({"error": str(exc)}, status=400)
     except json.JSONDecodeError:
         return web.json_response({"error": "Invalid request."}, status=400)
@@ -67,10 +74,10 @@ async def body(request: web.Request) -> dict[str, Any]:
     return data
 
 
-def about() -> dict[str, Any]:
-    """The version, and the command another AI app runs to reach PaneChorus."""
+def about(app: web.Application) -> dict[str, Any]:
+    """The version, a newer one if there is any, and the command another AI app runs to reach PaneChorus."""
     start = [] if getattr(sys, "frozen", False) else [str(Path(__file__).resolve().parents[1] / "app.py")]
-    return {"version": __version__, "mcpCommand": [sys.executable, *start, "--mcp"]}
+    return {"version": __version__, "update": app[UPDATES].state(), "mcpCommand": [sys.executable, *start, "--mcp"]}
 
 
 def ok() -> web.Response:
@@ -79,7 +86,7 @@ def ok() -> web.Response:
 
 @routes.get("/api/state")
 async def get_state(request):
-    return web.json_response({**request.app[ENGINE].state(), **about()})
+    return web.json_response({**request.app[ENGINE].state(), **about(request.app)})
 
 
 async def hang_up(socket: web.WebSocketResponse) -> None:
@@ -96,14 +103,20 @@ async def events(request):
     socket = web.WebSocketResponse(heartbeat=20)
     await socket.prepare(request)
     socket["transport"] = request.transport
+    news = request.app[NEWS]
     request.app[SOCKETS].add(socket)
     try:
-        await socket.send_json({**request.app[ENGINE].state(), **about()})
+        await socket.send_json({**request.app[ENGINE].state(), **about(request.app)})
         async for message in socket:
             if message.type == WSMsgType.ERROR:
                 break
+            if message.type == WSMsgType.TEXT:  # the window says whether the user looks at it
+                (news.seen if message.data == "looking" else news.looking.discard)(socket)
     finally:
         request.app[SOCKETS].discard(socket)
+        news.looking.discard(socket)
+        if not request.app[SOCKETS]:
+            news.window_left()
     return socket
 
 
@@ -238,6 +251,28 @@ async def clear_history(request):
     return ok()
 
 
+@routes.post("/api/bridge/window")
+async def bridge_window(request):
+    """PaneChorus was started a second time. That one shows this window and ends."""
+    request.app[WINDOW]()
+    return web.json_response({"version": __version__})
+
+
+@routes.post("/api/update/{verb:look|install}")
+async def update_app(request):
+    updates = request.app[UPDATES]
+    if not updates.packaged:
+        raise EngineError("This PaneChorus runs from its source. Get the new version with git.")
+    await (updates.look() if request.match_info["verb"] == "look" else updates.install())
+    return ok()
+
+
+@routes.post("/api/quit")
+async def leave(request):
+    request.app[QUIT]()
+    return ok()
+
+
 def _bridge(request: web.Request) -> Engine:
     engine = request.app[ENGINE]
     if not engine.store.data["settings"]["allowOtherApps"]:
@@ -290,6 +325,7 @@ async def bridge_stop(request):
 
 CHOICES = {
     "askStyle": companion.STYLES,
+    "notify": KINDS,
     "overrideSensitivity": {"low", "medium", "high"},
     "defaultMode": {"co_work", "guide", "control"},
     "snapshotMode": {"ui_tree", "active_window", "full_frame"},
@@ -367,11 +403,14 @@ async def save_agent(request):
     data = await body(request)
     clean = clean_agent(data)
     agent = engine.store.agent(str(data.get("id", "")))
-    tag = re.sub(r"[^a-z0-9]+", "", clean["shortTag"].lower())
+    letters = lambda text: re.sub(r"[^a-z0-9]+", "", text.lower())
+    tag = letters(clean["shortTag"])
+    # A suggestion that the user never connected does not show, so it may not keep a name from anybody. The setup makes a new one if needed.
+    same = [a for a in engine.store.agents if a is not agent and not a.get("added", True) and (letters(a["shortTag"]) == tag or a["name"].lower() == clean["name"].lower())]
     for other in engine.store.agents:
-        if other is not agent and re.sub(r"[^a-z0-9]+", "", other["shortTag"].lower()) == tag:
+        if other is not agent and other not in same and letters(other["shortTag"]) == tag:
             raise EngineError(f"Another agent already uses the name tag '{clean['shortTag']}'.")
-    names = {n.lower() for other in engine.store.agents if other is not agent for n in (other["name"], *other.get("nicknames", []))}
+    names = {n.lower() for other in engine.store.agents if other is not agent and other not in same for n in (other["name"], *other.get("nicknames", []))}
     if clean["name"].lower() in names and agent:
         raise EngineError(f"Another agent is already called '{clean['name']}'.")
     wish = clean["name"][:44]
@@ -390,6 +429,9 @@ async def save_agent(request):
     if agent.get("name") != clean["name"]:
         agent["namedBy"] = "you"
     agent.update(clean)
+    engine.store.add_agent(agent)
+    for other in same:
+        engine.store.agents.remove(other)
     if changed:
         agent.pop("lastModel", None)
         agent.pop("paidBy", None)
@@ -411,7 +453,7 @@ async def delete_agent(request):
         raise EngineError("Stop this agent before deleting it.")
     engine.store.agents.remove(agent)
     if agent.get("isDefault"):
-        engine.store.agents[0]["isDefault"] = True
+        next((a for a in engine.store.agents if a.get("added", True)), engine.store.agents[0])["isDefault"] = True
     for chat in list(engine.store.data["chats"]):
         if agent["id"] in chat["members"]:
             chat["members"].remove(agent["id"])
@@ -575,6 +617,7 @@ async def save_key(request):
         secrets_store.set_key(request.match_info["id"], str(data.get("key", "")).strip())
     except Exception as exc:
         raise EngineError("This computer has no place to save keys (Windows Credential Manager, the keychain of a Mac or a Linux keyring). Use an environment variable instead.") from exc
+    engine.store.add_agent(engine.store.agent(request.match_info["id"]))
     await engine.check_agent(request.match_info["id"])
     return web.json_response({"status": engine.store.agent(request.match_info["id"])["lastStatus"]})
 
@@ -583,6 +626,8 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
     app = web.Application(middlewares=[guard], client_max_size=4 * 1024 * 1024)
     app[ENGINE], app[TOKEN], app[PORTS], app[SOCKETS] = engine, token, ports, set()
     app[BRIDGE_TOKEN] = bridge_token
+    app[WINDOW] = app[QUIT] = lambda: None
+    app[UPDATES] = Updates(engine.store.directory, lambda: engine.store.data["settings"]["lookForUpdates"], lambda: bool(engine.running()), lambda: engine.on_change())
     app.add_routes(routes)
     if ui and (ui / "index.html").exists():
         async def index(_request):
@@ -591,6 +636,7 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
         app.router.add_get("/", index)
         app.router.add_static("/assets", ui / "assets")
 
+    news = app[NEWS] = News(engine, NullTray(), lambda: len(app[SOCKETS]))
     changed = asyncio.Event()
     engine.on_change = changed.set
 
@@ -610,13 +656,15 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
         while True:
             await changed.wait()
             changed.clear()
-            payload = json.dumps({**engine.state(), **about()})
+            news.look()
+            payload = json.dumps({**engine.state(), **about(app)})
             await asyncio.gather(*(update(socket, payload) for socket in list(app[SOCKETS])))
             await asyncio.sleep(0.08)  # merge bursts of small changes
 
     async def lifecycle(_app):
-        jobs = [asyncio.create_task(work) for work in (broadcast(), engine.check_all(), engine.find_desktop())]
+        jobs = [asyncio.create_task(work) for work in (broadcast(), engine.check_all(), engine.find_desktop(), app[UPDATES].watch())]
         yield
+        news.close()
         for socket in list(app[SOCKETS]):
             await socket.close()
         jobs += leaving
@@ -624,6 +672,7 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
         await engine.close()
+        news.tray.close()
 
     app.cleanup_ctx.append(lifecycle)
     return app

@@ -90,6 +90,33 @@ def test_no_key_is_lost_or_overtakes_another(holder, seed, slow, behind):
     assert (computer.arrived, computer.lost) == (typed, [])
 
 
+@pytest.mark.parametrize("named", [True, False])
+def test_letters_wait_for_a_computer_that_has_far_too_much_to_do(holder, named):
+    """As seen on one: a new browser window kept the keyboard for a second and more, and a key took that long to come by again.
+
+    ``named``: whether macOS says that the browser is in front, or only gives it the keys."""
+    computer, typed = holder._q, "typing"
+    holder.at_wrong_window, computer.app = named, 8
+    for step in range(1500):
+        holder.clock[0] += 0.001
+        if step % 100 == 0 and step // 100 < len(typed):
+            computer.line.append({"key": typed[step // 100], "mark": 0})
+        if step % 10 == 0:
+            while computer.line:
+                computer.go(holder)
+            while computer.way:
+                computer.hand_on(holder)
+        holder._turn()
+    holder.at_wrong_window, computer.app = False, 7
+    holder.clock[0] += 0.1
+    holder._turn()
+    holder.clock[0] += 1.2
+    computer.line.append({"key": "!", "mark": 0})
+    computer.line.rotate(1)  # the new key comes by before those that waited
+    computer.settle(holder)
+    assert ("".join(computer.arrived), computer.lost) == ("typing!", [])
+
+
 def test_a_shortcut_that_macos_keeps_for_itself_holds_up_the_next_key_only_for_a_moment(holder):
     computer = holder._q
     computer.line.append({"key": "cmd+space", "mark": 0})
@@ -143,7 +170,7 @@ def test_keys_that_only_ever_go_to_an_agent_do_not_wait_for_good(holder):
     computer.line.append({"key": "a", "mark": 0})
     computer.settle(holder)
     assert computer.lost == []
-    for _ in range(8):
+    for _ in range(round(mac_keys.MOST / 0.1) + 5):
         computer.settle(holder)
     assert computer.lost == ["a"] and not holder._waiting()
 

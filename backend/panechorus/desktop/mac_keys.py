@@ -1,7 +1,7 @@
 """While the keyboard of a Mac is at the wrong window for a moment, what the user types waits, and then goes on in the same order.
 
-macOS gives the keyboard to an app that opens, and giving it back takes up to a quarter of a second. Nothing waits longer than ``MOST``,
-and nothing is looked at or kept.
+macOS gives the keyboard to an app that opens, and giving it back takes up to a quarter of a second, or more than a whole one on a computer
+that has far too much to do. Nothing waits longer than ``MOST``, and nothing is looked at or kept.
 
 While this listens, every key and every move of the mouse goes by here first. So it is a program of its own that does nothing else: the
 service has a low priority and much to do, and the mouse would stand still until it finds the time. It ends with the service, and macOS
@@ -19,10 +19,10 @@ import time
 from collections import deque
 from typing import Any
 
-MOST = 0.6
+MOST = 2.5  # letters that come late are better than letters in the window of an agent
 QUIET = 1.0  # macOS can lose a key that is on its way just when nobody listens any more, so that waits for a pause
-LOST = 1.0  # a key that waited and did not come by here again after this long never will. A busy Mac needs some of it
-TRIES = 30  # at least 15 ms apart
+LOST = 2.0  # a key that waited and did not come by here again after this long never will. A busy Mac needs some of it
+TRIES = 125  # at least 15 ms apart, so they take most of that time
 BETWEEN = 0.3  # and a key that macOS did not hand to an app after this long was for macOS itself, like a shortcut
 OURS = 0x50414E45  # a mark on what has waited already
 AGENTS = OURS + 1  # and on the keys that an agent gives to one app

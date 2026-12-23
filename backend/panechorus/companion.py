@@ -191,6 +191,11 @@ def _pointer(color: str, frame: int) -> Image.Image:
     return image
 
 
+def portrait(pet: str, color: str) -> Image.Image:
+    """A pet that looks at the user, in the color of its agent."""
+    return _pet(pet, color, 0, "wave", 0, 0)
+
+
 def icon(size: int, ground: str = "#fbf3df") -> Image.Image:
     """The cat as the picture of the app, on a rounded square or on nothing."""
     cat = _pet("cat", "#5b7f3f", 0, "wave", 0, 0)

@@ -1,12 +1,12 @@
 name: Linux app and demo
 
-# Builds the Linux app, then uses it on a real X11 desktop with real local
+# Builds and installs the Linux app, then uses it on a real X11 desktop with real local
 # models, checks the results independently, and records the screen.
 
 on:
   workflow_dispatch:
   pull_request:
-    paths: [backend/**, demo/linux_demo.py, demo/requirements.txt, src/**, package-lock.json, .github/workflows/linux-demo.yml]
+    paths: [backend/**, installer/**, demo/linux_demo.py, demo/requirements.txt, src/**, package-lock.json, .github/workflows/linux-demo.yml]
 
 permissions:
   contents: read
@@ -36,17 +36,16 @@ jobs:
           npm ci
           npm run build
           pip install -r backend/requirements-dev.txt -r demo/requirements.txt
-          pyinstaller --noconfirm --onefile --name PaneChorus --paths backend \
-            --add-data "$PWD/dist:ui" --add-data "$PWD/backend/panechorus/pets.json:panechorus" --collect-submodules Xlib --hidden-import keyring.backends.SecretService \
-            --distpath release backend/app.py
+          python installer/build.py
       - uses: actions/upload-artifact@v4
-        with: { name: PaneChorus-linux, path: release/PaneChorus, retention-days: 14 }
+        with: { name: PaneChorus-linux, path: release/panechorus.deb, retention-days: 14 }
 
       - name: Install the desktop, its apps and the models
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb openbox mousepad gnome-calculator at-spi2-core dbus-x11 xdotool ffmpeg feh x11-utils \
             python3-tk python3-gi gir1.2-atspi-2.0 fonts-dejavu-core > /dev/null
+          sudo apt-get install -y -qq ./release/panechorus.deb > /dev/null
           curl -fsSL --retry 5 --retry-all-errors https://ollama.com/download/ollama-linux-amd64.tar.zst -o ollama.tar.zst
           mkdir ollama && tar --zstd -xf ollama.tar.zst -C ollama --exclude='*cuda*' --exclude='*vulkan*' && rm ollama.tar.zst
           # Two models on four cores must not freeze the desktop.
@@ -62,7 +61,7 @@ jobs:
           # The strip at the bottom belongs to the caption, so nothing may be placed under it.
           # Openbox only reads its settings from a full path.
           sed 's|<bottom>0</bottom>|<bottom>64</bottom>|' /etc/xdg/openbox/rc.xml > "$PWD/openbox.xml"
-          dbus-run-session -- bash -c 'openbox --config-file "$PWD/openbox.xml" & sleep 1; python demo/linux_demo.py --app release/PaneChorus --out demo-output'
+          dbus-run-session -- bash -c 'openbox --config-file "$PWD/openbox.xml" & sleep 1; python demo/linux_demo.py --app /opt/panechorus/PaneChorus --out demo-output'
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: linux-demo-video, path: demo-output, retention-days: 14 }

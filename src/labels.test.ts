@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completeMention, DEFAULT_PERMISSIONS, filterAgents, filterSessions, handleOf, mentionMatches, moodOf, plainStep, plainSummary, teamsOf, originOf } from './labels.ts';
+import { completeMention, DEFAULT_PERMISSIONS, filterAgents, filterSessions, formatTime, handleOf, lasted, mentionMatches, moodOf, plainStep, plainSummary, rarest, tagFollows, tagOf, teamsOf, originOf } from './labels.ts';
 import type { AgentProfile, AgentTask, SessionRecord } from './types.ts';
 
 const agent = (values: Partial<AgentProfile>): AgentProfile => ({
@@ -71,4 +71,27 @@ test('says which model works, and on whose account', () => {
   assert.equal(originOf({ provider: 'claude_cli', model: 'default', lastModel: 'claude-opus-5-6[1m]', paidBy: 'Claude Max plan' }), 'claude-opus-5-6 · Claude Max plan');
   assert.equal(originOf({ provider: 'codex_cli', model: 'default' }), 'Codex CLI');
   assert.equal(originOf({ provider: 'openai_compatible', model: 'qwen2.5:7b', paidBy: 'on this computer' }), 'qwen2.5:7b · on this computer');
+});
+
+test('a new agent gets what the others have least', () => {
+  assert.equal(rarest(['cat', 'dog', 'frog'], []), 'cat');
+  assert.equal(rarest(['cat', 'dog', 'frog'], ['cat', 'dog', 'cat']), 'frog');
+  assert.equal(rarest(['cat', 'dog'], ['cat', 'dog', 'cat']), 'dog');
+});
+
+test('the name on the cursor goes along with the name, unless it is one of its own', () => {
+  assert.equal(tagFollows('Local Ollama', 'Ollama'), true);
+  assert.equal(tagFollows('Claude Code CLI', 'ClaudeCode'), true);
+  assert.equal(tagFollows('Claude for work', 'CW'), false);
+  assert.equal(tagFollows('', ''), true);
+  assert.equal(tagOf(' My helper for letters '), 'My helper for');
+});
+
+test('times and durations read like speech', () => {
+  const now = new Date(2026, 11, 23, 0, 30);
+  assert.doesNotMatch(formatTime(new Date(2026, 11, 23, 0, 5).toISOString(), now), /Dec|Yesterday/);
+  assert.match(formatTime(new Date(2026, 11, 22, 23, 55).toISOString(), now), /^Yesterday, /);
+  assert.match(formatTime(new Date(2026, 11, 20, 9, 5).toISOString(), now), /20/);
+  assert.match(formatTime(new Date(2025, 11, 20, 9, 5).toISOString(), now), /2025/);
+  assert.deepEqual([0, 59.6, 65, 120, 3600, 7380].map(lasted), ['0 s', '1 min', '1 min 5 s', '2 min', '1 h', '2 h 3 min']);
 });

@@ -1,12 +1,12 @@
 name: Windows app and demo
 
-# Builds PaneChorus.exe, then uses that exe on a real Windows desktop with real
+# Builds and installs PaneChorus, then uses it on a real Windows desktop with real
 # local models, checks the results independently, and records the screen.
 
 on:
   workflow_dispatch:
   pull_request:
-    paths: [backend/**, demo/**, src/**, package-lock.json, .github/workflows/windows-demo.yml]
+    paths: [backend/**, installer/**, demo/**, src/**, package-lock.json, .github/workflows/windows-demo.yml]
 
 permissions:
   contents: read
@@ -37,11 +37,11 @@ jobs:
           npm ci
           npm run build
           pip install -r backend/requirements-dev.txt -r demo/requirements.txt
-          pyinstaller --noconfirm --onefile --name PaneChorus --paths backend `
-            --add-data "$pwd\dist;ui" --add-data "$pwd\backend\panechorus\pets.json;panechorus" --collect-all uiautomation --hidden-import keyring.backends.Windows `
-            --distpath release backend\app.py
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+          python installer\build.py
+          Start-Process release\PaneChorus-setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
       - uses: actions/upload-artifact@v4
-        with: { name: PaneChorus-windows, path: release/PaneChorus.exe, retention-days: 14 }
+        with: { name: PaneChorus-windows, path: release/PaneChorus-setup.exe, retention-days: 14 }
 
       - name: Cache models
         uses: actions/cache@v4
@@ -60,7 +60,7 @@ jobs:
       - name: Use the app on the real desktop and record it
         run: |
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
-          python demo\run_demo.py --app release\PaneChorus.exe --out demo-output
+          python demo\run_demo.py --app "$env:LOCALAPPDATA\Programs\PaneChorus\PaneChorus.exe" --out demo-output
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: demo-video, path: demo-output, retention-days: 14 }

@@ -53,6 +53,14 @@ def connection_file(folder: Path | None = None) -> Path:
     return (folder or default_data_dir()) / "connection.json"
 
 
+def show_window(port: int) -> bool:
+    """Whether PaneChorus already runs at this port and now shows its window."""
+    try:
+        return json.loads(connection_file().read_text(encoding="utf-8"))["port"] == port and bool(_call("POST", "/window", {}))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        return False
+
+
 def _call(method: str, path: str, body: dict | None = None) -> Any:
     try:
         link = json.loads(connection_file().read_text(encoding="utf-8"))

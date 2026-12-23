@@ -5,10 +5,11 @@ import { AGENT_STATUS, completeMention, formatTime, handleOf, mentionMatches, mo
 import type { Chat, ChatMessage, StudioState } from '../types';
 import { Buddy } from './Buddy';
 import { RankTag } from './RankTag';
-import { Button, Card, Field, IconButton, INPUT, Toggle } from './ui';
+import { useKept } from '../kept';
+import { Button, Card, Empty, Field, IconButton, INPUT, Toggle, Twice } from './ui';
 
 export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState; run: Run; onOpenStudio: () => void }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useKept('chat');
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [sending, setSending] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -20,6 +21,7 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
   const answering = state.chatBusy[chat.id] ?? [];
   const inChat = state.agents.filter((a) => chat.members.length === 0 || chat.members.includes(a.id));
   const members = inChat.filter((a) => a.permissions.groupDiscuss && !a.paused);
+  const able = members.filter((a) => a.lastStatus === 'ready');
   const matches = mentionMatches(text, members);
   const busy = answering.length > 0;
 
@@ -50,7 +52,7 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:h-[calc(100vh-112px)] lg:min-h-[560px]">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:h-full lg:min-h-[380px]">
       <div className="lg:col-span-8 flex flex-col min-h-[560px] lg:min-h-0 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
         <ChatTabs
           chats={state.chats}
@@ -63,15 +65,24 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
         />
         <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-page dark:bg-slate-950">
           {messages.length === 0 && !busy && (
-            <div className="h-full grid place-items-center text-center">
-              <div className="max-w-sm">
-                <p className="text-sm font-semibold">Talk to your agents together</p>
-                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                  Every answer comes from that agent&apos;s own model. Type @ to choose who answers. Agents can offer tasks, and
-                  nothing runs until you launch it.
-                </p>
-              </div>
-            </div>
+            <div className="!m-0 grid h-full place-items-center"><Empty
+              pet={<span className="flex items-end -space-x-2">{(able.length ? able : inChat).slice(0, 4).map((a) => <Buddy key={a.id} agentId={a.id} color={a.cursorColor} size={56} mood={moodOf(undefined, a)} />)}</span>}
+              title={able.length === 1 ? `Say hello to ${able[0].name}` : 'Talk to your agents together'}
+            >
+              <p>
+                {able.length > 1 && 'Type @ to choose who answers. '}Agents can offer to do something for you, and nothing runs until you launch it.
+              </p>
+              {able.length > 0 && (
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {['What can you do for me?', 'Help me plan my day', 'What do you need from me to start?'].map((line) => (
+                    <Button key={line} onClick={() => {
+                      setText(line);
+                      input.current?.focus();
+                    }}>{line}</Button>
+                  ))}
+                </div>
+              )}
+            </Empty></div>
           )}
           {messages.map((message) => (
             <Message key={message.id} message={message} state={state} run={run} onOpenStudio={onOpenStudio} onReply={() => {
@@ -95,7 +106,7 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
               )
             );
           })}
-          <div ref={end} />
+          <div ref={end} className="!m-0" />
         </div>
 
         <form onSubmit={submit} className="relative p-3 border-t border-slate-200 dark:border-slate-800">
@@ -136,7 +147,8 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={keys}
-              placeholder="Message the agents. Type @ to pick who answers."
+              placeholder={members.length > 1 ? 'Message your agents. Type @ to pick who answers.' : `Message ${members[0]?.name ?? 'your agents'}`}
+              title="Enter sends, Shift and Enter starts a new line"
               className={`${INPUT} !h-auto py-2 !text-sm resize-none`}
             />
             <Button type="submit" variant="primary" disabled={!text.trim() || busy || sending}>
@@ -146,7 +158,7 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
         </form>
       </div>
 
-      <aside className="lg:col-span-4 space-y-5 overflow-y-auto">
+      <aside className="lg:col-span-4 space-y-5 overflow-y-auto pb-1">
         {creating && (
           <NewChat
             state={state}
@@ -161,6 +173,7 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
           />
         )}
         <Card title="Members" hint="Turn off agents that should not speak in chats.">
+          {inChat.length === 0 && <p className="text-sm text-slate-500 dark:text-slate-400">Nobody yet. Set up your first agent under Home.</p>}
           <ul className="space-y-3">
             {inChat.map((agent) => (
               <li key={agent.id} className="flex items-center gap-3">
@@ -178,9 +191,9 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
             ))}
           </ul>
         </Card>
-        <Card title="Room">
+        <Card title="This chat">
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-3 text-sm">
+            {inChat.length > 1 && <><div className="flex items-center justify-between gap-3 text-sm">
               <div>
                 <p className="font-medium">Agents see each other&apos;s answers</p>
                 <p className="text-slate-500 dark:text-slate-400">Off: they answer at the same time, independently.</p>
@@ -201,15 +214,15 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
                   <option key={n}>{n}</option>
                 ))}
               </select>
-            </Field>
+            </Field></>}
             <div className="flex gap-2">
-              <Button disabled={!messages.length || busy} onClick={() => run(send('DELETE', `/chat?id=${chat.id}`))}>
+              <Twice disabled={!messages.length || busy} sure="Delete all messages" onYes={() => void run(send('DELETE', `/chat?id=${chat.id}`))}>
                 <Trash2 className="h-3.5 w-3.5" /> Clear chat
-              </Button>
+              </Twice>
               {chat.id !== 'all' && (
-                <Button disabled={busy} onClick={() => run(send('DELETE', `/chats/${chat.id}`))}>
+                <Twice disabled={busy} sure="Delete this chat" onYes={() => void run(send('DELETE', `/chats/${chat.id}`))}>
                   Delete chat
-                </Button>
+                </Twice>
               )}
             </div>
           </div>
@@ -320,7 +333,7 @@ function Message({ message, state, run, onReply, onOpenStudio }: {
         </div>
         {message.proposal && (
           <div className="mt-2 rounded-2xl border border-brand/40 bg-brand/5 px-3.5 py-3 text-sm">
-            <p className="font-semibold">{doer && doer.id !== message.senderId ? `Wants ${doer.name} to do this` : 'Offers to do this on your PC'}</p>
+            <p className="font-semibold">{doer && doer.id !== message.senderId ? `Wants ${doer.name} to do this` : 'Offers to do this on your computer'}</p>
             <p className="mt-1 break-words">{message.proposal.task}</p>
             {message.proposal.launched ? (
               <button type="button" onClick={onOpenStudio} className="mt-2 font-semibold text-brand dark:text-brand-soft hover:underline">

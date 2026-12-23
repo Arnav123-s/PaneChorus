@@ -23,6 +23,7 @@
   --color-brand-soft: #c5d69a;
   --color-rose-50: #fae6da;
   --color-rose-200: #efc3b3;
+  --color-rose-300: #ecac9a;
   --color-rose-400: #e8927f;
   --color-rose-500: #c04f42;
   --color-rose-600: #a83a32;
@@ -31,6 +32,7 @@
   --color-rose-900: #5a1f1a;
   --color-rose-950: #3a1512;
   --color-emerald-50: #ebf0d6;
+  --color-emerald-100: #dfe8c4;
   --color-emerald-200: #cfdcab;
   --color-emerald-400: #a9c983;
   --color-emerald-600: #4f7a3a;
@@ -71,6 +73,28 @@
     font-family: var(--font-mono);
   }
 }
+
+::selection {
+  background: color-mix(in srgb, var(--color-brand) 30%, transparent);
+}
+
+input[type="checkbox"], input[type="radio"], progress {
+  accent-color: var(--color-brand);
+}
+
+/* One arrow for every list to choose from, instead of the one of each system. */
+select {
+  appearance: none;
+  cursor: pointer;
+  padding-right: 2.4rem !important;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a7350' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.8rem center;
+  background-size: 1.05rem;
+}
+
+button:not(:disabled), summary { cursor: pointer; }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
@@ -188,7 +212,12 @@
 @keyframes buddyZ { from { opacity: 1; transform: translate(0, 4px); } to { opacity: 0; transform: translate(6px, -8px); } }
 @keyframes buddySpark { from { opacity: 1; transform: rotate(var(--turn)) translateX(8px); } to { opacity: 0; transform: rotate(var(--turn)) translateX(38px); } }
 
-.pop-in { animation: popIn 260ms cubic-bezier(0.2, 1.2, 0.4, 1) both; }
+/* "backwards", not "both": an animation that holds on would keep everything in it below the bar at the top, even a dialog. */
+.fade-in { animation: fadeIn 220ms ease-out backwards; }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+.slide-in { animation: slideIn 240ms cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+@keyframes slideIn { from { transform: translateX(2.5rem); opacity: 0; } to { transform: none; opacity: 1; } }
+.pop-in { animation: popIn 260ms cubic-bezier(0.2, 1.2, 0.4, 1) backwards; }
 @keyframes popIn { from { opacity: 0; transform: translateY(10px) scale(0.98); } to { opacity: 1; transform: none; } }
 
 /* The meadow on the home page: the same drawing by day, in the evening and at night. s1 to s5 is the sky from top to bottom. */

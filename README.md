@@ -2,11 +2,11 @@
 
 Several AI agents working on your Windows 10 or 11 PC, Mac or Linux desktop, each with its own model and its own labelled cursor. You approve anything risky.
 
-- **Side by side**: agents work at the same time in their own windows, through the accessibility service of the system (UI Automation on Windows, the Accessibility service on a Mac, AT-SPI on Linux), while you keep working on the same screen. They do not take your focus, mouse or keyboard. Store apps such as Settings are the exception: Windows gives them the focus for a moment while they open, so agents wait for a pause in your typing. A Mac gives a new app the keyboard for a moment; what you type just then waits, at most 0.6 seconds, and goes on into your window in the same order. It is never looked at or kept. On Linux the window manager decides who gets the focus; PaneChorus asks it not to give new windows any, and hands the keyboard back within milliseconds if it does. In normal tests under openbox nothing was taken; with the processor deliberately overloaded twofold, about one typed letter was lost per ten opened windows. Under the window managers of GNOME, KDE and Xfce, a letter you type at the very moment an agent's app opens can still get lost or land in that new window. If an app only accepts real input, the agent asks to borrow it for that one step.
+- **Side by side**: agents work at the same time in their own windows, through the accessibility service of the system (UI Automation on Windows, the Accessibility service on a Mac, AT-SPI on Linux), while you keep working on the same screen. They do not take your focus, mouse or keyboard. Store apps such as Settings are the exception: Windows gives them the focus for a moment while they open, so agents wait for a pause in your typing. A Mac gives a new app the keyboard for a moment; what you type just then waits, mostly for a fraction of a second and at most 2.5 seconds, and goes on into your window in the same order. It is never looked at or kept. On Linux the window manager decides who gets the focus; PaneChorus asks it not to give new windows any, and hands the keyboard back within milliseconds if it does. In normal tests under openbox nothing was taken; with the processor deliberately overloaded twofold, about one typed letter was lost per ten opened windows. Under the window managers of GNOME, KDE and Xfce, a letter you type at the very moment an agent's app opens can still get lost or land in that new window. If an app only accepts real input, the agent asks to borrow it for that one step.
 - **Show me how**: the agent points at each step on your screen and you do it.
 - **Use my mouse**: one agent uses your real mouse. Move the mouse and it pauses.
 - **Pointers**: every agent's pointer shows on your screen with its name and model, like live pointers in Google Slides. It is the agent's pet itself, which runs to where the work is, presses, types with the word above it, thinks, asks, naps and cheers. Or choose a pixel arrow, a hand or a paw. Text itself arrives in the document in one go; the typing is only shown. Switch pointers on or off for one agent or for all; agents work on either way. New styles go into `backend/panechorus/pets.json`, under `cursors`.
-- **Permissions that do not interrupt**: a request appears as a small card in a corner of the screen, as a little cat or a simple pointer that follows your mouse (rest on it to open the card), or only in the app. You choose which. It never takes your keyboard or focus, you answer when you like, and only the agent that asked waits. "Allow for this task" stops repeated questions about borrowing your mouse and keyboard or changing settings. Deleting, commands and sending things out are asked every time.
+- **Permissions that do not interrupt**: a request appears as the agent's pet, which follows your mouse (rest on it to open its card), as a simple pointer that does the same, as a small card in a corner of the screen, or only in the app. You choose which. It never takes your keyboard or focus, you answer when you like, and only the agent that asked waits. "Always, for this task" stops repeated questions about borrowing your mouse and keyboard or changing settings. Deleting, commands and sending things out are asked every time.
 - **Aware of each other and of you**: every agent sees who else is working, on what and in which app, and which app you are in, so it can plan around you. It is not told what you have open there or what you type, unless you let agents see a picture of the whole screen (under Usage).
 - **See what everyone does**: every agent has its own small pixel pet (cat, dog, bunny, frog, penguin or robot), in the app and as your permission pet. It thinks, types, waves when it has a question, naps when paused and hops when it is done: always what the agent really does. It looks at your mouse, and you can pet it. When you connect an agent it picks its own name and pet, with one short question to its model, and spare names for when it works on several things at once; you can change them. No two agents share a name. Next to it stands which model works and what pays for it, such as “Claude Max plan” or “on this computer”. On the home page they live in a small meadow; click one to give it your task, and rest the mouse on it for a short summary of what it is doing and with whom. You can switch the animations off.
 - **Your look**: seven themes with their own meadow, light, dark or like your computer, three text sizes and the time of day, under Settings.
@@ -24,9 +24,19 @@ Several AI agents working on your Windows 10 or 11 PC, Mac or Linux desktop, eac
 
 ## Start
 
-**Packaged app:** get `PaneChorus.exe` from the "PaneChorus-windows" artifact of a [workflow run](../../actions/workflows/windows-demo.yml) and open it. It is not code-signed, so Windows SmartScreen warns the first time.
+Get the installer for your computer from the [newest release](../../releases/latest):
 
-On a Mac with an Apple chip, get `PaneChorus.app` from the "PaneChorus-mac" artifact of a [workflow run](../../actions/workflows/mac-demo.yml). See below for the first start.
+| | |
+| --- | --- |
+| Windows 10 or 11 | [PaneChorus-setup.exe](../../releases/latest/download/PaneChorus-setup.exe). It needs no administrator. SmartScreen warns the first time, as the app is not code-signed yet: *More info*, then *Run anyway* |
+| Mac with an Apple chip | [PaneChorus.dmg](../../releases/latest/download/PaneChorus.dmg). Open it and drag PaneChorus to Applications. See below for the first start |
+| Ubuntu, Debian and relatives | [panechorus.deb](../../releases/latest/download/panechorus.deb), for Ubuntu 22.04, Debian 12 or newer |
+
+**While you do something else**: PaneChorus stays as a small cat next to the clock (on a Mac at the top of the screen). It gets a dot when an agent has a question, and its menu opens the window, pauses or stops all agents, and quits. When an agent is done, or its question waits for a while, your computer shows a message. Under **Settings** you choose which ones you want. Some Linux desktops, such as plain GNOME, show the messages but no icon; there you open PaneChorus again to get its window back.
+
+**New versions**: PaneChorus looks once a day on GitHub and tells you when there is one. Press **Update now** and it fetches it, checks its fingerprint, installs it and starts again; your agents, chats and settings stay. It never installs anything by itself, and not while agents work. You can switch the looking off under **Help and status**, where you also find the version and **Quit**. On a Mac, macOS asks for the Accessibility permission again after each update, until the app is signed by a registered developer.
+
+Removing PaneChorus leaves your settings in the `.panechorus` folder of your user folder. Delete that, too, if you want nothing to stay.
 
 **From source** (Windows, Mac or Linux, Python 3.11+, Node 22+):
 
@@ -103,10 +113,13 @@ If a newer version works worse for you, the version of [53c35cd](https://github.
 
 ## Develop
 
+**Publish a version:** on GitHub, open *Actions*, *Installers and release*, press *Run workflow* on `main`, and type a number such as `1.1.0` and what is new. It builds the three installers, tries each one and makes the release; from then on every installed PaneChorus offers it. Whoever can do this decides what runs on the computers of your users, so protect that GitHub account with two-factor sign-in.
+
 ```
 backend/panechorus/   desktop service: engine, safety, providers, Windows, Mac and Linux control, overlay, server
 src/                  the UI (React), shows only what the service reports
-demo/                 uses the packaged app on a real Windows, Mac or Linux desktop, checks the results and records it
+installer/            builds the installers, and checks on a real system that an older version updates itself
+demo/                 uses the installed app on a real Windows, Mac or Linux desktop, checks the results and records it
 ```
 
 Run the service with `python -m panechorus --dev --no-window` (in `backend`), then `npm run dev`, and open the address the service prints.

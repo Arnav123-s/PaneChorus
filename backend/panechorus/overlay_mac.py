@@ -28,7 +28,7 @@ from typing import Any, Callable
 
 from PIL import Image, ImageDraw
 
-from . import card, companion, cursors
+from . import card, companion, cursors, tray
 
 LEVEL = 26  # above the menu bar and the Dock. What takes clicks, the card with a question, is one higher
 DOCK = 20  # what is on this level or above is not a window that somebody works in
@@ -53,9 +53,8 @@ class MacOverlay(cursors.Pointers):
         super().__init__()
         self._queue: queue.Queue = queue.Queue()
         self._answer: Callable[[str, str], None] | None = None
-        self.on_stop: Callable[[], None] = lambda: None  # Ctrl+Option+Esc was pressed, or that entry of the menu
-        self.on_open: Callable[[], None] = lambda: None
-        self.on_quit: Callable[[], None] = lambda: None
+        self.do: Callable[[str], None] = lambda _what: None  # what was chosen in the menu, see tray.py. Ctrl+Option+Esc is "stop" as well
+        self.there = True
         command = [sys.executable, "--overlay"] if getattr(sys, "frozen", False) else [sys.executable, "-m", "panechorus", "--overlay"]
         self._program = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         for work in (self._tell, self._listen):
@@ -65,6 +64,15 @@ class MacOverlay(cursors.Pointers):
         """Show this request, or none, in its "style": a card, pet or pointer. ``answer`` gets its id and "no", "yes" or "always", on a thread of the overlay."""
         self._answer = answer
         self._queue.put(("ask", request))
+
+    def state(self, line: str, asks: bool, paused: bool) -> None:
+        self._queue.put(("state", line, asks, paused))
+
+    def notify(self, key: str, title: str, text: str, agent: dict) -> None:
+        self._queue.put(("notify", key, title, text, tray.portrait(agent, 128)))
+
+    def forget(self, key: str) -> None:
+        self._queue.put(("forget", key))
 
     def close(self) -> None:
         self._queue.put(("close",))
@@ -85,8 +93,8 @@ class MacOverlay(cursors.Pointers):
         while message := _receive(self._program.stdout):
             if message[0] == "area":
                 self.area, self.fine = message[1:]
-            elif message[0] in ("stop", "open", "quit"):
-                getattr(self, f"on_{message[0]}")()
+            elif message[0] == "do":
+                self.do(message[1])
             elif self._answer:
                 self._answer(*message[1:])
 
@@ -127,25 +135,49 @@ class _Screen:
         self._card, self._asked, self._places, self._shown = None, None, {}, 0.0
         self._friend, self._follower, self._frame = None, None, None
         self._measure()
-        _on_stop_keys(lambda: tell("stop"))
+        _on_stop_keys(lambda: tell("do", "stop"))
+        self._messages: dict[str, Any] = {}
         self._menu = self._menu_at_the_top()
+        self._show_state("No agent is working", False, False)
 
     def _menu_at_the_top(self) -> tuple:
         kit, target = self._kit, _menu_class().alloc().init()
         target.tell = self._tell
         item = kit.NSStatusBar.systemStatusBar().statusItemWithLength_(kit.NSVariableStatusItemLength)
-        cat = companion.icon(144, "")
-        photo = self._photo(cat.resize((36, 36)), 2)
-        item.button().setImage_(photo)
-        item.button().setToolTip_("PaneChorus")
-        menu = kit.NSMenu.alloc().init()
-        for title, action in (("Open PaneChorus", "open:"), ("Stop all agents", "stop:"), ("", ""), ("Quit PaneChorus", "quit:")):
-            if title:
-                menu.addItemWithTitle_action_keyEquivalent_(title, action, "").setTarget_(target)
-            else:
-                menu.addItem_(kit.NSMenuItem.separatorItem())
-        item.setMenu_(menu)
+        # Messages need an app of its own, so there are none when it runs from its source.
+        self._center = kit.NSUserNotificationCenter.defaultUserNotificationCenter() if kit.NSBundle.mainBundle().bundleIdentifier() else None
+        if self._center:
+            self._center.setDelegate_(target)
         return item, target  # both are gone when nothing holds them
+
+    def _show_state(self, line: str, asks: bool, paused: bool) -> None:
+        kit, (item, target) = self._kit, self._menu
+        item.button().setImage_(self._photo(tray.picture(36, asks, paused), 2))
+        item.button().setToolTip_(f"{tray.NAME}: {line}")
+        menu = kit.NSMenu.alloc().init()
+        for title, does in tray.menu(line, paused):
+            if not title:
+                menu.addItem_(kit.NSMenuItem.separatorItem())
+                continue
+            entry = menu.addItemWithTitle_action_keyEquivalent_(title, "chosen:" if does else None, "")
+            entry.setTarget_(target)
+            entry.setRepresentedObject_(does)
+        item.setMenu_(menu)
+
+    def _notify(self, key: str, title: str, text: str, image: Image.Image) -> None:
+        if not self._center:
+            return
+        self._forget(key)
+        message = self._messages[key] = self._kit.NSUserNotification.alloc().init()
+        message.setIdentifier_(key)
+        message.setTitle_(title)
+        message.setInformativeText_(text)
+        message.setContentImage_(self._photo(image, 2))
+        self._center.deliverNotification_(message)
+
+    def _forget(self, key: str) -> None:
+        if message := self._messages.pop(key, None):
+            self._center.removeDeliveredNotification_(message)
 
     def _measure(self) -> None:
         first = self._kit.NSScreen.screens()[0]
@@ -187,7 +219,8 @@ class _Screen:
                     command = commands.get()
                     if command[0] == "close":
                         return
-                    {"hide": self._leave, "ask": self._show_card, "menu": self._show_menu, "show": self._place}[command[0]](*command[1:])
+                    {"hide": self._leave, "ask": self._show_card, "menu": self._show_menu, "show": self._place,
+                     "state": self._show_state, "notify": self._notify, "forget": self._forget}[command[0]](*command[1:])
                 self._follow()
                 look = time.monotonic() - looked > 0.15
                 self._move(look)
@@ -415,14 +448,15 @@ def _menu_class() -> Any:
         class PaneChorusMenu(AppKit.NSObject):
             tell = None
 
-            def open_(self, _entry: Any) -> None:
-                self.tell("open")
+            def chosen_(self, entry: Any) -> None:
+                self.tell("do", str(entry.representedObject()))
 
-            def stop_(self, _entry: Any) -> None:
-                self.tell("stop")
+            def userNotificationCenter_didActivateNotification_(self, center: Any, message: Any) -> None:
+                center.removeDeliveredNotification_(message)
+                self.tell("do", "open")
 
-            def quit_(self, _entry: Any) -> None:
-                self.tell("quit")
+            def userNotificationCenter_shouldPresentNotification_(self, _center: Any, _message: Any) -> bool:
+                return True
 
         _made_menu = PaneChorusMenu
     return _made_menu

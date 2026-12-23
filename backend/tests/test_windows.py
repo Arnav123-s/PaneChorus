@@ -1,6 +1,7 @@
 """Real desktop tests: real Notepad, real UI Automation, real PowerShell. Windows only."""
 
 import asyncio
+import gc
 import io
 import os
 import subprocess
@@ -495,6 +496,19 @@ def test_writing_does_not_activate_the_field_and_counts_as_a_change(desktop, not
 
     user32.EnumChildWindows(wintypes.HWND(notepad.handle), child, 0)
     assert any(changed)  # so Notepad asks before closing
+
+
+def test_a_closed_overlay_holds_nobody_up():
+    overlay = Overlay()
+    overlay.show("a", "Tester", "#BE123C", (400, 400, 420, 420))
+    time.sleep(1)
+    assert len(overlay._cursors["a"]["photos"]) > 2
+    overlay.hide("a")
+    assert wait_for(lambda: not overlay._cursors, 5)
+    overlay.close()
+    began = time.monotonic()
+    gc.collect()  # Python does this by itself, on any thread, also on the one that gives the user the keyboard back
+    assert time.monotonic() - began < 0.9
 
 
 def test_agents_keep_working_behind_other_windows_and_minimized(desktop, notepad):

@@ -82,7 +82,7 @@ export function VoiceCard({ state, run, save }: { state: StudioState; run: Run; 
             )}
 
             <div className="flex flex-wrap items-end gap-4 border-t border-slate-100 pt-4 dark:border-slate-800">
-              <div>
+              <div className="min-w-0 max-w-full">
                 <p className="mb-1.5 text-sm font-medium">Agents talk</p>
                 <Segmented
                   label="Agents talk" value={voice.talk} onChange={(talk: Voice['talk']) => change({ talk })}

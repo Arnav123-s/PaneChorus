@@ -15,6 +15,17 @@ import type {
 
 export const CURSOR_PALETTE = ['#B4532A', '#2F7F73', '#7256A8', '#3B6EA5', '#A8324E', '#93468F', '#5A5048'];
 
+/** The first of the choices that is taken least. */
+export function rarest<T>(choices: readonly T[], taken: readonly T[]): T {
+  const often = choices.map((choice) => taken.filter((t) => t === choice).length);
+  return choices[often.indexOf(Math.min(...often))];
+}
+
+const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+/** The name on the cursor goes along with the name, unless it is one of its own, such as "CW" for "Claude for work". */
+export const tagFollows = (name: string, tag: string) => letters(name).includes(letters(tag));
+export const tagOf = (name: string) => name.trim().slice(0, 14).trim();
+
 export const DEFAULT_PERMISSIONS: AgentPermissions = {
   readScreen: true,
   virtualInput: true,
@@ -125,8 +136,25 @@ export function filterSessions(sessions: SessionRecord[], status: 'all' | TaskSt
   );
 }
 
-export const formatTime = (iso: string) =>
-  new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+/** "9:05 AM" today, "Yesterday, 9:05 AM", and before that with the date. */
+export function formatTime(iso: string, now = new Date()): string {
+  const then = new Date(iso);
+  const time = then.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const ago = Math.round((day(now) - day(then)) / 86_400_000);
+  if (ago === 0) return time;
+  if (ago === 1) return `Yesterday, ${time}`;
+  return `${then.toLocaleDateString([], { month: 'short', day: 'numeric', ...(then.getFullYear() !== now.getFullYear() && { year: 'numeric' }) })}, ${time}`;
+}
+
+/** "8 s", "1 min 5 s", "2 h 3 min" */
+export function lasted(seconds: number): string {
+  const whole = Math.round(seconds);
+  if (whole < 60) return `${whole} s`;
+  if (whole < 3600) return `${Math.floor(whole / 60)} min${whole % 60 ? ` ${whole % 60} s` : ''}`;
+  const minutes = Math.round(whole / 60);
+  return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
+}
 
 export type Mood = 'idle' | 'thinking' | 'working' | 'asking' | 'talking' | 'sleeping' | 'happy' | 'sad' | 'away';
 

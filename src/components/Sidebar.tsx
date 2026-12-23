@@ -16,12 +16,13 @@ interface SidebarProps {
   active: NavSection;
   onSelect: (section: NavSection) => void;
   defaultAgent?: AgentProfile;
-  counts: Partial<Record<NavSection, number>>;
+  working: number;
+  asking: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
 
-export function Sidebar({ active, onSelect, defaultAgent, counts, mobileOpen, onCloseMobile }: SidebarProps) {
+export function Sidebar({ active, onSelect, defaultAgent, working, asking, mobileOpen, onCloseMobile }: SidebarProps) {
   const select = (id: NavSection) => {
     onSelect(id);
     onCloseMobile();
@@ -60,7 +61,8 @@ export function Sidebar({ active, onSelect, defaultAgent, counts, mobileOpen, on
               <Icon className="h-5 w-5 shrink-0" />
               {label}
             </span>
-            {Boolean(counts[id]) && <span className="text-sm font-mono tabular-nums">{counts[id]}</span>}
+            {id === 'studio' && asking > 0 && <span className="pop-in rounded-full bg-amber-400 px-2 py-0.5 text-xs font-bold text-slate-900">{asking === 1 ? 'Needs you' : `${asking} need you`}</span>}
+            {id === 'studio' && !asking && working > 0 && <span className="pop-in rounded-full bg-brand/40 px-2 py-0.5 text-xs font-bold text-slate-100">{working} working</span>}
           </button>
         ))}
       </nav>

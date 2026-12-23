@@ -236,6 +236,7 @@ def _ring(figure: Image.Image, radius: int, color: tuple[int, int, int]) -> None
 class Pointers:
     """The part of an overlay that the engine talks to about pointers. All overlays use it."""
 
+    asks = True  # it shows questions on the screen
     fine = 1  # pixels for one unit of ``area``, for screens that have more of them
 
     def __init__(self) -> None:

@@ -60,6 +60,8 @@ export async function fetchSpeech(agentId: string, text: string): Promise<Blob> 
 
 export type Connection = 'connecting' | 'open' | 'closed';
 
+const LOOKS = ['focus', 'blur'];
+
 /** Live state from the service. There is no offline or demo data to fall back to. */
 export function useStudio() {
   const [state, setState] = useState<StudioState | null>(null);
@@ -71,6 +73,10 @@ export function useStudio() {
     let socket: WebSocket;
     let timer = 0;
     let ended = false;
+    /** Messages of the system are only for a user who looks at something else. */
+    const tell = () => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(document.hasFocus() && !document.hidden ? 'looking' : 'away');
+    };
     const connect = () => {
       const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
       socket = new WebSocket(`${scheme}://${window.location.host}/api/events?token=${encodeURIComponent(token)}`);
@@ -79,6 +85,7 @@ export function useStudio() {
         setState(JSON.parse(event.data));
         setConnection('open');
       };
+      socket.onopen = tell;
       socket.onclose = () => {
         if (ended) return;
         setConnection('closed');
@@ -86,8 +93,12 @@ export function useStudio() {
       };
     };
     connect();
+    for (const name of LOOKS) window.addEventListener(name, tell);
+    document.addEventListener('visibilitychange', tell);
     return () => {
       ended = true;
+      for (const name of LOOKS) window.removeEventListener(name, tell);
+      document.removeEventListener('visibilitychange', tell);
       window.clearTimeout(timer);
       socket.close();
     };

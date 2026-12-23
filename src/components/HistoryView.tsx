@@ -1,18 +1,28 @@
-import { Trash2, X } from 'lucide-react';
+import { RotateCcw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { send, type Run } from '../api';
-import { filterSessions, formatTime, MODE_LABELS, originOf, SOURCE_LABELS, TASK_STATUS } from '../labels';
+import { filterSessions, formatTime, lasted, MODE_LABELS, originOf, SOURCE_LABELS, TASK_STATUS } from '../labels';
 import type { SessionRecord, TaskStatus } from '../types';
+import { Buddy } from './Buddy';
 import { StepList } from './StudioView';
-import { Button, Card, IconButton, INPUT, Segmented } from './ui';
+import { Button, Card, Drawer, Empty, INPUT, Segmented, Twice } from './ui';
 
-export function HistoryView({ sessions, run }: { sessions: SessionRecord[]; run: Run }) {
+export function HistoryView({ sessions, run, onAgain }: { sessions: SessionRecord[]; run: Run; onAgain: (task: string) => void }) {
   const [status, setStatus] = useState<'all' | TaskStatus>('all');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<SessionRecord | null>(null);
-  const [confirming, setConfirming] = useState(false);
   const visible = filterSessions(sessions, status, query);
 
+  if (!sessions.length) {
+    return (
+      <Card>
+        <Empty pet={<Buddy color="var(--color-brand)" size={64} />} title="Nothing has happened yet">
+          <p>Everything your agents finish is noted here, with every step they took. So you can always look up what they did.</p>
+          <Button variant="primary" className="mt-4" onClick={() => onAgain('')}>Give them something to do</Button>
+        </Empty>
+      </Card>
+    );
+  }
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -20,64 +30,47 @@ export function HistoryView({ sessions, run }: { sessions: SessionRecord[]; run:
           label="Outcome"
           value={status}
           onChange={setStatus}
-          options={[['all', 'All'], ['completed', 'Completed'], ['failed', 'Failed'], ['denied', 'Denied'], ['stopped', 'Stopped']]}
+          options={[['all', 'All'], ...(['completed', 'failed', 'denied', 'stopped'] as const).map((s) => [s, TASK_STATUS[s].label] as const)]}
         />
         <div className="flex gap-2">
           <input type="search" aria-label="Search history" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" className={INPUT} />
-          {sessions.length > 0 &&
-            (confirming ? (
-              <Button
-                variant="danger"
-                autoFocus
-                onBlur={() => setConfirming(false)}
-                onClick={() => {
-                  setConfirming(false);
-                  void run(send('DELETE', '/history'));
-                }}
-              >
-                Delete all history
-              </Button>
-            ) : (
-              <Button onClick={() => setConfirming(true)}>
-                <Trash2 className="h-3.5 w-3.5" /> Clear
-              </Button>
-            ))}
+          <Twice sure="Delete all history" onYes={() => void run(send('DELETE', '/history'))}><Trash2 className="h-3.5 w-3.5" /> Clear</Twice>
         </div>
       </div>
 
       <Card className="!p-0 overflow-x-auto">
         {visible.length === 0 ? (
           <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-            {sessions.length ? 'Nothing matches.' : 'Finished tasks appear here with every step the agent took.'}
+            Nothing matches. <button type="button" onClick={() => { setStatus('all'); setQuery(''); }} className="font-semibold underline">Show everything</button>
           </p>
         ) : (
-          <table className="w-full text-left text-sm min-w-[680px]">
+          <table className="w-full text-left text-sm">
             <thead className="text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
               <tr>
-                {['Task', 'Agent', 'Mode', 'Outcome', 'Time', 'Tokens'].map((h) => (
-                  <th key={h} className="py-3 px-4 font-medium">{h}</th>
+                {[['Task', ''], ['Agent', 'max-md:hidden'], ['How', 'max-lg:hidden'], ['Outcome', ''], ['Took', 'max-md:hidden'], ['Tokens', 'max-lg:hidden']].map(([h, wide]) => (
+                  <th key={h} className={`py-3 px-4 font-medium ${wide}`}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {visible.map((s) => (
-                <tr key={s.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                  <td className="py-3 px-4 max-w-sm">
-                    <button type="button" onClick={() => setSelected(s)} className="block w-full text-left font-semibold truncate hover:underline">
+                <tr key={s.id} onClick={() => setSelected(s)} className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                  <td className="w-full max-w-0 py-3 px-4 md:w-auto md:max-w-sm">
+                    <button type="button" className="block w-full text-left font-semibold truncate hover:underline">
                       {s.command}
                     </button>
                     <span className="text-xs text-slate-500 dark:text-slate-400">
-                      {formatTime(s.startedAt)} · {SOURCE_LABELS[s.source]}
+                      {formatTime(s.startedAt)} · <span className="md:hidden">{s.agentName}</span><span className="max-md:hidden">{SOURCE_LABELS[s.source]}</span>
                     </span>
                   </td>
-                  <td className="py-3 px-4">
+                  <td className="py-3 px-4 max-md:hidden">
                     {s.agentName}
                     <span className="block text-xs text-slate-500 dark:text-slate-400">{originOf(s)}</span>
                   </td>
-                  <td className="py-3 px-4">{MODE_LABELS[s.mode]}</td>
-                  <td className={`py-3 px-4 font-medium ${TASK_STATUS[s.status].tone}`}>{TASK_STATUS[s.status].label}</td>
-                  <td className="py-3 px-4 font-mono tabular-nums">{s.durationSec}s</td>
-                  <td className="py-3 px-4 font-mono tabular-nums">{s.tokens.toLocaleString()}</td>
+                  <td className="py-3 px-4 max-lg:hidden">{MODE_LABELS[s.mode]}</td>
+                  <td className={`py-3 px-4 font-medium whitespace-nowrap ${TASK_STATUS[s.status].tone}`}>{TASK_STATUS[s.status].label}</td>
+                  <td className="py-3 px-4 tabular-nums whitespace-nowrap max-md:hidden">{lasted(s.durationSec)}</td>
+                  <td className="py-3 px-4 tabular-nums max-lg:hidden">{s.tokens.toLocaleString()}</td>
                 </tr>
               ))}
             </tbody>
@@ -86,24 +79,20 @@ export function HistoryView({ sessions, run }: { sessions: SessionRecord[]; run:
       </Card>
 
       {selected && (
-        <div role="dialog" aria-modal="true" aria-labelledby="session-title" onKeyDown={(e) => e.key === 'Escape' && setSelected(null)} className="fixed inset-0 z-50 !m-0 flex justify-end bg-slate-950/40">
-          <div className="w-full max-w-md h-full overflow-y-auto bg-white dark:bg-slate-900 p-5 shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <h2 id="session-title" className="text-sm font-semibold break-words">{selected.command}</h2>
-              <IconButton label="Close" autoFocus onClick={() => setSelected(null)}>
-                <X className="h-4 w-4" />
-              </IconButton>
-            </div>
-            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-              {selected.agentName} ({originOf(selected)}) · {MODE_LABELS[selected.mode]} · {selected.approvalsCount} approved ·{' '}
-              {selected.overridesCount} mouse takeovers
-            </p>
-            <p className={`mt-3 text-sm whitespace-pre-wrap ${TASK_STATUS[selected.status].tone}`}>
-              {TASK_STATUS[selected.status].label}: {selected.summary}
-            </p>
-            <StepList steps={selected.steps} />
-          </div>
-        </div>
+        <Drawer title={selected.command} onClose={() => setSelected(null)}>
+          <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+            {[
+              selected.agentName, originOf(selected), formatTime(selected.startedAt), lasted(selected.durationSec),
+              selected.approvalsCount > 0 && `You said yes ${selected.approvalsCount === 1 ? 'once' : `${selected.approvalsCount} times`}`,
+              selected.overridesCount > 0 && `You took the mouse back ${selected.overridesCount === 1 ? 'once' : `${selected.overridesCount} times`}`,
+            ].filter(Boolean).join(' · ')}
+          </p>
+          <p className="mt-4 text-sm whitespace-pre-wrap break-words">
+            <b className={TASK_STATUS[selected.status].tone}>{TASK_STATUS[selected.status].label}</b> {selected.summary}
+          </p>
+          <StepList steps={selected.steps} />
+          <Button className="mt-5" onClick={() => onAgain(selected.command)}><RotateCcw className="h-4 w-4" /> Use this task again</Button>
+        </Drawer>
       )}
     </div>
   );

@@ -349,7 +349,10 @@ class Demo:
         time.sleep(1)
 
     def give(self, agent: str, task: str) -> None:
-        self.page.get_by_role("group", name="Agent").get_by_text(agent, exact=True).click()
+        # On the animal itself, as most people would.
+        who = self.page.get_by_role("group", name="Agent").locator("label").filter(has=self.page.get_by_text(agent, exact=True))
+        who.locator("[data-pet]").click()
+        expect(who.get_by_role("radio")).to_be_checked()
         self.page.get_by_label("Task").press_sequentially(task, delay=15)
         for _ in range(4):
             self.page.get_by_role("button", name="Start", exact=True).click()
@@ -404,7 +407,7 @@ class Demo:
             main = self.find((77, 107, 53), *area, before)
             if not main:
                 return False
-            # "Deny" is just left of the green button.
+            # "No" is just left of the green button.
             self.glide((main[0] + main[2]) // 2 if button == "allow" else main[0] - 35, (main[1] + main[3]) // 2)
             COMPUTER.press()
             time.sleep(0.4)
@@ -501,6 +504,7 @@ class Demo:
 
     def permission(self) -> None:
         target = Path.home() / "old-notes.txt"
+        api("PUT", "/settings", {"settings": {"askStyle": "card"}})
         self.say("4. An agent wants to delete a real file. It asks on a small card, while I just keep typing.")
         me = Me(self.out)
         try:
