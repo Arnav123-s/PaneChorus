@@ -149,6 +149,7 @@ class _FocusGuard:
         """What the user types waits from now on, because a window of the agent needs one key itself."""
         self._holding = True
         self._tell(True, wait=True)
+        time.sleep(0.02)  # the last key may still be on its way to the user's window
         try:
             yield
         finally:
@@ -777,13 +778,19 @@ class MacDesktop(Commands):
             return False
 
     @contextmanager
-    def _told_it_has_focus(self, handle: int) -> Iterator[int]:
+    def _with_keys(self, handle: int) -> Iterator[tuple[int, Callable[[], Any]]]:
+        """To give keys to this window only. Gives its app, and what to do that in: a moment in which the keys of the user wait."""
         pid = self._frames[handle][0]
-        with self._user_keeps_focus(pid, {handle}, linger=0.1):
-            mac.tell_focus(pid, handle, True)
-            time.sleep(0.05)
+        with self._user_keeps_focus(pid, {handle}, linger=0.1) as guard:
+            @contextmanager
+            def moment() -> Iterator[None]:
+                with guard.holding() if guard else nullcontext():
+                    mac.tell_focus(pid, handle, True)
+                    time.sleep(0.05)
+                    yield
+
             try:
-                yield pid
+                yield pid, moment
             finally:
                 if mac.front_app() != pid:
                     mac.tell_focus(pid, handle, False)
@@ -799,24 +806,26 @@ class MacDesktop(Commands):
                 mac.put(frame, "AXMinimized", True)  # Safari brings it back for a field that gets the focus
 
     def _type_into(self, handle: int, ref: Any, wanted: str) -> bool:
-        with self._told_it_has_focus(handle) as pid:
+        with self._with_keys(handle) as (pid, moment):
             for _ in range(3):  # the browser can lose the focus meanwhile, because the user gets it back
-                for _ in range(5):
-                    # Again each time: a minimized Chrome only says what has changed when it is told to do the next thing.
-                    mac.put(ref, "AXFocused", True)
-                    time.sleep(0.1)
-                    if ask(ref, "AXFocused", False):
-                        break
-                else:
+                with moment():
+                    for _ in range(5):
+                        # Again each time: a minimized Chrome only says what has changed when it is told to do the next thing.
+                        mac.put(ref, "AXFocused", True)
+                        time.sleep(0.05)
+                        if focused := ask(ref, "AXFocused", False):
+                            break
+                    written = focused and mac.put(ref, "AXValue", wanted)
+                if not focused:
                     continue
-                if mac.put(ref, "AXValue", wanted):
+                if written:
                     for _ in range(2):
                         if self._holds(ref, wanted):
                             return True
                         mac.put(ref, "AXFocused", True)
-                mac.tell_focus(pid, handle, True)
-                mac.keys(["cmd", "a"], pid)
-                mac.type_text(wanted, pid) if wanted else mac.keys(["backspace"], pid)
+                with moment():
+                    mac.keys(["cmd", "a"], pid)
+                    mac.type_text(wanted, pid) if wanted else mac.keys(["backspace"], pid)
                 if self._holds(ref, wanted):
                     return True
             return False
@@ -932,8 +941,9 @@ class MacDesktop(Commands):
                 if turn:
                     names = ["cmd", "[" if names[1] == "left" else "]"]  # back and forward are other keys here
                 was = self._face(handle)
-                with self._told_it_has_focus(handle) as pid:
-                    mac.keys(names, pid)
+                with self._with_keys(handle) as (pid, moment):
+                    with moment():
+                        mac.keys(names, pid)
                     self._loaded(handle, was, 2.5 if names[-1] in ("enter", "[", "]") else 0.2)
                 return f"Pressed {keys} in that window, without using your keyboard."
             if not borrow:

@@ -30,6 +30,7 @@ from panechorus.desktop import mac_system as mac
 from panechorus.desktop.mac_keys import keys as held_keys
 from panechorus.engine import Engine
 from panechorus.overlay import create_overlay
+from panechorus.overlay_mac import LEVEL
 from panechorus.store import Store
 
 if not (found := get_desktop()).available:
@@ -336,6 +337,12 @@ def press_as_the_user():
     hand.wait(5)
 
 
+def covered(x, y, layer):
+    """Whether a window of this layer is on the screen there."""
+    windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0)
+    return any(w["kCGWindowLayer"] == layer and (box := mac.box_of(w))[0] <= x < box[2] and box[1] <= y < box[3] for w in windows)
+
+
 def test_card_is_answered_without_taking_the_focus(desktop, notepad, press_as_the_user):
     overlay, answers = create_overlay(), []
     try:
@@ -352,7 +359,7 @@ def test_card_is_answered_without_taking_the_focus(desktop, notepad, press_as_th
             box = places[answer]
             return left + (box[0] + box[2]) // 2 // fine, top + (box[1] + box[3]) // 2 // fine
 
-        assert wait_for(lambda: desktop._at(*spot("yes")) == 0)
+        assert wait_for(lambda: covered(*spot("yes"), LEVEL + 1))  # else the click goes to the desktop, which brings the Finder to the front
         press_as_the_user(*spot("yes"))
         assert answers == []  # it appeared under the mouse just now
         time.sleep(1)
