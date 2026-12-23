@@ -236,6 +236,30 @@ MY_TEXT = (
 )
 
 
+class Together:
+    """Watches how long several agents really work at the same time, and how much I type in just that time."""
+
+    def __init__(self, me: "Me") -> None:
+        self.me, self.seconds, self.letters, self.stop = me, 0.0, 0, threading.Event()
+        self.eyes = threading.Thread(target=self._watch, daemon=True)
+        self.eyes.start()
+
+    def _watch(self) -> None:
+        since = None  # both worked at the last look
+        while not self.stop.wait(0.2):
+            clock, typed = time.monotonic(), len(self.me.typed)
+            both = sum(t["status"] in ("thinking", "acting") for t in api("GET", "/state")["tasks"]) > 1
+            if both and since:
+                self.seconds += clock - since[0]
+                self.letters += typed - since[1]
+            since = (clock, typed) if both else None
+
+    def finish(self) -> str:
+        self.stop.set()
+        self.eyes.join()
+        return f"The two agents worked at the same time for {self.seconds:.1f} seconds, and I typed {self.letters} characters in that time."
+
+
 class Me:
     """A person who keeps typing, and moves the mouse now and then."""
 
@@ -393,21 +417,23 @@ class Demo:
         self.say(f"1. {COMPUTER.name}: two agents and me, at the same time on the same screen. Each agent has its own pointer with its name.")
         me = Me(self.out)
         try:
-            self.give("Qwen", "Open Notepad and write a shopping list with milk, eggs and bread")
-            self.give("Llama", "Open Notepad and write the sentence: Hello from the second agent")
-            both = wait_for(lambda: sum(t["status"] in ("thinking", "acting") for t in tasks(2)) == 2, 20)
-            me.start()  # while the agents still do their first step
+            both = Together(me)
+            # In their own words, so the first one still works when the other one and I start.
+            self.give("Qwen", "Open Notepad and write a long letter to my grandmother about my new garden")
+            self.give("Llama", "Open Notepad and write a long letter to my brother about our trip to the sea")
+            me.start()
             done = finished(2)
+            overlap = both.finish()
             wait_for(lambda: len(me.typed) > 100, 20)  # they can be faster than my sentence
             kept, detail = me.finish()
         finally:
             me.close()
-        report("I keep typing and using my mouse while two agents work", kept, detail)
+        report("I keep typing and using my mouse while two agents work", kept and both.letters >= 10, f"{detail} {overlap}")
         found = COMPUTER.texts()
-        good = bool(both) and all(t["status"] == "completed" for t in done)
-        good &= any(all(word in t.lower() for word in ("milk", "eggs", "bread")) for t in found.values())
-        good &= any("hello from the second agent" in t.lower() for t in found.values())
-        report("Two agents write in two editors at the same time", good, f"{story(done)}\nThe editors really contain:\n{found}")
+        good = both.seconds >= 1 and all(t["status"] == "completed" for t in done)
+        good &= any("garden" in t.lower() and len(t) > 100 for t in found.values())
+        good &= any("sea" in t.lower() and "garden" not in t.lower() and len(t) > 100 for t in found.values())
+        report("Two agents write in two editors at the same time", good, f"{overlap}\n{story(done)}\nThe editors really contain:\n{found}")
         time.sleep(2)
 
     def pointers(self) -> None:

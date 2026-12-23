@@ -7,6 +7,7 @@ import asyncio
 import io
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -242,6 +243,25 @@ def test_agents_cannot_see_or_use_panechorus(desktop, tmp_path):
     finally:
         app.kill()
         app.wait()
+
+
+def test_an_app_that_starts_slowly_gets_one_window(desktop, user):
+    editors = lambda: {w.handle for w in desktop.windows() if w.process == "textedit"}  # noqa: E731
+    subprocess.run(["pkill", "-x", "TextEdit"], check=False)
+    assert wait_for(lambda: not mac.running(mac_module._bundle(mac_module.APPS["notepad"])) and not editors())
+
+    def slow_down():
+        pid = wait_for(lambda: mac.running(mac_module._bundle(mac_module.APPS["notepad"])), 20)
+        os.kill(pid, signal.SIGSTOP)
+        time.sleep(2.5)
+        os.kill(pid, signal.SIGCONT)
+
+    slow = threading.Thread(target=slow_down)
+    slow.start()
+    opened = desktop.open_app("notepad")
+    slow.join()
+    time.sleep(3)
+    assert editors() == {opened.handle}
 
 
 def test_only_listed_apps_and_local_folders_open(desktop):

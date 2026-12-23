@@ -554,7 +554,7 @@ class MacDesktop(Commands):
         """``what``: files to open, or with ``program`` words for the command line, which also reach a browser that runs already."""
         with self._launch_lock:  # so two agents never confuse each other's new window
             before = {w.handle for w in self.windows()}
-            pid, late, asked, again = mac.running(bundle), False, 0.0, 3
+            pid, late, asked, awake, again = mac.running(bundle), False, 0.0, 0.0, 3
 
             def of_app(pid: int) -> bool:
                 return mac.belongs(mac.program(pid), bundle)
@@ -584,8 +584,14 @@ class MacDesktop(Commands):
                         time.sleep(1)  # Chrome quits instead of starting when it has just put an update of itself in place
                         started, again = begin(), again - 1
                     # An app that runs already, or that starts with a list of files, gets one more window from its menu.
-                    if several_windows and time.monotonic() > max(asked + 3, begun + (0 if pid else 1.5)) and (now := mac.running(bundle)) and self._new_window(now):
-                        asked = time.monotonic()
+                    # One that has just started mostly opens a window by itself, so it gets the time for that once its menu is there.
+                    clock = time.monotonic()
+                    coming = clock < begun + 10 and any(not self._only_asks(w.handle) for w in fresh)
+                    if several_windows and not coming and clock > max(asked + 6, awake + (0 if pid else 3)) and (now := mac.running(bundle)) and (entry := self._new_entry(now)) is not None:
+                        if not pid and not awake:
+                            awake = clock
+                        elif mac.do(entry, "AXPress") in (0, mac.BUSY):
+                            asked = time.monotonic()
                     time.sleep(0.12)
                 late = True
             finally:
@@ -612,17 +618,21 @@ class MacDesktop(Commands):
             placed = any(mac.box_of(self._listed(handle)))
         except DesktopError:  # closed again
             return False
-        return placed and bool(mac.children(frame)) and ask(frame, "AXSubrole") != "AXDialog" and ask(frame, "AXIdentifier") != "open-panel"
+        return placed and bool(mac.children(frame)) and not self._only_asks(handle)
+
+    def _only_asks(self, handle: int) -> bool:
+        frame = self._frames[handle][1]
+        return ask(frame, "AXSubrole") == "AXDialog" or ask(frame, "AXIdentifier") == "open-panel"
 
     @staticmethod
-    def _new_window(pid: int) -> bool:
-        """Press the entry of the menu that belongs to Command+N, whatever language it is in."""
+    def _new_entry(pid: int) -> Any:
+        """The entry of the menu that belongs to Command+N, whatever language it is in. None while the app has no menu yet."""
         bar = ask(mac.app(pid), "AXMenuBar")
         for menu in mac.children(bar)[2:5] if bar is not None else ():
             for entry in (e for part in mac.children(menu) for e in mac.children(part)):
                 if ask(entry, "AXMenuItemCmdChar") == "N" and ask(entry, "AXMenuItemCmdModifiers") == 0:
-                    return mac.do(entry, "AXPress") in (0, mac.BUSY)
-        return False
+                    return entry
+        return None
 
     @contextmanager
     def _user_keeps_focus(self, pid: int, windows: set[int], linger: float = 0.0, is_agents: Callable[[int, int], bool] | None = None) -> Iterator[_FocusGuard | None]:
@@ -798,12 +808,26 @@ class MacDesktop(Commands):
     def _type_there(self, handle: int, ref: Any, wanted: str) -> bool:
         """Into a field of a web page: as a whole, which Safari only takes in the field that has the focus, or else with keys that only this window gets."""
         frame = self._frames[handle][1]
+        with self._stays_minimized(handle):
+            if ask(frame, "AXMinimized", False) and self._window(handle).process == "safari":
+                # Here it takes the text without the focus, which would bring the window up.
+                with self._with_keys(handle) as (_, moment):
+                    with moment():
+                        written = mac.put(ref, "AXValue", wanted)
+                    if written and self._holds(ref, wanted):
+                        return True
+            return self._type_into(handle, ref, wanted)
+
+    @contextmanager
+    def _stays_minimized(self, handle: int) -> Iterator[None]:
+        """Safari brings a minimized window back for a field that gets the focus."""
+        frame = self._frames[handle][1]
         minimized = ask(frame, "AXMinimized", False)
         try:
-            return self._type_into(handle, ref, wanted)
+            yield
         finally:
             if minimized and not ask(frame, "AXMinimized", False):
-                mac.put(frame, "AXMinimized", True)  # Safari brings it back for a field that gets the focus
+                mac.put(frame, "AXMinimized", True)
 
     def _type_into(self, handle: int, ref: Any, wanted: str) -> bool:
         with self._with_keys(handle) as (pid, moment):
@@ -941,8 +965,11 @@ class MacDesktop(Commands):
                 if turn:
                     names = ["cmd", "[" if names[1] == "left" else "]"]  # back and forward are other keys here
                 was = self._face(handle)
-                with self._with_keys(handle) as (pid, moment):
+                with self._stays_minimized(handle), self._with_keys(handle) as (pid, moment):
                     with moment():
+                        if wrote is not None and not ask(wrote, "AXFocused", False):  # it was written without the focus
+                            mac.put(wrote, "AXFocused", True)
+                            time.sleep(0.05)
                         mac.keys(names, pid)
                     self._loaded(handle, was, 2.5 if names[-1] in ("enter", "[", "]") else 0.2)
                 return f"Pressed {keys} in that window, without using your keyboard."

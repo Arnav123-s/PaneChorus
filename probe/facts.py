@@ -1,5 +1,5 @@
 """Temporary: what happens on this Mac?"""
-import os, subprocess, sys, threading, time, traceback
+import Quartz, os, subprocess, sys, threading, time, traceback
 from http.server import ThreadingHTTPServer
 sys.path[:0] = ["backend", "backend/tests"]
 from shop import Shop
@@ -75,7 +75,7 @@ def address(name, process):
             if front == "the same browser": mac.put(d._frames[his.handle][1], "AXMinimized", False); time.sleep(1); d._bring_to_front(mine.handle); note = d._control("u", next(e.index for e in d.snapshot(mine.handle, "u").elements if e.name == "Note"))[1]; mac.put(note, "AXFocused", True)
             else: mac.put(mac.app(me.pid), "AXFrontmost", True)
             time.sleep(.6)
-            if name == "Safari" and front == "minimized": mac.put(d._frames[his.handle][1], "AXMinimized", True); time.sleep(1.5); mac.put(mac.app(me.pid), "AXFrontmost", True); time.sleep(.5)
+            if front == "minimized": mac.put(d._frames[his.handle][1], "AXMinimized", True); time.sleep(1.5); mac.put(mac.app(me.pid), "AXFrontmost", True); time.sleep(.5)
             for n, confirm in enumerate(("told cmdL value enter", "focus value AXConfirm", "told focus value AXConfirm", "told focus value enter", "told cmdL value AXConfirm")):
                 url = f"{shop}/search?q=v{n}{front[:3]}"; bar = the_bar(his.handle); was = d._face(his.handle); did = []
                 with Fronts():
@@ -136,28 +136,80 @@ def no_page():
                         if there: break
             quit_it("Google Chrome"); mac.put(mac.app(me.pid), "AXFrontmost", True); time.sleep(.5)
     finally: me.kill(); quit_it("Google Chrome")
-def small_safari():
-    """Writing into a field of a page in a minimized Safari: what brings the window up, and for how long?"""
+def nav(w, word):
+    """To another page by the form of the shop, or else by the address bar."""
+    pid, frame = d._frames[w.handle]; page = walk(frame, 500)
+    field = next((x for x in page if ask(x, "AXRole") == "AXTextField" and "Search" in (ask(x, "AXTitle"), ask(x, "AXDescription"), ask(x, "AXPlaceholderValue"))), None)
+    go = next((x for x in page if ask(x, "AXRole") == "AXButton" and "Go" in (ask(x, "AXTitle"), ask(x, "AXDescription"))), None)
+    if field is None or go is None: return "address", d._go_to(w.handle, f"{shop}/search?q={word}")
+    mac.put(field, "AXFocused", True); mac.put(field, "AXValue", word); time.sleep(.2); return "Go", mac.do(go, "AXPress")
+def looks(w, seconds=2.4):
+    seen = []
+    for _ in range(int(seconds / .4)): time.sleep(.4); seen.append(int(has_page(w.handle)))
+    return seen
+def flags(*sets):
+    """Which way of starting Chrome lets a minimized window tell its new page?"""
+    m.APPS["browser"] = ["Google Chrome"]; me = a_user(); base = list(m.WHILE_COVERED)
+    try:
+        for more in sets:
+            m.WHILE_COVERED[:] = base + ([f"--disable-features={more}"] if more else [])
+            w = d.open_url(shop); pid, frame = d._frames[w.handle]; mac.put(frame, "AXMinimized", True); time.sleep(1.5)
+            for step in range(3): print(f"   without {more or 'nothing'}: {nav(w, f'kite{step}')} page {looks(w)}, title {str(ask(frame, 'AXTitle'))[:20]!r}, minimized {ask(frame, 'AXMinimized')}", flush=True)
+            quit_it("Google Chrome"); mac.put(mac.app(me.pid), "AXFrontmost", True); time.sleep(.3)
+    finally: me.kill(); quit_it("Google Chrome")
+def nudge(*ways):
+    """What makes a minimized Chrome tell the page that it left out, without showing the window?"""
+    m.APPS["browser"] = ["Google Chrome"]; me = a_user()
+    from ApplicationServices import AXValueCreate, kAXValueCGSizeType, kAXValueCGPointType
+    on_screen = lambda h: any(x["kCGWindowNumber"] == h for x in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0))
+    try:
+        for way in ways:
+            w = d.open_url(shop); pid, frame = d._frames[w.handle]; mac.put(frame, "AXMinimized", True); time.sleep(1.5)
+            print(f"  {way}: {nav(w, 'kite')} before {looks(w, 1.6)}", flush=True); t = time.time(); shown = []
+            def tell(what): print(f"      {what}: page {has_page(w.handle)} after {time.time() - t:.2f} s, on screen {on_screen(w.handle)}, minimized {ask(frame, 'AXMinimized')}, front {mac.front_app() == me.pid}", flush=True)
+            if way == "size":
+                a, b, c, e = mac.box_of(next(x for x in mac.window_list(everything=True) if x["kCGWindowNumber"] == w.handle))
+                for dx in (-7, 0): print("      size", mac.put(frame, "AXSize", AXValueCreate(kAXValueCGSizeType, (c - a + dx, e - b)))); time.sleep(.6); tell(f"{dx}")
+            if way == "hidden":
+                print("      hide", mac.put(mac.app(pid), "AXHidden", True)); time.sleep(.4); tell("hidden"); print("      up", mac.put(frame, "AXMinimized", False))
+                for _ in range(5): time.sleep(.4); tell("up while hidden")
+                print("      down", mac.put(frame, "AXMinimized", True)); time.sleep(.8); tell("down"); mac.put(mac.app(pid), "AXHidden", False); time.sleep(.6); tell("not hidden")
+            if way == "tab":
+                mac.tell_focus(pid, w.handle, True); mac.keys(["cmd", "t"], pid); time.sleep(1); tell("one more tab"); mac.keys(["cmd", "w"], pid); mac.tell_focus(pid, w.handle, False)
+                for _ in range(3): time.sleep(.5); tell("closed again")
+            if way == "up":
+                with Fronts():
+                    mac.put(frame, "AXMinimized", False)
+                    while time.time() - t < 3 and not has_page(w.handle): time.sleep(.03)
+                    tell("up"); mac.put(frame, "AXMinimized", True); time.sleep(1); tell("down")
+            if way == "small":
+                old = [ask(frame, n) for n in ("AXPosition", "AXSize")]
+                print("      moved", mac.put(frame, "AXPosition", AXValueCreate(kAXValueCGPointType, (3000, 3000)))); tell("moved"); mac.put(frame, "AXMinimized", False)
+                for _ in range(4): time.sleep(.3); tell(f"up at {ask(frame, 'AXPosition')}")
+                mac.put(frame, "AXMinimized", True); time.sleep(.8); mac.put(frame, "AXPosition", old[0]); tell("down")
+            print("      next page:", nav(w, "after"), looks(w, 1.6), flush=True)
+            quit_it("Google Chrome"); mac.put(mac.app(me.pid), "AXFrontmost", True); time.sleep(.3)
+    finally: me.kill(); quit_it("Google Chrome")
+def safari_writes():
+    """A minimized Safari takes text without the focus. Does the page notice, and does the field then take Enter?"""
     m.APPS["browser"] = ["Safari"]; me = a_user()
     try:
         w = d.open_url(shop); pid, frame = d._frames[w.handle]
-        for how in ("value", "focus value", "told focus value", "told value", "focus wait value", "write_text"):
-            mac.put(frame, "AXMinimized", True); time.sleep(1.5); mac.put(mac.app(me.pid), "AXFrontmost", True); time.sleep(.6)
+        for n in range(5):
+            mac.put(frame, "AXMinimized", True); time.sleep(1.2); mac.put(mac.app(me.pid), "AXFrontmost", True); time.sleep(.5); small = []
             index = next((e.index for e in d.snapshot(w.handle, "t").elements if e.type == "Edit" and e.name == "Search"), None)
             if index is None: print("   no field"); continue
-            field, did, small = d._control("t", index)[1], [], []
+            field = d._control("t", index)[1]
             with Fronts():
-                if how == "write_text":
-                    try: did = d.write_text("t", index, "by write_text")
-                    except Exception as e: did = repr(e)
-                else:
-                    for step in how.split():
-                        if step == "told": mac.tell_focus(pid, w.handle, True); time.sleep(.05)
-                        if step == "focus": did.append(mac.put(field, "AXFocused", True)); time.sleep(.05)
-                        if step == "wait": time.sleep(.5)
-                        if step == "value": did.append(mac.put(field, "AXValue", how))
-                for _ in range(10): time.sleep(.2); small.append(ask(frame, "AXMinimized"))
-            print(f"   {how}: did {did}, holds {ask(field, 'AXValue')!r}, minimized {small}", flush=True)
+                try: did = d.write_text("t", index, f"word {n}")
+                except Exception as e: did = repr(e)
+                for _ in range(5): time.sleep(.2); small.append(int(bool(ask(frame, "AXMinimized"))))
+                how = "AXConfirm" if n < 2 else "enter"
+                if n < 2: print("     ", mac.actions(field), mac.do(field, "AXConfirm"))
+                elif n == 2: d._wrote.clear(); print("     ", d.press_keys(w.handle, "enter"))
+                else: real, d._enter = d._enter, lambda *a: False; print("     ", d.press_keys(w.handle, "enter")); d._enter = real
+                for _ in range(6): time.sleep(.2); small.append(int(bool(ask(frame, "AXMinimized"))))
+            print(f"   {how}: {did}, minimized {small}, now {d._face(w.handle)}", flush=True)
     finally: me.kill(); quit_it("Safari")
 def walk(ref, n=300):
     stack, found = [ref], []
@@ -218,10 +270,12 @@ def listening():
             on[0] = False; h.join(); mac_keys.subprocess.Popen = real; time.sleep(.5)
             print(f"ends after {quiet} s without a key: sent {sent[0]}, arrived {len(open('/tmp/me.txt').read()) - had}, guards {times[0]}", flush=True); keys._program.stdin.close(); time.sleep(.5)
     finally: me.kill()
-JOBS = {"small safari": [(small_safari,)], "no page": [(no_page,)], "spans": [(spans,)]}
+JOBS = {"safari writes": [(safari_writes,)], "flags 1": [(flags, "", "RenderDocument", "BackForwardCache")],
+        "flags 2": [(flags, "RenderDocument,BackForwardCache", "MacWebContentsOcclusion,CalculateNativeWinOcclusion", "RenderDocument,BackForwardCache,ProactivelySwapBrowsingInstance,MacWebContentsOcclusion")],
+        "nudge 1": [(nudge, "size", "hidden", "tab")], "nudge 2": [(nudge, "up", "small")], "chrome address": [(address, "Google Chrome", "")]}
 if len(sys.argv) < 2:
     for name in JOBS:
-        try: print(f"\n######## {name}", "ended with", subprocess.run([sys.executable, __file__, name], timeout=150).returncode, flush=True)
+        try: print(f"\n######## {name}", "ended with", subprocess.run([sys.executable, __file__, name], timeout=100).returncode, flush=True)
         except subprocess.TimeoutExpired: print(f"\n######## {name} took too long", flush=True)
 else:
     for job in JOBS[sys.argv[1]]: part(*job)
