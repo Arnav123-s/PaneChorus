@@ -260,7 +260,7 @@ def test_the_icon_on_windows():
             time.sleep(0.2)
         assert wait_for(lambda: len(chosen) == 2) and chosen[1] in ("open", "pause"), chosen
         assert front is not None
-        icon._later(icon._message, icon.handle, icon._again, 0, 0)  # the taskbar has started again
+        icon._later(icon._message, icon.handle, icon._again, 0, 0)  # as after a change of the screen's scaling: the icon is still there
         icon.state("All agents are paused", False, True)
         assert wait_for(lambda: icon.there and icon._paused)
     finally:

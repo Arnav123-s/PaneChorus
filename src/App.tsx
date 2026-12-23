@@ -9,9 +9,11 @@ import { SafetyView } from './components/SafetyView';
 import { Sidebar } from './components/Sidebar';
 import { Team } from './components/Buddy';
 import { FinishedToasts } from './components/FinishedToasts';
+import { Oops } from './components/Oops';
 import { StudioView } from './components/StudioView';
 import { SystemView } from './components/SystemView';
 import { UpdateNews } from './components/UpdateCard';
+import { keep, useKept } from './kept';
 import { Button } from './components/ui';
 import { isActive } from './labels';
 import { useLook } from './looks';
@@ -36,7 +38,11 @@ export default function App() {
     agents: whole.agents.filter((a) => a.added !== false),
     starters: whole.agents.filter((a) => a.added === false),
   }, [whole]);
-  const [section, setSection] = useState<NavSection>('studio');
+  const [kept, setSection] = useKept('page', 'studio');
+  const section = (kept in TITLES ? kept : 'studio') as NavSection;
+  useEffect(() => {
+    window.scrollTo(0, 0); // in braces, because newer browsers return a promise, which React would take for a cleanup function
+  }, [section]);
   const [menuOpen, setMenuOpen] = useState(false);
   const { look, dark, change } = useLook();
   useSpokenNews((state?.approvals ?? NONE) as Approval[], (state?.tasks ?? NONE) as AgentTask[], state?.settings);
@@ -77,7 +83,8 @@ export default function App() {
         active={section}
         onSelect={setSection}
         defaultAgent={state.agents.find((a) => a.isDefault)}
-        counts={{ studio: working, agents: state.agents.length, history: state.sessions.length }}
+        working={working}
+        asking={state.approvals.length}
         mobileOpen={menuOpen}
         onCloseMobile={() => setMenuOpen(false)}
       />
@@ -117,9 +124,9 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-[1360px] w-full mx-auto space-y-5">
+        <main className={`flex-1 p-4 sm:p-6 max-w-[1360px] w-full mx-auto space-y-5 ${section === 'chat' ? 'lg:flex lg:h-[calc(100vh-4rem)] lg:flex-none lg:flex-col' : ''}`}>
           {error && (
-            <div role="alert" className="flex items-start justify-between gap-3 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm text-rose-800 dark:text-rose-200">
+            <div role="alert" className="pop-in sticky top-20 z-20 flex items-start justify-between gap-3 rounded-2xl shadow-md border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950 px-4 py-3 text-sm text-rose-800 dark:text-rose-200">
               <span className="flex items-start gap-2.5">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 {error}
@@ -131,12 +138,19 @@ export default function App() {
           )}
           <UpdateNews state={state} run={run} />
           <ApprovalStack approvals={state.approvals} tasks={state.tasks} run={run} />
+          <Oops key={section} onHome={section === 'studio' ? undefined : () => setSection('studio')}>
+          <div className={`fade-in space-y-5 ${section === 'chat' ? 'lg:min-h-0 lg:flex-1' : ''}`}>
           {section === 'studio' && <StudioView state={state} run={run} look={look} onOpenAgents={() => setSection('agents')} />}
           {section === 'chat' && <GroupChatView state={state} run={run} onOpenStudio={() => setSection('studio')} />}
           {section === 'agents' && <AgentsView state={state} run={run} />}
-          {section === 'history' && <HistoryView sessions={state.sessions} run={run} />}
+          {section === 'history' && <HistoryView sessions={state.sessions} run={run} onAgain={(text) => {
+            keep('task', text);
+            setSection('studio');
+          }} />}
           {section === 'safety' && <SafetyView state={state} run={run} look={look} dark={dark} change={change} />}
           {section === 'system' && <SystemView state={state} run={run} />}
+          </div>
+          </Oops>
         </main>
       </div>
       {section !== 'studio' && <FinishedToasts tasks={state.tasks} onOpen={() => setSection('studio')} />}

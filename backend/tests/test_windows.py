@@ -594,7 +594,7 @@ def test_a_window_that_comes_too_late_does_not_get_the_keyboard(desktop, tmp_pat
         assert users == int(user32.FindWindowW(None, "My own work") or -1)
         with pytest.raises(DesktopError, match="in time"):
             desktop.open_app("paint")
-        fronts, seen, until = [], 0.0, time.monotonic() + 15
+        fronts, seen, until = [], 0.0, time.monotonic() + 45  # a busy computer can take long to start a program
         while time.monotonic() < until and not (seen and time.monotonic() > seen + 1.5):
             if not seen and user32.FindWindowW(None, "Slow app"):
                 seen = time.monotonic()

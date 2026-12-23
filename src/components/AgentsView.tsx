@@ -1,11 +1,11 @@
-import { Check, Copy, MousePointer2, MousePointerBan, Pause, Pencil, PawPrint, Play, PlugZap, Plus, Trash2, X } from 'lucide-react';
+import { Copy, MousePointer2, MousePointerBan, Pause, Pencil, PawPrint, Play, PlugZap, Plus, Star, Trash2, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { send, type Run } from '../api';
 import { AGENT_STATUS, CURSOR_PALETTE, DEFAULT_PERMISSIONS, filterAgents, isActive, moodOf, originOf, PROVIDER_LABELS, RANK_LABELS, tagFollows, tagOf } from '../labels';
 import type { AgentPermissions, AgentProfile, AgentProvider, Rank, RoutingConfig, StudioState } from '../types';
 import { Buddy, CursorPicker, newLook, PetPicker } from './Buddy';
 import { Setup } from './Setup';
-import { Button, Card, Field, IconButton, INPUT, Segmented, Toggle } from './ui';
+import { Button, Card, Field, IconButton, INPUT, More, Segmented, Toggle } from './ui';
 
 type Draft = Omit<AgentProfile, 'id' | 'isDefault' | 'lastStatus' | 'lastMessage' | 'lastCheckedAt'> & { id?: string };
 
@@ -49,8 +49,8 @@ const PERMISSIONS: [keyof AgentPermissions, string][] = [
 ];
 
 const ROUTES: [keyof RoutingConfig, string, string][] = [
-  ['visionAgentId', 'Everyday tasks', 'Used when you choose “Whoever fits best”.'],
-  ['terminalAgentId', 'Commands and system questions', 'Used by “Whoever fits best” when a task is about files, services or commands.'],
+  ['visionAgentId', 'Everyday tasks', 'Writing, looking things up, using apps.'],
+  ['terminalAgentId', 'Commands and system questions', 'Files, services and commands.'],
   ['safetyReviewAgentId', 'Second opinion', 'Comments on risky steps before you decide. It cannot approve them.'],
 ];
 
@@ -61,6 +61,7 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
   const [testing, setTesting] = useState('');
   const [choosing, setChoosing] = useState('');
   const [deleting, setDeleting] = useState('');
+  const usual = state.agents.find((a) => a.isDefault);
   const [connecting, setConnecting] = useState(false);
   const visible = filterAgents(state.agents, kind, query);
   const fresh = { ...EMPTY, ...newLook(state.agents) };
@@ -72,12 +73,18 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
     setTesting('');
   };
 
+  const introduce = async (id: string) => {
+    setChoosing(id);
+    await run(send('POST', `/agents/${id}/introduce`));
+    setChoosing('');
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Segmented label="Type" value={kind} onChange={setKind} options={[['all', 'All'], ['key', 'Models and keys'], ['cli', 'My accounts']]} />
-        <div className="flex gap-2">
-          <input type="search" aria-label="Search agents" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" className={INPUT} />
+        {state.agents.length > 3 ? <Segmented label="Type" value={kind} onChange={setKind} options={[['all', 'All'], ['key', 'Models and keys'], ['cli', 'My accounts']]} /> : <span />}
+        <div className="flex flex-wrap gap-2">
+          {state.agents.length > 3 && <input type="search" aria-label="Search agents" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" className={`${INPUT} !h-10 !w-44`} />}
           {unnamed > 0 && (
             <Button
               disabled={choosing !== ''}
@@ -88,7 +95,7 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
                 setChoosing('');
               }}
             >
-              <PawPrint className="h-4 w-4" /> {choosing === 'all' ? 'They are choosing…' : 'Let them pick names'}
+              <PawPrint className="h-4 w-4" /> {choosing === 'all' ? 'Choosing…' : unnamed === 1 ? 'Let it pick a name' : 'Let them pick names'}
             </Button>
           )}
           <Button onClick={() => setDraft(fresh)}>
@@ -101,7 +108,7 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
       </div>
       {(connecting || state.agents.length === 0) && <Setup state={state} run={run} onMore={() => setDraft(fresh)} />}
 
-      {state.agents.length > 0 && <Card className="!p-0 divide-y divide-slate-100 dark:divide-slate-800">
+      {state.agents.length > 0 && <Card className="!p-0 !overflow-visible divide-y divide-slate-100 dark:divide-slate-800">
         {visible.length === 0 && <p className="p-6 text-sm text-center text-slate-500">No agent matches.</p>}
         {visible.map((agent) => {
           const status = AGENT_STATUS[agent.lastStatus];
@@ -110,83 +117,66 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
               <div className="flex items-start gap-3 md:w-72 min-w-0">
                 <Buddy agentId={agent.id} color={agent.cursorColor} size={44} name={agent.name} mood={moodOf(state.tasks.find((t) => t.agentId === agent.id && isActive(t)), agent)} />
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold truncate">
-                    {agent.name}
-                    {agent.isDefault && <span className="ml-2 text-sm font-normal text-brand dark:text-brand-soft">Usually works for you</span>}
-                  </p>
+                  <p className="text-base font-semibold truncate">{agent.name}</p>
+                  {agent.isDefault && state.agents.length > 1 && <p className="my-0.5 inline-flex items-center gap-1 rounded-full bg-brand/15 px-2 py-0.5 text-xs font-semibold text-brand dark:text-brand-soft"><Star className="h-3 w-3" /> Usually works for you</p>}
                   <p className="text-slate-500 dark:text-slate-400 truncate">{PROVIDER_LABELS[agent.provider]}</p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{originOf(agent)}</p>
                   {agent.nicknames?.length ? <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Also as {agent.nicknames.join(', ')}</p> : null}
                 </div>
               </div>
               <div className="flex-1 min-w-0">
-                <p className={`font-semibold ${status.tone}`}>{testing === agent.id ? 'Checking…' : agent.paused ? `${status.label}, paused` : status.label}</p>
+                <p className={`font-semibold ${status.tone}`}>{testing === agent.id ? 'Checking…' : choosing === agent.id ? 'Choosing a name…' : agent.paused ? `${status.label}, paused` : status.label}</p>
                 <p className="text-slate-500 dark:text-slate-400 break-words">{agent.lastMessage || agent.notes}</p>
               </div>
               <div className="flex items-center gap-1">
-                <Button onClick={() => void test(agent.id)} disabled={testing !== ''}>Check</Button>
-                <IconButton
-                  label={agent.paused ? `Resume ${agent.name}` : `Pause ${agent.name}`}
-                  onClick={() => run(send('POST', `/agents/${agent.id}/pause`, { paused: !agent.paused }))}
-                >
-                  {agent.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                </IconButton>
-                <IconButton
-                  label={agent.showPointer === false ? `Show ${agent.name}'s pointer` : `Hide ${agent.name}'s pointer`}
-                  onClick={() => run(send('POST', `/agents/${agent.id}/pointer`, { shown: agent.showPointer === false }))}
-                >
-                  {agent.showPointer === false ? <MousePointerBan className="h-3.5 w-3.5" /> : <MousePointer2 className="h-3.5 w-3.5" />}
-                </IconButton>
-                {!agent.isDefault && (
-                  <IconButton label={`Make ${agent.name} the default`} onClick={() => run(send('POST', `/agents/${agent.id}/default`))}>
-                    <Check className="h-4 w-4" />
-                  </IconButton>
-                )}
-                {agent.lastStatus === 'ready' && (
-                  <IconButton
-                    label={`Let ${agent.name} choose its own name and pet`}
-                    disabled={choosing !== ''}
-                    className={choosing === agent.id ? 'animate-pulse' : ''}
-                    onClick={async () => {
-                      setChoosing(agent.id);
-                      await run(send('POST', `/agents/${agent.id}/introduce`));
-                      setChoosing('');
-                    }}
-                  >
-                    <PawPrint className="h-4 w-4" />
-                  </IconButton>
-                )}
-                <IconButton label={`Edit ${agent.name}`} onClick={() => setDraft(agent)}>
-                  <Pencil className="h-3.5 w-3.5" />
-                </IconButton>
-                <IconButton
-                  label={`Duplicate ${agent.name}`}
-                  onClick={() => setDraft({ ...agent, ...newLook(state.agents), id: undefined, name: `${agent.name.slice(0, 44)} 2`, shortTag: `${agent.shortTag.slice(0, 13)}2` })}
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                </IconButton>
-                {state.agents.length + (state.starters?.length ?? 0) > 1 &&
-                  (deleting === agent.id ? (
+                {deleting === agent.id ? (
+                  <>
+                    <Button onClick={() => setDeleting('')}>Keep</Button>
                     <Button variant="danger" onBlur={() => setDeleting('')} autoFocus onClick={() => run(send('DELETE', `/agents/${agent.id}`))}>
-                      Delete
+                      Delete {agent.name}
                     </Button>
-                  ) : (
-                    <IconButton label={`Delete ${agent.name}`} onClick={() => setDeleting(agent.id)}>
-                      <Trash2 className="h-3.5 w-3.5" />
+                  </>
+                ) : (
+                  <>
+                    <Button onClick={() => void test(agent.id)} disabled={testing !== ''}>Check</Button>
+                    <Button aria-label={`Edit ${agent.name}`} onClick={() => setDraft(agent)}><Pencil className="h-3.5 w-3.5" /> Edit</Button>
+                    <IconButton
+                      label={agent.paused ? `Resume ${agent.name}` : `Pause ${agent.name}`}
+                      onClick={() => run(send('POST', `/agents/${agent.id}/pause`, { paused: !agent.paused }))}
+                    >
+                      {agent.paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
                     </IconButton>
-                  ))}
+                    <More
+                      label={`More for ${agent.name}`}
+                      items={[
+                        ...(agent.isDefault ? [] : [{ icon: <Star className="h-4 w-4" />, text: 'Let it usually work for me', onClick: () => void run(send('POST', `/agents/${agent.id}/default`)) }]),
+                        ...(agent.lastStatus === 'ready' ? [{ icon: <PawPrint className="h-4 w-4" />, text: 'Let it choose its name and pet', disabled: choosing !== '', onClick: () => void introduce(agent.id) }] : []),
+                        {
+                          icon: agent.showPointer === false ? <MousePointer2 className="h-4 w-4" /> : <MousePointerBan className="h-4 w-4" />,
+                          text: agent.showPointer === false ? 'Show its pointer' : 'Hide its pointer',
+                          onClick: () => void run(send('POST', `/agents/${agent.id}/pointer`, { shown: agent.showPointer === false })),
+                        },
+                        {
+                          icon: <Copy className="h-4 w-4" />, text: 'Make a copy',
+                          onClick: () => setDraft({ ...agent, ...newLook(state.agents), id: undefined, name: `${agent.name.slice(0, 44)} 2`, shortTag: `${agent.shortTag.slice(0, 13)}2` }),
+                        },
+                        ...(state.agents.length + (state.starters?.length ?? 0) > 1 ? [{ icon: <Trash2 className="h-4 w-4" />, text: 'Delete', danger: true, onClick: () => window.setTimeout(() => setDeleting(agent.id)) }] : []),
+                      ]}
+                    />
+                  </>
+                )}
               </div>
             </div>
           );
         })}
       </Card>}
 
-      <Card title="Who does what">
+      {state.agents.length > 1 && <Card title="Who does what" hint="Only for tasks that you give to “Whoever fits best”.">
         <div className="grid sm:grid-cols-3 gap-4">
           {ROUTES.map(([key, label, hint]) => (
             <Field key={key} label={label} hint={hint}>
               <select value={state.routing[key]} onChange={(e) => run(send('PUT', '/settings', { routing: { [key]: e.target.value } }))} className={INPUT}>
-                <option value="">{key === 'safetyReviewAgentId' ? 'Off' : 'Default agent'}</option>
+                <option value="">{key === 'safetyReviewAgentId' ? 'Nobody' : `${usual?.name ?? 'Whoever is ready'} (as usual)`}</option>
                 {state.agents.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
@@ -196,7 +186,7 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
             </Field>
           ))}
         </div>
-      </Card>
+      </Card>}
 
       {draft && <AgentForm initial={draft} rooms={Boolean(state.rooms)} onClose={() => setDraft(null)} />}
     </div>

@@ -69,7 +69,7 @@ export function Setup({ state, run, onMore }: { state: StudioState; run: Run; on
       <div className="flex items-center gap-4">
         <Buddy color="#B4532A" mood={way ? 'thinking' : 'asking'} size={72} />
         <div>
-          <h2 className="text-xl font-bold">{way ? 'Good choice. Nearly there.' : 'Hi! Let’s wake up your first agent.'}</h2>
+          <h2 className="text-xl font-bold">{way ? 'Good choice. Nearly there.' : state.agents.some((a) => a.lastStatus === 'ready') ? 'Who else should help you?' : 'Hi! Let’s wake up your first agent.'}</h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
             {way ? 'Follow the steps, then press Check.' : 'An agent needs an AI model to think with. Which one do you want to use?'}
           </p>
@@ -120,7 +120,7 @@ export function Setup({ state, run, onMore }: { state: StudioState; run: Run; on
             </div>
           </Step>
           <Step number={3}>
-            <Result agent={find('openai_compatible')} busy={checking === 'openai_compatible'}
+            <Result agent={find('openai_compatible')} help="Ollama does not answer. Install it, open it once, then check again." busy={checking === 'openai_compatible'}
               onCheck={() => void check('openai_compatible', { name: 'Local', model: local, endpoint: 'http://127.0.0.1:11434/v1', cursorColor: '#2F7F73' })} />
           </Step>
         </ol>
@@ -142,7 +142,7 @@ function Choice({ icon, title, text, onClick }: { icon: ReactNode; title: string
     <button
       type="button"
       onClick={onClick}
-      className="group text-left rounded-2xl border-2 border-slate-200 dark:border-slate-700 p-5 transition hover:-translate-y-0.5 hover:border-brand hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+      className="group flex flex-col items-start text-left rounded-2xl border-2 border-slate-200 dark:border-slate-700 p-5 transition hover:-translate-y-0.5 hover:border-brand hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
     >
       <span className="inline-grid h-11 w-11 place-items-center rounded-xl bg-brand/10 text-brand dark:text-brand-soft transition group-hover:scale-110">{icon}</span>
       <span className="mt-3 block text-base font-semibold">{title}</span>
@@ -180,7 +180,7 @@ export function Command({ text }: { text: string }) {
   );
 }
 
-function Result({ agent, busy, onCheck }: { agent?: AgentProfile; busy: boolean; onCheck: () => void }) {
+function Result({ agent, busy, onCheck, help }: { agent?: AgentProfile; busy: boolean; onCheck: () => void; help?: string }) {
   return (
     <span className="flex flex-wrap items-center gap-3">
       <Button variant="primary" onClick={onCheck} disabled={busy}>
@@ -188,7 +188,7 @@ function Result({ agent, busy, onCheck }: { agent?: AgentProfile; busy: boolean;
       </Button>
       {agent && agent.lastStatus !== 'unknown' && (
         <span className="text-sm min-w-0" aria-live="polite">
-          <b className={AGENT_STATUS[agent.lastStatus].tone}>{AGENT_STATUS[agent.lastStatus].label}</b> {agent.lastMessage}
+          <b className={AGENT_STATUS[agent.lastStatus].tone}>{AGENT_STATUS[agent.lastStatus].label}</b> {(agent.lastStatus === 'offline' && help) || agent.lastMessage}
         </span>
       )}
     </span>

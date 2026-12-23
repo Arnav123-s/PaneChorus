@@ -127,7 +127,9 @@ class WindowsTray:
         return self._data(0x1 | 0x2 | 0x4 | 0x80, message=EVENT, icon=self._pictures[0], tip=f"{NAME}\n{self._line}"[:127].strip())
 
     def _add(self) -> None:
-        self.there = self._tell(ADD, self._look())
+        look = self._look()
+        # Windows says "the taskbar is new" after a change of the screen's scaling as well, and then the icon is still there.
+        self.there = self._tell(ADD, look) or self._tell(MODIFY, look)
         self._tell(SET_VERSION, self._data(0, version=4))
 
     def _show_state(self, line: str, asks: bool, paused: bool) -> None:

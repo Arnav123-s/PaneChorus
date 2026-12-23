@@ -136,8 +136,25 @@ export function filterSessions(sessions: SessionRecord[], status: 'all' | TaskSt
   );
 }
 
-export const formatTime = (iso: string) =>
-  new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+/** "9:05 AM" today, "Yesterday, 9:05 AM", and before that with the date. */
+export function formatTime(iso: string, now = new Date()): string {
+  const then = new Date(iso);
+  const time = then.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const ago = Math.round((day(now) - day(then)) / 86_400_000);
+  if (ago === 0) return time;
+  if (ago === 1) return `Yesterday, ${time}`;
+  return `${then.toLocaleDateString([], { month: 'short', day: 'numeric', ...(then.getFullYear() !== now.getFullYear() && { year: 'numeric' }) })}, ${time}`;
+}
+
+/** "8 s", "1 min 5 s", "2 h 3 min" */
+export function lasted(seconds: number): string {
+  const whole = Math.round(seconds);
+  if (whole < 60) return `${whole} s`;
+  if (whole < 3600) return `${Math.floor(whole / 60)} min${whole % 60 ? ` ${whole % 60} s` : ''}`;
+  const minutes = Math.round(whole / 60);
+  return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
+}
 
 export type Mood = 'idle' | 'thinking' | 'working' | 'asking' | 'talking' | 'sleeping' | 'happy' | 'sad' | 'away';
 

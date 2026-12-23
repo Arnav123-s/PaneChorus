@@ -1,12 +1,14 @@
 import {
   Ban, Calculator, Check, ChevronDown, Crown, CircleAlert, CircleCheck, CircleHelp, HardDrive, Lightbulb, Loader2, Monitor, MousePointer2,
-  MousePointerBan, Pause, Pencil, Play, Sparkles, Square, Undo2, Users, X,
+  MousePointerBan, Pause, Pencil, Play, RotateCcw, Sparkles, Square, Undo2, Users, X,
 } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { fetchPicture, fetchScreen, send, type Run } from '../api';
-import { doingNow, isActive, MODE_LABELS, moodOf, plainStep, plainSummary, originOf, RANK_LABELS, TASK_STATUS, teamsOf } from '../labels';
+import { doingNow, formatTime, isActive, MODE_LABELS, moodOf, plainStep, plainSummary, originOf, RANK_LABELS, TASK_STATUS, teamsOf } from '../labels';
 import type { AgentProfile, AgentTask, DesktopMode, StudioState } from '../types';
-import { Buddy, Team } from './Buddy';
+import { useKept } from '../kept';
+import { Away } from './Away';
+import { Buddy, still, Team } from './Buddy';
 import { Meadow } from './Meadow';
 import { RankTag } from './RankTag';
 import { Setup } from './Setup';
@@ -14,7 +16,7 @@ import { useLives } from './useLives';
 import type { Look } from '../looks';
 import { understand } from '../voice';
 import { VoiceButton } from './VoiceButton';
-import { Button, Card, IconButton, INPUT, Segmented } from './ui';
+import { Button, Card, IconButton, INPUT, Segmented, Twice } from './ui';
 
 const MODE_HINTS: Record<DesktopMode, string> = {
   co_work: 'Agents work in their own windows while you keep using your mouse and keyboard.',
@@ -25,7 +27,7 @@ const MODE_HINTS: Record<DesktopMode, string> = {
 export function StudioView({ state, run, look, onOpenAgents }: { state: StudioState; run: Run; look: Look; onOpenAgents: () => void }) {
   const [agentId, setAgentId] = useState('auto');
   const [mode, setMode] = useState<DesktopMode>(state.policy.defaultMode);
-  const [text, setText] = useState('');
+  const [text, setText] = useKept('task');
   const [options, setOptions] = useState(false);
   const [share, setShare] = useState(true);
   const [busy, setBusy] = useState<'run' | 'team' | 'ideas' | null>(null);
@@ -37,19 +39,45 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
   const canShare = state.agents.some((a) => !a.paused && (a.permissions.delegateTasks || (a.rank ?? 'helper') !== 'helper'));
   const together = chosen === 'all' && share && canShare;
   const tasks = [...state.tasks].reverse();
-  // Who rests is in the meadow. Only who works, or sleeps until you wake it, gets a card.
-  const team = state.agents.filter((a) => ((a.paused || a.showPointer === false) && a.lastStatus === 'ready') || state.tasks.some((t) => t.agentId === a.id && isActive(t)));
+  // It worked before, so this is not the first start: the user needs to know what is wrong, and not how to begin.
+  const away = ready.length === 0 && state.agents.some((a) => a.paidBy || a.lastModel);
 
   const field = useRef<HTMLDivElement>(null);
   const moods = new Map(ready.map((a) => [a.id, moodOf(tasks.find((t) => t.agentId === a.id && isActive(t)), a)]));
   const { lives, treat, hold, drop } = useLives(field, ready.map((a) => ({ id: a.id, free: moods.get(a.id) === 'idle' })));
 
   const teams = teamsOf(state.tasks);
-  const alone = team.filter((a) => !teams.some((group) => group.parts.some((part) => part.agentId === a.id && isActive(part))));
+  // Who rests is in the meadow, and who works is on the card of its task. Only who sleeps or hides until you call it is here.
+  const alone = state.agents.filter((a) => (a.paused || a.showPointer === false) && a.lastStatus === 'ready' && !state.tasks.some((t) => t.agentId === a.id && isActive(t)));
+  const finished = tasks.filter((t) => !isActive(t));
+
+  const list = useRef<HTMLDivElement>(null);
+  const started = useRef(false);
+  const newest = tasks[0]?.id;
+  useEffect(() => {
+    // What the user just started must not begin somewhere below the window.
+    if (started.current) list.current?.scrollIntoView({ block: 'nearest', behavior: still() ? 'auto' : 'smooth' });
+    started.current = false;
+  }, [newest]);
+  useEffect(() => {
+    if (matchMedia('(pointer: fine)').matches) box.current?.focus({ preventScroll: true });
+  }, [ready.length > 0]);
+
+  const change = (task: AgentTask) => {
+    setText(task.task);
+    if (ready.some((a) => a.id === task.agentId)) setAgentId(task.agentId);
+    window.scrollTo({ top: 0, behavior: still() ? 'auto' : 'smooth' });
+    box.current?.focus({ preventScroll: true });
+  };
+  const again = (task: AgentTask) => {
+    started.current = true;
+    void run(send('POST', '/tasks', { agentId: task.agentId, task: task.task, mode: task.mode }));
+  };
 
   const start = async (kind: 'run' | 'team', value = text, who = chosen) => {
     if (!value.trim()) return;
     setBusy(kind);
+    started.current = true;
     const request = kind === 'team' ? send('POST', '/team', { goal: value }) : send('POST', '/tasks', { agentId: who, task: value, mode });
     if (await run(request)) setText('');
     setBusy(null);
@@ -82,7 +110,13 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
       {state.desktopNote && (
         <Notice>{state.desktopNote}{!state.desktopAvailable && ' Chat still works.'}</Notice>
       )}
-      {ready.length === 0 && checked && <Setup state={state} run={run} onMore={onOpenAgents} />}
+      {away && checked && <Away agents={state.agents} run={run} onMore={onOpenAgents} />}
+      {ready.length === 0 && !checked && (
+        <p role="status" className="fade-in flex items-center justify-center gap-3 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-sm text-slate-600 dark:text-slate-300">
+          <Loader2 className="h-5 w-5 animate-spin" /> Looking for your agents…
+        </p>
+      )}
+      {ready.length === 0 && !away && checked && <Setup state={state} run={run} onMore={onOpenAgents} />}
 
       {ready.length > 0 && (
         <section className="overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
@@ -209,21 +243,22 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
       ))}
 
       {alone.length > 0 && (
-        <section aria-label={teams.length ? 'On their own' : 'Your team'} className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-3">
+        <section aria-label="Paused or hidden" className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-3">
           {alone.map((agent) => (
-            <TeamMember key={agent.id} agent={agent} task={tasks.find((t) => t.agentId === agent.id && isActive(t))} run={run} />
+            <TeamMember key={agent.id} agent={agent} run={run} />
           ))}
         </section>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        <div className="xl:col-span-5 xl:order-2 space-y-3 min-w-0">
+      {/* On the first start there is only one thing to do, so nothing else is on the page. */}
+      {(ready.length > 0 || away || tasks.length > 0) && <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div ref={list} className="scroll-mt-20 scroll-mb-6 xl:col-span-5 xl:order-2 space-y-3 min-w-0">
           <div className="flex items-center justify-between min-h-6">
             <h2 className="text-base font-semibold">Tasks</h2>
-            {tasks.some((t) => !isActive(t)) && (
-              <button type="button" onClick={() => run(send('POST', '/tasks/clear'))} className="text-sm text-slate-500 dark:text-slate-400 hover:underline">
-                Clear finished
-              </button>
+            {finished.length > 0 && (
+              finished.some((t) => t.changes > 0)
+                ? <Twice className="!h-8 !px-3" sure="Clear, and keep all changes" title="Afterwards these changes can no longer be undone here." onYes={() => void run(send('POST', '/tasks/clear'))}>Clear finished</Twice>
+                : <Button className="!h-8 !px-3" onClick={() => run(send('POST', '/tasks/clear'))}>Clear finished</Button>
             )}
           </div>
           {tasks.length === 0 && (
@@ -231,7 +266,7 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
               Nothing to do yet. What you start appears here, step by step.
             </p>
           )}
-          {tasks.map((task) => <TaskCard key={task.id} task={task} run={run} />)}
+          {tasks.map((task) => <TaskCard key={task.id} task={task} run={run} onAgain={ready.some((a) => a.id === task.agentId) ? () => again(task) : undefined} onChange={() => change(task)} />)}
         </div>
         <div className="xl:col-span-7 space-y-5 min-w-0">
           <LiveScreen available={state.desktopAvailable} />
@@ -245,7 +280,7 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
                 </Button>
               }
             >
-              <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+              {state.suggestions.length > 0 && <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                 {state.suggestions.map((s) => (
                   <li key={s.id} className="py-3 flex items-start justify-between gap-3">
                     <div className="min-w-0 text-sm">
@@ -262,11 +297,11 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
                     </div>
                   </li>
                 ))}
-              </ul>
+              </ul>}
             </Card>
           )}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -347,33 +382,40 @@ function TeamMember({ agent, task, run }: { agent: AgentProfile; task?: AgentTas
         <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">{originOf(agent)}</p>
         <p className="text-sm text-slate-600 dark:text-slate-300 line-clamp-2">{task ? doingNow(task) : paused ? 'Taking a nap' : 'Ready when you are'}</p>
         {partners.length > 0 && <p className="text-xs text-slate-500 dark:text-slate-400 truncate">with {partners.join(', ')}</p>}
-        {(working || paused || !pointer) && (
-          <div className="-ml-2 mt-0.5 flex">
-            {(working || paused) && (
-              <IconButton
-                label={paused ? `Resume ${agent.name}` : `Pause ${agent.name}`}
-                onClick={() => run(send('POST', `/agents/${agent.id}/pause`, { paused: !paused }))}
-              >
-                {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-              </IconButton>
-            )}
-            {(working || !pointer) && ( // a hidden one can always be brought back here
-              <IconButton
-                label={pointer ? `Hide ${agent.name}'s pointer` : `Show ${agent.name}'s pointer`}
-                onClick={() => run(send('POST', `/agents/${agent.id}/pointer`, { shown: !pointer }))}
-              >
-                {pointer ? <MousePointer2 className="h-4 w-4" /> : <MousePointerBan className="h-4 w-4" />}
-              </IconButton>
-            )}
-            {working && (
-              <IconButton label={`Stop ${agent.name}`} onClick={() => run(send('POST', `/tasks/${task.id}/stop`))}>
-                <Square className="h-4 w-4" />
-              </IconButton>
-            )}
-          </div>
-        )}
+        {(working || paused || !pointer) && <div className="-ml-2 mt-0.5"><Controls agent={agent} task={working ? task : undefined} run={run} /></div>}
       </div>
     </article>
+  );
+}
+
+/** Pause, pointer and stop, for one agent and what it does now. */
+function Controls({ agent, task, run }: { agent: AgentProfile; task?: AgentTask; run: Run }) {
+  const paused = agent.paused === true;
+  const pointer = agent.showPointer !== false;
+  return (
+    <div className="flex">
+      {(task || paused) && (
+        <IconButton
+          label={paused ? `Resume ${agent.name}` : `Pause ${agent.name}`}
+          onClick={() => run(send('POST', `/agents/${agent.id}/pause`, { paused: !paused }))}
+        >
+          {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+        </IconButton>
+      )}
+      {(task || !pointer) && ( // a hidden one can always be brought back here
+        <IconButton
+          label={pointer ? `Hide ${agent.name}'s pointer` : `Show ${agent.name}'s pointer`}
+          onClick={() => run(send('POST', `/agents/${agent.id}/pointer`, { shown: !pointer }))}
+        >
+          {pointer ? <MousePointer2 className="h-4 w-4" /> : <MousePointerBan className="h-4 w-4" />}
+        </IconButton>
+      )}
+      {task && (
+        <IconButton label={`Stop ${agent.name}`} onClick={() => run(send('POST', `/tasks/${task.id}/stop`))}>
+          <Square className="h-4 w-4" />
+        </IconButton>
+      )}
+    </div>
   );
 }
 
@@ -405,26 +447,39 @@ function Drawing({ task }: { task: AgentTask }) {
   return source ? <img src={source} alt={`${task.agentName} drew: ${task.picture.replace(/\.png$/, '')}`} className="pop-in mt-3 w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-700" /> : null;
 }
 
-function TaskCard({ task, run }: { task: AgentTask; run: Run }) {
+function TaskCard({ task, run, onAgain, onChange }: { task: AgentTask; run: Run; onAgain?: () => void; onChange: () => void }) {
   const [undoing, setUndoing] = useState(false);
   const [undone, setUndone] = useState('');
   const [details, setDetails] = useState(false);
   const status = TASK_STATUS[task.status];
   const active = isActive(task);
-  const agent = useContext(Team).agents.find((a) => a.id === task.agentId);
+  const { agents } = useContext(Team);
+  const agent = agents.find((a) => a.id === task.agentId);
+  const partners = agents.filter((a) => task.partners.includes(a.id)).map((a) => a.name);
+  const missed = ['failed', 'stopped', 'denied'].includes(task.status);
   return (
-    <Card className="pop-in">
+    <section
+      aria-label={`${task.agentName}: ${task.task}`} style={active ? { borderColor: task.color } : undefined}
+      className={`pop-in rounded-2xl bg-white dark:bg-slate-900 p-5 shadow-sm ${active ? 'border-2' : 'border border-slate-200 dark:border-slate-800'}`}
+    >
       <div className="flex items-start gap-3">
         <Buddy agentId={task.agentId} color={task.color} size={44} mood={moodOf(task)} />
         <div className="min-w-0 flex-1">
-          <p className="text-sm">
+          <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
             <span className="font-semibold">{task.agentName}</span>
-            <span className={`ml-2 font-medium ${status.tone}`}>{status.label}</span>
+            <span className={`font-medium ${status.tone}`}>{status.label}</span>
+            <time dateTime={task.startedAt} className="ml-auto text-xs text-slate-500 dark:text-slate-400">{formatTime(task.startedAt)}</time>
           </p>
-          {agent && <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{originOf(agent)}</p>}
-          <p className="mt-0.5 text-base break-words">{task.task}</p>
+          {agent && <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{originOf(agent)}{partners.length > 0 && `, with ${partners.join(', ')}`}</p>}
+          <p className="mt-1 text-base break-words">{task.task}</p>
         </div>
       </div>
+      {active && agent && !task.team && (
+        <div className="mt-2 -mb-1 flex items-center justify-between gap-3">
+          <p aria-live="polite" className="min-w-0 truncate text-sm text-slate-600 dark:text-slate-300">{doingNow(task)}</p>
+          <Controls agent={agent} task={task} run={run} />
+        </div>
+      )}
       {task.plan.length > 0 && (
         <ul aria-label="Plan" className="mt-3 flex flex-wrap gap-1.5">
           {task.plan.map((part, n) => {
@@ -458,34 +513,41 @@ function TaskCard({ task, run }: { task: AgentTask; run: Run }) {
       {task.picture && <Drawing task={task} />}
       {!active && task.summary && (
         <p className={`mt-3 rounded-xl px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words ${
-          task.status === 'completed' ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200' : 'bg-slate-100 dark:bg-slate-800'
+          task.status === 'completed' ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+            : task.status === 'failed' ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200' : 'bg-slate-100 dark:bg-slate-800'
         }`}>
           {details ? task.summary : plainSummary(task)}
         </p>
       )}
-      {!active && task.changes > 0 && (
-        <Button
-          className="mt-3"
-          disabled={undoing}
-          onClick={async () => {
-            setUndoing(true);
-            await run(send('POST', `/tasks/${task.id}/undo`).then((answer) => setUndone((answer as { result: string }).result)));
-            setUndoing(false);
-          }}
-        >
-          <Undo2 className="h-4 w-4" /> Undo changes
-        </Button>
-      )}
-      {undone && <p role="status" className="mt-3 text-sm text-slate-600 dark:text-slate-300 break-words">{undone}</p>}
-      {task.steps.length > 0 && (
-        <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-          <button type="button" aria-expanded={details} onClick={() => setDetails((d) => !d)} className="inline-flex items-center gap-1 py-1 font-medium hover:underline">
-            <ChevronDown className={`h-4 w-4 transition-transform ${details ? 'rotate-180' : ''}`} /> {details ? 'Fewer details' : 'Details'}
-          </button>
-          {details && <span className="truncate tabular-nums">{MODE_LABELS[task.mode]} · {task.tokens.toLocaleString()} tokens{task.window && ` · ${task.window}`}</span>}
+      {!active && (task.changes > 0 || missed) && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {missed && onAgain && <Button variant={task.status === 'failed' ? 'primary' : 'outline'} onClick={onAgain}><RotateCcw className="h-4 w-4" /> Try again</Button>}
+          {missed && <Button onClick={onChange}><Pencil className="h-4 w-4" /> Say it differently</Button>}
+          {task.changes > 0 && (
+            <Button
+              disabled={undoing}
+              onClick={async () => {
+                setUndoing(true);
+                await run(send('POST', `/tasks/${task.id}/undo`).then((answer) => setUndone((answer as { result: string }).result)));
+                setUndoing(false);
+              }}
+            >
+              <Undo2 className="h-4 w-4" /> Undo changes
+            </Button>
+          )}
         </div>
       )}
-    </Card>
+      {undone && <p role="status" className="mt-3 text-sm text-slate-600 dark:text-slate-300 break-words">{undone}</p>}
+      {(task.steps.length > 0 || task.status === 'completed') && (
+        <div className="mt-2 flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
+          {task.steps.length > 0 && <button type="button" aria-expanded={details} onClick={() => setDetails((d) => !d)} className="inline-flex shrink-0 items-center gap-1 py-1 font-medium hover:underline">
+            <ChevronDown className={`h-4 w-4 transition-transform ${details ? 'rotate-180' : ''}`} /> {details ? 'Fewer details' : 'Details'}
+          </button>}
+          {task.status === 'completed' && !details && <button type="button" onClick={onChange} className="ml-auto inline-flex items-center gap-1 py-1 font-medium hover:underline"><RotateCcw className="h-3.5 w-3.5" /> Use again</button>}
+          {details && <span className="ml-auto truncate tabular-nums">{MODE_LABELS[task.mode]} · {task.tokens.toLocaleString()} tokens{task.window && ` · ${task.window}`}</span>}
+        </div>
+      )}
+    </section>
   );
 }
 
