@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import secrets
+import signal
 import shutil
 import socket
 import subprocess
@@ -18,6 +19,16 @@ from . import voice
 
 if len(sys.argv) == 3 and sys.argv[1] == "--voice":  # the voice program needs nothing of the rest, so it starts faster and stays small
     voice.serve(Path(sys.argv[2]))
+    sys.exit()
+if sys.argv[1:] == ["--overlay"]:  # the cursors on a Mac, see overlay_mac.py
+    from .overlay_mac import serve
+
+    serve()
+    sys.exit()
+if sys.argv[1:] == ["--keys"]:  # holds the user's keys for a moment on a Mac, see desktop/mac_keys.py
+    from .desktop.mac_keys import serve
+
+    serve()
     sys.exit()
 
 from aiohttp import web
@@ -78,7 +89,14 @@ def listen_for_stop_key_x11(stop) -> None:
 
 
 def open_window(url: str) -> None:
-    """Show the UI as an app window. Every Windows 10/11 PC has Edge; on Linux any browser of the Chrome family can do it."""
+    """Show the UI as an app window. Every Windows 10/11 PC has Edge; elsewhere any browser of the Chrome family can do it."""
+    if sys.platform == "darwin":
+        for name in ("Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium", "Vivaldi"):
+            if (path := Path(f"/Applications/{name}.app/Contents/MacOS/{name}")).exists():
+                subprocess.Popen([str(path), f"--app={url}", "--window-size=1320,900", "--no-first-run"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                return
+        webbrowser.open(url)
+        return
     for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "microsoft-edge") if sys.platform != "win32" else ():
         if path := shutil.which(name):
             subprocess.Popen([path, f"--app={url}", "--window-size=1320,900", "--no-first-run"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -121,6 +139,10 @@ def main() -> None:
                 os.environ.pop("LD_LIBRARY_PATH", None)
                 if before:
                     os.environ["LD_LIBRARY_PATH"] = before
+        if sys.platform == "darwin":
+            from .desktop.mac_keys import keys
+
+            keys.start()  # it keeps the normal priority
         os.nice(5)
     # A fresh secret on every start. PANECHORUS_TOKEN exists for development and tests.
     token = os.environ.pop("PANECHORUS_TOKEN", "") or secrets.token_urlsafe(32)
@@ -135,7 +157,8 @@ def main() -> None:
     except OSError:
         sys.exit(f"Port {options.port} is in use. Is PaneChorus already running? Try --port {options.port + 1}.")
 
-    engine = Engine(Store(), get_desktop(), create_overlay())
+    overlay = create_overlay()
+    engine = Engine(Store(), get_desktop(), overlay)
     ports = {options.port} | ({5173} if options.dev else set())
     bridge_token = secrets.token_urlsafe(32)
     app = create_app(engine, token, ports, ui_folder(), bridge_token)
@@ -151,6 +174,10 @@ def main() -> None:
 
         loop = asyncio.get_running_loop()
         listen = listen_for_stop_key if sys.platform == "win32" else listen_for_stop_key_x11 if has_x11() else None
+        if sys.platform == "darwin":
+            overlay.on_stop = lambda: loop.call_soon_threadsafe(engine.stop_all)
+            overlay.on_open = lambda: open_window(url)
+            overlay.on_quit = lambda: os.kill(os.getpid(), signal.SIGTERM)  # the server then ends as with Ctrl+C
         if listen:
             threading.Thread(target=listen, args=(lambda: loop.call_soon_threadsafe(engine.stop_all),), daemon=True).start()
         if options.no_window:
@@ -158,7 +185,7 @@ def main() -> None:
             if options.dev:
                 print(f"Dev UI: http://127.0.0.1:5173/#token={token}", flush=True)
         else:
-            print("PaneChorus is running. Keep this window open; close it to quit.", flush=True)
+            print("PaneChorus is running. " + ("Quit it with its icon at the top of the screen." if sys.platform == "darwin" else "Keep this window open; close it to quit."), flush=True)
             loop.call_later(0.5, open_window, url)
 
     async def gone(_app):

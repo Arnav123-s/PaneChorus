@@ -1,5 +1,6 @@
 """Agents in a real browser window on Windows: a small website and Edge or Chrome."""
 
+import ctypes
 import subprocess
 import sys
 import threading
@@ -11,13 +12,12 @@ import pytest
 if sys.platform != "win32":
     pytest.skip("needs a real Windows desktop", allow_module_level=True)
 
-import uiautomation as auto
-
 from shop import Shop
+from test_windows import USERS_WINDOW
 
 from panechorus.desktop import DesktopError, NeedsInput
 from panechorus.desktop import windows as windows_module
-from panechorus.desktop.windows import WindowsDesktop
+from panechorus.desktop.windows import WindowsDesktop, auto
 
 
 @pytest.fixture
@@ -184,3 +184,96 @@ def test_only_plain_addresses_open(desktop):
     for address in ("javascript:alert(1)", "file:///C:/Windows/system32/calc.exe", "https://a.example/\nx", 'https://a.example/"x', "https://user:word@a.example/"):
         with pytest.raises(DesktopError, match="plain"):
             desktop.open_url(address)
+
+
+def test_two_agents_use_one_browser_while_the_user_types(desktop, shop, tmp_path):
+    """One scrolls and one follows links, in two windows of the same browser. Either can have the focus for a moment just when the other one begins."""
+    user32, saved = ctypes.windll.user32, tmp_path / "typed.txt"
+    windows = [desktop.open_url(f"{shop}/search?q=kite&sort=size") for _ in "ab"]
+    mine = subprocess.Popen([sys.executable, "-c", USERS_WINDOW, str(saved)])
+    typed, trouble, done, begun = [], [], threading.Event(), time.monotonic()
+    fronts, steps = Fronts(), []
+
+    def work(owner, window, steps_of):
+        try:
+            while not done.is_set():
+                for name, step in steps_of:
+                    fronts.step = f"{owner}: {name}"
+                    steps.append((round(time.monotonic() - begun, 2), owner, name))
+                    step(owner, window)
+        except Exception as exc:
+            trouble.append(f"{owner}: {exc!r}")
+
+    def follow(owner, window):
+        links = [e.index for e in desktop.snapshot(window.handle, owner).elements if e.type == "Hyperlink"]
+        if links:
+            desktop.click(owner, links[0], False, 28)
+
+    agents = [
+        threading.Thread(target=work, args=("scrolls", windows[0], [(way, lambda o, w, way=way: desktop.scroll(w.handle, way)) for way in ("down", "down", "top")])),
+        threading.Thread(target=work, args=("reads", windows[1], [("link", follow), ("back", lambda o, w: desktop.press_keys(w.handle, "alt+left"))])),
+    ]
+    try:
+        until = time.monotonic() + 15
+        while windows_module._title(windows_module._front()) != "My own work" and time.monotonic() < until:
+            time.sleep(0.05)
+        time.sleep(0.5)
+        users, stolen = windows_module._front(), []
+        assert windows_module._title(users) == "My own work"
+        for agent in agents:
+            agent.start()
+        until = time.monotonic() + 15
+        while time.monotonic() < until:
+            letter = "the user types "[len(typed) % 15]
+            if windows_module._front() != users:
+                stolen.append((round(time.monotonic() - begun, 2), windows_module._title(windows_module._front())[:30]))
+            key = 0x20 if letter == " " else ord(letter.upper())
+            user32.keybd_event(key, 0, 0, 0)
+            user32.keybd_event(key, 0, 2, 0)
+            typed.append(letter)
+            time.sleep(0.03)
+        done.set()
+        for agent in agents:
+            agent.join()
+        time.sleep(0.5)
+        detail = f"In front instead {len(stolen)} times: {stolen[:4]} ... {stolen[-2:]}\nSteps: {[s for s in steps if stolen and abs(s[0] - stolen[0][0]) < 3]}\n{len(steps)} steps in all"
+        assert not trouble, trouble
+        assert windows_module._front() == users, detail
+        until = time.monotonic() + 20  # a busy computer shows them later
+        while len(saved.read_text()) < len(typed) and time.monotonic() < until:
+            time.sleep(0.2)
+        assert not stolen and len(saved.read_text()) == len(typed), f"{len(saved.read_text())} of {len(typed)} letters arrived. {detail}"
+    finally:
+        done.set()
+        fronts.on = False
+        mine.kill()
+
+
+def test_an_agent_that_begins_while_another_one_has_the_keyboard_gives_it_back_to_the_user(desktop, shop, tmp_path, monkeypatch):
+    a, b = (desktop.open_url(shop).handle for _ in "ab")
+    mine = subprocess.Popen([sys.executable, "-c", USERS_WINDOW, str(tmp_path / "typed.txt")])
+    keeps, real = windows_module._user_keeps_focus, windows_module._front
+    try:
+        until = time.monotonic() + 15
+        while windows_module._title(real()) != "My own work" and time.monotonic() < until:
+            time.sleep(0.05)
+        time.sleep(0.5)
+        users, me = real(), threading.get_ident()
+        assert windows_module._title(users) == "My own work"
+        with keeps(lambda front: front == a):
+            monkeypatch.setattr(windows_module, "_front", lambda: a if threading.get_ident() == me else real())  # for these few milliseconds
+            second = keeps(lambda front: front == b)
+            second.__enter__()
+            monkeypatch.setattr(windows_module, "_front", real)
+        fronts = []
+        try:
+            for _ in range(3):
+                auto.ControlFromHandle(b).SetFocus()  # brings that window to the front
+                time.sleep(0.3)
+                fronts.append(windows_module._title(real()))
+        finally:
+            second.__exit__(None, None, None)
+        assert fronts == ["My own work"] * 3
+        assert real() == users
+    finally:
+        mine.kill()

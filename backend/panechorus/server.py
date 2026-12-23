@@ -574,7 +574,7 @@ async def save_key(request):
     try:
         secrets_store.set_key(request.match_info["id"], str(data.get("key", "")).strip())
     except Exception as exc:
-        raise EngineError("This computer has no place to save keys (Windows Credential Manager or a Linux keyring). Use an environment variable instead.") from exc
+        raise EngineError("This computer has no place to save keys (Windows Credential Manager, the keychain of a Mac or a Linux keyring). Use an environment variable instead.") from exc
     await engine.check_agent(request.match_info["id"])
     return web.json_response({"status": engine.store.agent(request.match_info["id"])["lastStatus"]})
 

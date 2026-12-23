@@ -42,6 +42,29 @@ def test_it_runs_there_with_the_word_types_and_then_thinks():
     assert cursor.frame(70.5)[0] == "cheer" and not cursor.gone(70.5) and cursor.gone(72.0)
 
 
+def test_it_goes_along_when_its_window_is_moved():
+    cursor, window = Cursor("A", "#112233", "pet", "cat", 1, (300, 200), 0.0), [100, 100, 700, 500]
+    sees = lambda point: window[0] <= point[0] < window[2] and window[1] <= point[1] < window[3]  # noqa: E731
+    assert cursor.stay_with(tuple(window), sees, 0.0) and cursor.glide.at(0.0) == (300, 200)
+    window[:] = [900, 150, 1500, 550]
+    assert cursor.stay_with(tuple(window), sees, 1.0) and cursor.glide.at(1.0) == (1100, 250)
+    cursor.go((300, 200), "ask", "", 2.0)  # the agent only does something else now, and does not know that somebody moved the window
+    assert cursor.stay_with(tuple(window), sees, 2.0) and cursor.glide.at(2.0) == (1100, 250)
+    assert not cursor.stay_with(None, lambda point: False, 3.0)  # minimized
+    window[:] = [910, 150, 1510, 550]
+    assert cursor.stay_with(tuple(window), sees, 4.0) and cursor.glide.at(4.0) == (1110, 250)
+    cursor.go((1000, 400), "click", "", 5.0)
+    assert cursor.stay_with(tuple(window), sees, 9.0) and cursor.glide.at(9.0) == (1000, 400)
+
+
+def test_it_finds_its_window_that_was_moved_before_it_was_there():
+    cursor, window = Cursor("A", "#112233", "pet", "cat", 1, (200, 200), 0.0), (1100, 30, 1900, 500)
+    sees = lambda point: 1100 <= point[0] < 1900 and 30 <= point[1] < 500  # noqa: E731
+    assert cursor.stay_with(window, sees, 0.0) and sees(cursor.glide.at(0.0))
+    hidden = Cursor("A", "#112233", "pet", "cat", 1, (1200, 200), 0.0)
+    assert not hidden.stay_with(window, lambda point: False, 0.0) and hidden.glide.goal == (1200, 200)  # another window covers that place
+
+
 def test_it_is_calm_while_nothing_happens():
     cursor = Cursor("A", "#112233", "pet", "cat", 1, (0, 0), 0.0)
     pictures = [cursor.frame(i / 100) for i in range(1000)]

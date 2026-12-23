@@ -33,6 +33,10 @@ def pages(url: str) -> tuple[str, list[Item]]:
     if at.path == "/help":
         questions = [("Text", f"Question {n}: how do I wash part {n} of a kite? With water.", "", "") for n in range(1, 26)]
         return "Help - Little Shop", [*top, *questions, ("Text", "Returns", "", ""), ("Text", "You can send everything back within 45 days.", "", ""), *[("Text", f"Note {n}", "", "") for n in range(12)]]
+    if at.path == "/questions":
+        asked = [("How do I wash a kite?", "With cold water."), ("Which wind is good?", "A light breeze."), ("How long is the line?", "30 metres."), ("Do you repair kites?", "Yes, most tears."),
+                 ("Can I pick up my kite?", "Yes, from Monday to Friday."), ("Can I send something back?", "Yes, within 45 days."), ("Where are you?", "In the old mill."), ("Do you have gift cards?", "Yes, from 10 euros.")]
+        return "Questions - Little Shop", [*top, *[("Text", line, "", "") for both in asked for line in both]]
     return "Little Shop", [*top, ("Edit", "Search the shop", "", ""), ("Text", "Welcome to the shop for everything that flies.", "", "")]
 
 
@@ -41,6 +45,7 @@ class Web(FakeDesktop):
         super().__init__()
         self.at: dict[int, list] = {}  # window: addresses it was at, and the first line that shows
         self.sent: list[dict] = []
+        self.title_last = False
 
     def _go(self, handle: int, url: str) -> None:
         title, items = pages(url)
@@ -67,6 +72,8 @@ class Web(FakeDesktop):
             size = 24 if e.name.startswith("Kite ") else 16
             top = 90 if menu else 90 + n * LINE
             elements.append(Element(e.index, e.type, e.name, e.value, True, (left + 80 * n if menu else left, top, left + 80 * n + 70 if menu else 500, top + size)))
+        if self.title_last:  # a Mac tells the title of the page after everything on it
+            elements.append(Element(len(elements) + 1, "Text", found.window.title, "", True, (left, 90, 560, 90 + SHOWN * LINE)))
         first = self.at[handle][1]
         return Snapshot(found.window, elements, False, first > 0, first + SHOWN < len(self.open[handle]["page"]))
 

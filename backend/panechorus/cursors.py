@@ -10,7 +10,7 @@ import functools
 import math
 import random
 import time
-from typing import Any
+from typing import Any, Callable
 
 from PIL import Image, ImageColor, ImageDraw, ImageOps
 
@@ -31,6 +31,12 @@ def takes(distance: float) -> float:
     return 0.0 if distance < 3 else min(0.2 + 0.1 * math.log2(1 + distance / 50), 0.7)
 
 
+def near_start(rect: tuple[int, int, int, int]) -> tuple[int, int]:
+    """Where to point in this. In large areas such as a document near the top left, where text starts."""
+    left, top, right, bottom = rect
+    return min((left + right) // 2, left + 160), min((top + bottom) // 2, top + 70)
+
+
 class Glide:
     """One move of the pointer: it starts and ends slowly, bends a little, and on a long way goes slightly too far and back."""
 
@@ -43,6 +49,9 @@ class Glide:
 
     def moves(self, now: float) -> bool:
         return now - self.began < self.takes
+
+    def shift(self, x: float, y: float) -> None:
+        self.start, self.goal = (self.start[0] + x, self.start[1] + y), (self.goal[0] + x, self.goal[1] + y)
 
     def at(self, now: float) -> tuple[float, float]:
         if not self.moves(now):
@@ -64,14 +73,31 @@ class Cursor:
         self.glide = Glide(goal, goal, now)
         self.doing, self.since, self.word = "think", now, ""
         self.leaves: float | None = None
+        self._asked = goal
+        self._window: tuple[int, int, int, int] | None = None  # where the window was that it is in
 
     def go(self, goal: tuple[int, int], doing: str, word: str, now: float) -> None:
-        if goal != self.glide.goal:
-            self.glide = Glide(self.glide.at(now), goal, now)
+        if goal != self._asked:  # else it stays with its window, which may have moved since
+            self.glide, self._asked, self._window = Glide(self.glide.at(now), goal, now), goal, None
         # A click or some typing starts when the pointer is there.
         if doing != self.doing or doing in LASTS:
             self.doing, self.since = doing, max(now, self.glide.began + self.glide.takes)
         self.word, self.leaves = word, None
+
+    def stay_with(self, window: tuple[int, int, int, int] | None, can_be_seen: Callable[[tuple[float, float]], bool], now: float) -> bool:
+        """Go along when somebody moves its window, which is there now, or nowhere while it is minimized. Returns whether the pointer can be seen."""
+        before, self._window = self._window, window or self._window
+        if window and before and window[:2] != before[:2]:
+            self.glide.shift(window[0] - before[0], window[1] - before[1])
+        x, y = self.glide.goal
+        if can_be_seen((x, y)):
+            return True
+        if not window or window[0] <= x < window[2] and window[1] <= y < window[3]:
+            return False  # behind another window
+        # The window was moved or made smaller before the pointer was there.
+        goal = near_start(window)
+        self.glide = Glide(goal, goal, now)
+        return can_be_seen(goal)
 
     def leave(self, now: float) -> None:
         """The task is done: a moment of joy, then it goes."""
@@ -208,7 +234,9 @@ def _ring(figure: Image.Image, radius: int, color: tuple[int, int, int]) -> None
 
 
 class Pointers:
-    """The part of an overlay that the engine talks to about pointers. Both overlays use it."""
+    """The part of an overlay that the engine talks to about pointers. All overlays use it."""
+
+    fine = 1  # pixels for one unit of ``area``, for screens that have more of them
 
     def __init__(self) -> None:
         self._goals: dict[str, tuple[tuple[int, int], float]] = {}
@@ -223,8 +251,7 @@ class Pointers:
         ``window``: only draw while that window can be seen there, so agents behind the user's windows stay out of the way.
         """
         left, top, right, bottom = rect
-        # Large areas such as a document: point near the top left, where text starts.
-        goal = (min((left + right) // 2, left + 160), min((top + bottom) // 2, top + 70))
+        goal = near_start(rect)
         now = time.monotonic()
         before, there = self._goals.get(agent_id, (goal, now))
         if goal != before:
@@ -239,11 +266,12 @@ class Pointers:
             return None
         left, _, right, bottom, scale = self.area
         place = self._menus.setdefault(agent_id, next(n for n in range(99) if n not in self._menus.values()))
-        image, *spots = card.menu(by, color, apps, typed, pressed, scale)
-        wide = image.width + round(12 * scale)
-        x, y = left + round(12 * scale) + place % max((right - left) // wide, 1) * wide, bottom - image.height - round(12 * scale)
-        self._queue.put(("menu", agent_id, image, x, y))
-        field, first = ((x + spot[0], y + spot[1], x + spot[2], y + spot[3]) for spot in spots)
+        fine = self.fine
+        image, *spots = card.menu(by, color, apps, typed, pressed, scale * fine)
+        wide = image.width // fine + round(12 * scale)
+        x, y = left + round(12 * scale) + place % max((right - left) // wide, 1) * wide, bottom - image.height // fine - round(12 * scale)
+        self._queue.put(("menu", agent_id, image, x, y, *([fine] if fine > 1 else [])))
+        field, first = ((x + spot[0] // fine, y + spot[1] // fine, x + spot[2] // fine, y + spot[3] // fine) for spot in spots)
         return field, first
 
     def close_menu(self, agent_id: str) -> None:

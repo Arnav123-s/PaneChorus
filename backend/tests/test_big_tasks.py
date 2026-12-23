@@ -182,6 +182,14 @@ async def test_a_short_text_cannot_take_minutes(engine, until):
     assert limits == [350, 350, 1500, 1500]
 
 
+async def test_a_text_that_stops_before_it_begins_is_asked_for_again(engine, desktop, until):
+    """Seen with qwen2.5:1.5b: four characters as a to-do list."""
+    app = engine(agent_ollama=[{"text": "1. "}, {"text": "- a\n-"}, {"text": "Water the plants\nCall Mum"}])
+    task = app.start_task("agent-ollama", "Open the text editor and write a short to-do list for today")
+    await until(over(task))
+    assert task.status == "completed" and desktop.open[100]["elements"][0][2] == "Water the plants\nCall Mum"
+
+
 async def test_a_text_without_an_app_goes_into_an_editor(engine, desktop, until):
     engine = engine(agent_ollama=[{"text": "Together we stand."}])
     task = engine.start_task("agent-ollama", "Write a two-line poem about teamwork.")

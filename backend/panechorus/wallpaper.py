@@ -58,6 +58,11 @@ def current() -> str:
             path = ctypes.create_unicode_buffer(1024)
             ctypes.windll.user32.SystemParametersInfoW(0x0073, 1024, path, 0)
             return path.value
+        if sys.platform == "darwin":
+            import AppKit
+
+            picture = AppKit.NSWorkspace.sharedWorkspace().desktopImageURLForScreen_(AppKit.NSScreen.mainScreen())
+            return str(picture.path()) if picture else ""
         if setting := _setting():
             value = _run("gsettings", "get", setting[1], setting[2][0]).strip("'")
             return unquote(urlsplit(value).path) if value.startswith("file:") else value
@@ -80,6 +85,14 @@ def change(picture: Path) -> None:
 
             if not ctypes.windll.user32.SystemParametersInfoW(0x0014, 0, str(picture), 3):  # keep it, and tell all windows
                 raise WallpaperError("Windows did not change the wallpaper. Your organization may not allow it.")
+        elif sys.platform == "darwin":
+            import AppKit
+
+            workspace, place = AppKit.NSWorkspace.sharedWorkspace(), AppKit.NSURL.fileURLWithPath_(str(picture))
+            for screen in AppKit.NSScreen.screens():
+                done, error = workspace.setDesktopImageURL_forScreen_options_error_(place, screen, {}, None)
+                if not done:
+                    raise WallpaperError(f"The wallpaper could not be changed: {error.localizedDescription() if error else 'the Mac did not allow it'}")
         elif setting := _setting():
             for key in setting[2]:
                 try:

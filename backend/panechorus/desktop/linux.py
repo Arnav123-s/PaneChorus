@@ -15,7 +15,6 @@ import queue
 import re
 import select
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -29,8 +28,9 @@ from jeepney.io.blocking import open_dbus_connection
 
 from ..overlay import has_x11
 from ..safety import TERMINALS
-from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard
+from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard, whereabouts
 from .pages import on_lines
+from .posix import Commands, _clean_env, _normal
 from .rooms import Rooms
 
 A11Y = "org.a11y.atspi."
@@ -556,6 +556,7 @@ class _FocusGuard:
         self._done = threading.Event()
         self._ready = threading.Event()
         self._appearing_until = 0.0  # a window of the agent has just come up
+        self._holding_until = self._held_at = 0.0
         self._thread = threading.Thread(target=self._watch, name="focus guard", daemon=True)
         if _starts:
             _starts.put(self._thread)
@@ -573,8 +574,9 @@ class _FocusGuard:
         x11 = screen.X
         active, user_time, cardinal = (screen.display.intern_atom(n) for n in ("_NET_ACTIVE_WINDOW", "_NET_WM_USER_TIME", "CARDINAL"))
         screen.root.change_attributes(event_mask=x11.SubstructureNotifyMask | x11.PropertyChangeMask)
-        self._users_focus = screen.display.get_input_focus().focus
-        if not isinstance(self._users_focus, int):
+        # None: another agent's window has the keyboard just now, so it is not known yet where in the user's window it was.
+        self._users_focus = screen.display.get_input_focus().focus if screen.front() == self._previous else None
+        if self._users_focus is not None and not isinstance(self._users_focus, int):
             self._users_focus.change_attributes(event_mask=x11.FocusChangeMask)  # the quickest sign
         self._user_time, self._cardinal = user_time, cardinal
         # KWin does not notice a focus that did not come from KWin, and then goes on naming the wrong window as the active one.
@@ -593,7 +595,7 @@ class _FocusGuard:
         self._ready.set()
         try:
             while not self._done.is_set():
-                appearing = time.monotonic() < self._appearing_until
+                appearing = time.monotonic() < self._appearing_until or self._holding_until
                 select.select([screen.display], [], [], 0.004 if appearing else 0.02)
                 while screen.display.pending_events():
                     event = screen.display.next_event()
@@ -614,6 +616,7 @@ class _FocusGuard:
                         self._leaving_until = time.monotonic() + 1.5  # the user opened something, so do not hold on to the old window
                     elif event.type == x11.MapNotify and event.window.id in said:
                         self._appearing_until = time.monotonic() + 1
+                        self._holding_until = self._holding_until and min(self._held_at + 0.3, time.monotonic() + 0.1)
                         restore[event.window.id] = time.monotonic() + 0.3
                     elif event.type == x11.FocusOut or (event.type == x11.PropertyNotify and event.atom == active):
                         self._give_back()
@@ -622,6 +625,7 @@ class _FocusGuard:
                         self._restore(handle, said.pop(handle))
                         del restore[handle]
                 self._give_back()
+                self._let_go()
         finally:
             for handle, before in said.items():
                 self._restore(handle, before)
@@ -629,6 +633,25 @@ class _FocusGuard:
                 screen.window(handle).delete_property(user_time)
             screen.display.sync()
             screen.display.close()
+
+    def _hold_the_keys(self, handle: int) -> None:
+        """Right before its window shows, an app often asks for the keyboard itself, which is too quick to be taken back.
+
+        So the keys wait in the X server for a moment, at most 0.3 s, and then all go to the window of the user. If this program ends, they go on at once.
+        """
+        if self._holding_until or handle == self._returning or self._screen.front() != self._previous:
+            return
+        x11, self._held_at = self._screen.X, time.monotonic()
+        # The keys are frozen, and the mouse goes on.
+        if self._screen.root.grab_keyboard(True, x11.GrabModeAsync, x11.GrabModeSync, x11.CurrentTime) == x11.GrabSuccess:
+            self._holding_until = self._held_at + 0.15
+
+    def _let_go(self) -> None:
+        clock = time.monotonic()
+        if self._holding_until and (clock > self._held_at + 0.3 or (clock > self._holding_until and self._screen.display.get_input_focus().focus == self._users_focus)):
+            self._holding_until = 0.0
+            self._screen.display.ungrab_keyboard(self._screen.X.CurrentTime)
+            self._screen.display.flush()
 
     def _give_time(self, handle: int) -> None:
         """Window managers compare the two windows, and without a time of its own the user's window would lose."""
@@ -640,7 +663,7 @@ class _FocusGuard:
     def _follow(self, now: int, focus: Any) -> None:
         """The user went to another window of theirs."""
         if now != self._previous:
-            self._previous = now
+            self._previous = whereabouts.users = now
             self._give_time(now)
         self._users_focus = focus
         if focus is not None:
@@ -648,6 +671,8 @@ class _FocusGuard:
 
     def _is_the_agents(self, handle: int) -> bool:
         """The user can open something as well just now, and that must not lose the keyboard."""
+        if handle != self._previous and whereabouts.is_agents(handle, self._screen):
+            return True
         if not self._is_agents(handle) or not self._by_app:
             return self._is_agents(handle)
         if handle not in self._from_app:
@@ -694,7 +719,10 @@ class _FocusGuard:
         """Applications can say it again before the window shows, so this runs on every change."""
         screen, window = self._screen, self._screen.window(handle)
         hints, protocols = screen._get(window, "WM_HINTS"), screen._get(window, "WM_PROTOCOLS")
-        if elsewhere := screen._get(window, "_NET_WM_USER_TIME_WINDOW"):
+        elsewhere = screen._get(window, "_NET_WM_USER_TIME_WINDOW")
+        if elsewhere or (hints and len(hints) > 1 and hints[0] & 1 and hints[1]):  # GTK makes such a window for its user time a few milliseconds before it shows
+            self._hold_the_keys(handle)
+        if elsewhere:
             # GTK keeps the user time in a window of its own and writes it again and again, so that must not count for now.
             said[self._elsewhere] = (self._window_type, list(elsewhere))
             window.delete_property(self._elsewhere)
@@ -717,12 +745,13 @@ class _FocusGuard:
         self._screen.display.sync()
 
 
-class LinuxDesktop:
+class LinuxDesktop(Commands):
     available = True
     aliases = APP_ALIASES
     system = "linux"
 
     def __init__(self) -> None:
+        super().__init__()
         self._thread = threading.local()
         sys.setswitchinterval(0.001)  # so that the focus guard gets its turn quickly while other threads read windows
         self._x11 = has_x11()
@@ -730,7 +759,6 @@ class LinuxDesktop:
         self._numbers: dict[Ref, int] = {}  # on Wayland windows have no number, so they get one
         self._known: dict[int, Ref] = {}
         self._controls: dict[str, tuple[int, dict[int, tuple[Ref, int, set[int]]]]] = {}
-        self._commands: dict[subprocess.Popen, str] = {}
         self._bus.call(ROOT, A11Y + "Accessible", "GetRole")  # fails here if there is no accessibility service
         self.note = "" if self._x11 else (
             "This is a Wayland session: agents read, click and write, but cannot show their cursors, press keys or borrow your mouse. "
@@ -1284,15 +1312,22 @@ class LinuxDesktop:
                           agents: frozenset[int] = frozenset(), returning: int = 0, by_app: bool = False) -> Iterator[None]:
         """While an agent works, hand focus straight back whenever one of its windows takes it."""
         previous = self._screen.front() if self._x11 else 0
-        if not previous or is_agents(previous):
+        me = object()
+
+        def works_in(handle: int, screen: _Screen) -> bool:
+            return is_agents(handle) and (not by_app or not (pid := screen.made_by(handle)) or is_agents_app(pid))
+
+        users = whereabouts.begin(me, previous, works_in, self._screen) if previous else None
+        if not users:
             yield  # the user is not in a window of their own
             return
-        guard = _FocusGuard(previous, is_agents, is_agents_app, agents, returning, by_app)
+        guard = _FocusGuard(users, is_agents, is_agents_app, agents, returning, by_app)
         try:
             yield
             time.sleep(linger)  # dialogs can open a moment later
         finally:
             guard.close()
+            whereabouts.end(me)
 
     # -- acting -----------------------------------------------------------
     def click(self, owner: str, index: int, real_mouse: bool, override_px: int, borrow: bool = False) -> str:
@@ -1397,14 +1432,20 @@ class LinuxDesktop:
 
     def _type_there(self, handle: int, ref: Ref, wanted: str) -> bool:
         """Into a field of a web page, with keys that only this window gets."""
-        with self._told_it_has_focus(handle):
-            self._bus.call(ref, A11Y + "Component", "GrabFocus")
-            time.sleep(0.1)
-            if FOCUSED not in self._bus.states(ref):
-                return False
-            self._screen.keys(["Control_L", "a"], handle)
-            self._screen.type(wanted, handle) if wanted else self._screen.keys(["Delete"], handle)
-            return self._holds(ref, wanted)
+        for _ in range(3):  # a busy browser can hear late that it is not the active window, and drops the keys then
+            with self._told_it_has_focus(handle):
+                self._bus.call(ref, A11Y + "Component", "GrabFocus")
+                deadline = time.monotonic() + 1
+                time.sleep(0.1)
+                while FOCUSED not in self._bus.states(ref) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                if FOCUSED not in self._bus.states(ref):
+                    continue
+                self._screen.keys(["Control_L", "a"], handle)
+                self._screen.type(wanted, handle) if wanted else self._screen.keys(["Delete"], handle)
+                if self._holds(ref, wanted):
+                    return True
+        return False
 
     def _holds(self, ref: Ref, wanted: str) -> bool:
         for _ in range(10):
@@ -1463,35 +1504,6 @@ class LinuxDesktop:
             time.sleep(0.15)
         raise DesktopError("The desktop did not allow that window to come to the front.")
 
-    # -- commands ---------------------------------------------------------
-    def run_command(self, command: str, owner: str) -> str:
-        process = subprocess.Popen(["bash", "-c", command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   cwd=str(Path.home()), env=_clean_env(), start_new_session=True)
-        self._commands[process] = owner
-        try:
-            out, _ = process.communicate(timeout=60)
-        except subprocess.TimeoutExpired as exc:
-            self._kill_tree(process)
-            raise DesktopError("The command was stopped after 60 seconds.") from exc
-        finally:
-            self._commands.pop(process, None)
-        text = out.decode("utf-8", "replace").strip()
-        if process.returncode:
-            raise DesktopError(f"The command failed (exit code {process.returncode}): {text[-1500:]}")
-        return text[:4000] or "(the command finished with no output)"
-
-    @staticmethod
-    def _kill_tree(process: subprocess.Popen) -> None:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)  # it is the leader of its own group
-        except ProcessLookupError:
-            pass
-
-    def kill_commands(self, owner: str | None = None) -> None:
-        for process, started_by in list(self._commands.items()):
-            if owner is None or started_by == owner:
-                self._kill_tree(process)
-
     # -- pictures ---------------------------------------------------------
     def screenshot(self, handle: int | None = None, max_width: int = 1280) -> bytes:
         if not self._x11:
@@ -1515,11 +1527,3 @@ class LinuxDesktop:
         buffer = io.BytesIO()
         image.save(buffer, "JPEG", quality=72)
         return buffer.getvalue()
-
-
-def _clean_env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if not k.startswith("PANECHORUS_")}
-
-
-def _normal(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")

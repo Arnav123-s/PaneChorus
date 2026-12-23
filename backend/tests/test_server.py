@@ -387,6 +387,7 @@ async def test_the_models_that_a_service_offers_now(client):
 @pytest.mark.skipif(sys.platform == "win32", reason="uses shell scripts")
 async def test_signing_in_opens_the_official_program(monkeypatch, tmp_path, client, until):
     program(tmp_path / "codex", "1.0", f'echo "$@" > "{tmp_path}/args"')
+    monkeypatch.setattr(providers.sys, "platform", "linux")  # a Mac always has its Terminal, see below
     monkeypatch.setenv("PATH", str(tmp_path))  # no terminal app here
     monkeypatch.setenv("HOME", str(tmp_path))
     assert (await client.post("/api/agents/agent-codex/signin", json={}, headers=AUTH)).status == 200
@@ -505,3 +506,37 @@ async def test_an_answer_counts_even_if_the_cli_still_uses_its_folder(monkeypatc
     left = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3)'], stdin=-3, stdout=-3, stderr=-3)"
     agent = use_program(monkeypatch, left + """; print('{"result": "{\\\\"action\\\\": \\\\"wait\\\\"}"}')""")
     assert (await providers._cli(agent, "", "", {})).data == {"action": "wait"}
+
+
+async def test_programs_and_sign_in_on_a_mac(tmp_path, monkeypatch):
+    """An app opened with a double click has a short PATH there, and Terminal only runs what is in a file."""
+    home, brew, started = tmp_path / "my home", tmp_path / "brew", []
+    desktop_copy = home / "Library" / "Application Support" / "Claude" / "claude-code" / "2.1" / "claude"
+    for file in (brew / "gemini", desktop_copy):
+        file.parent.mkdir(parents=True)
+        file.write_text("#!/bin/sh\n")
+        file.chmod(0o755)
+    monkeypatch.setattr(providers.sys, "platform", "darwin")
+    monkeypatch.setattr(providers.Path, "home", lambda: home)
+    monkeypatch.setattr(providers, "_MAC_PROGRAMS", (brew,))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert providers._installed("gemini") == [str(brew / "gemini")] and providers._installed("claude") == [str(desktop_copy)]
+    assert providers._cli_environment()["PATH"].startswith(f"/usr/bin:/bin:{brew}:")
+
+    async def found(program):
+        return str(desktop_copy)
+
+    class Started:
+        def __init__(self, command, **_):
+            started.append(command)
+
+        def wait(self): ...
+
+    monkeypatch.setattr(providers, "find_cli", found)
+    monkeypatch.setattr(providers.subprocess, "Popen", Started)
+    await providers.sign_in({"name": "Claude", "provider": "claude_cli"})
+    *opener, file = started[0]
+    text = providers.Path(file).read_text()
+    providers.Path(file).unlink()
+    assert opener == ["open", "-a", "Terminal"] and file.endswith(".command") and f"exec '{desktop_copy}'" in text and 'rm -f "$0"' in text
+

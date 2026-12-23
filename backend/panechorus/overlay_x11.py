@@ -198,7 +198,7 @@ class X11Overlay(cursors.Pointers):
         for cursor in self._cursors.values():
             its, window = cursor["is"], cursor["window"]
             if look:
-                cursor["seen"] = self._can_be_seen(cursor["behind"], its.glide.goal)
+                cursor["seen"] = self._stays(cursor, now)
             place = its.place(now) if cursor["seen"] else (-9000, -9000)
             if place != cursor["shown"]:
                 window.configure(x=place[0], y=place[1])
@@ -212,6 +212,16 @@ class X11Overlay(cursors.Pointers):
         if look and self._card:
             self._card.configure(stack_mode=self._screen.X.Above)
         self._screen.display.sync()
+
+    def _stays(self, cursor: dict, now: float) -> bool:
+        from .desktop import DesktopError
+
+        window = cursor["behind"]
+        try:
+            box = self._screen.box(window) if window and not self._screen.minimized(window) else None
+        except DesktopError:  # closed
+            box = None
+        return cursor["is"].stay_with(box, lambda point: self._can_be_seen(window, point), now)
 
     def _can_be_seen(self, window: int, point: tuple[int, int]) -> bool:
         from .desktop import DesktopError
@@ -230,7 +240,8 @@ class X11Overlay(cursors.Pointers):
             its = cursors.Cursor(*look, card.scale_for(self._screen.display.screen().height_in_pixels), goal, now)
             cursor = self._cursors[agent_id] = {"is": its, "window": self._window(its.picture(now), -9000, -9000), "shown": None, "frame": None}
         cursor["is"].go(goal, doing, word, now)
-        cursor.update(behind=window, seen=self._can_be_seen(window, goal))
+        cursor["behind"] = window
+        cursor["seen"] = self._stays(cursor, now)
         old = self._outlines.pop(agent_id, None)
         if old:
             old.destroy()

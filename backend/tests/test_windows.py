@@ -19,7 +19,7 @@ from ctypes import wintypes
 from PIL import Image
 
 from fakes import Script, step
-from panechorus.desktop import DesktopError, NeedsInput, PointerOverride
+from panechorus.desktop import DesktopError, NeedsInput, NotAnswering, PointerOverride
 from panechorus.desktop import windows as windows_module
 from panechorus.desktop.windows import WindowsDesktop
 from panechorus.engine import Engine
@@ -92,7 +92,7 @@ def test_background_writing_leaves_the_mouse_alone(desktop, notepad):
 def test_user_can_take_the_mouse_back(desktop, notepad):
     user32 = ctypes.windll.user32
     user32.SetCursorPos(5, 5)
-    pushed = []
+    pushed, over = [], threading.Event()
 
     def push():
         point = wintypes.POINT(5, 5)
@@ -100,16 +100,19 @@ def test_user_can_take_the_mouse_back(desktop, notepad):
         while (point.x, point.y) == (5, 5) and time.monotonic() < deadline:
             time.sleep(0.01)
             user32.GetCursorPos(ctypes.byref(point))
-        time.sleep(0.3)
-        user32.mouse_event(0x0001, 150, 120, 0, 0)
-        pushed.append(True)
+        while not over.wait(0.1) and time.monotonic() < deadline:  # more than once, as a busy PC may be late
+            user32.mouse_event(0x0001, 150, 120, 0, 0)
+            pushed.append(True)
 
     thread = threading.Thread(target=push)
     thread.start()
     index = editor(desktop, notepad).index
-    with pytest.raises(PointerOverride):
-        desktop.click("t", index, True, 28)
-    thread.join()
+    try:
+        with pytest.raises(PointerOverride):
+            desktop.click("t", index, True, 28)
+    finally:
+        over.set()
+        thread.join()
     assert pushed
     assert "real mouse" in desktop.click("t", index, True, 28)  # works again once the mouse is let go
 
@@ -178,6 +181,45 @@ def test_cursor_is_drawn_but_lets_clicks_through(desktop):
         pid = wintypes.DWORD()
         ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(under), ctypes.byref(pid))
         assert pid.value != os.getpid(), "the cursor blocks clicks"
+    finally:
+        overlay.close()
+
+
+def wait_for(condition, seconds=8.0):
+    end = time.monotonic() + seconds
+    while not (found := condition()) and time.monotonic() < end:
+        time.sleep(0.05)
+    return found
+
+
+def pink_at(desktop):
+    """The middle of what is pink on the screen."""
+    picture = Image.open(io.BytesIO(desktop.screenshot(max_width=10_000))).convert("RGB")
+    found = [(n % picture.width, n // picture.width) for n, (r, g, b) in enumerate(zip(*[iter(picture.tobytes())] * 3)) if r > 200 and g < 80 and b > 200]
+    return tuple(sum(p[n] for p in found) / len(found) for n in (0, 1)) if len(found) > 100 else None
+
+
+def move_window(desktop, handle, x, y):
+    ctypes.windll.user32.SetWindowPos(wintypes.HWND(handle), 0, x, y, 0, 0, 0x0015)  # neither its size nor its order
+
+
+def test_a_pointer_goes_along_when_its_window_is_moved(desktop, notepad):
+    """People move windows while an agent thinks, and an app can open somewhere else than it first says."""
+    overlay = Overlay()
+    try:
+        desktop._bring_to_front(notepad.handle)
+        area = editor(desktop, notepad).rect
+        overlay.show("a", "Tester", "#ff00ff", area, window=notepad.handle)
+        assert wait_for(lambda: pink_at(desktop))
+        time.sleep(0.5)
+        before = pink_at(desktop)
+        left, top, *_ = desktop._window(notepad.handle).rect
+        move_window(desktop, notepad.handle, left + 90, top + 60)
+        assert wait_for(lambda: (now := pink_at(desktop)) and abs(now[0] - before[0] - 90) < 25 and abs(now[1] - before[1] - 60) < 25), (before, pink_at(desktop))
+        overlay.hide("a")
+        assert wait_for(lambda: not pink_at(desktop))
+        overlay.show("a", "Tester", "#ff00ff", (area[0] - 5000, area[1], area[0] - 4000, area[3]), window=notepad.handle)  # where it was before
+        assert wait_for(lambda: pink_at(desktop)), "The pointer does not find its window"
     finally:
         overlay.close()
 
@@ -606,6 +648,23 @@ def test_two_agents_take_turns_with_an_app_that_has_one_window(desktop, tmp_path
         if first.window:
             ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(first.window.handle), ctypes.byref(pid))
             subprocess.run(["taskkill", "/F", "/PID", str(pid.value)], capture_output=True, check=False)
+
+
+def test_a_window_that_does_not_answer_is_not_an_empty_one(desktop, notepad, monkeypatch):
+    real, looks = windows_module.auto.ControlFromHandle, []
+
+    class Silent:
+        NativeWindowHandle = 0
+
+        @property
+        def ControlTypeName(self):
+            raise OSError("the server is busy")
+
+    monkeypatch.setattr(windows_module.auto, "ControlFromHandle", lambda handle: looks.append(handle) or (Silent() if len(looks) < 3 else real(handle)))
+    assert any(e.type in ("Edit", "Document") for e in desktop.snapshot(notepad.handle, "t").elements)
+    monkeypatch.setattr(windows_module.auto, "ControlFromHandle", lambda handle: Silent())
+    with pytest.raises(NotAnswering, match="busy"):
+        desktop.snapshot(notepad.handle, "t")
 
 
 def test_two_agents_write_in_the_same_document_together(desktop, notepad, tmp_path):

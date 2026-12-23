@@ -128,8 +128,18 @@ def _subject(question: str) -> list[str]:
 
 
 def talks_about(task: Any, question: str) -> bool:
-    """If the part of the page that shows says something about it. The title and the search field do not count: they repeat what was looked for."""
-    lines = [line.lower() for line in as_text(task).split("\n")[1:] if not _REPEATS.search(line)]
+    """If the part of the page that shows says something about it. The title and the search field do not count: they repeat what was looked for.
+
+    A lowest line does not count either while the page goes on, because what it announces is further down.
+    """
+    seen = [e for e in task.snapshot.elements if e.name.strip()]
+
+    def goes_on(e: Element) -> bool:
+        return not task.snapshot.below or any(o.rect[1] >= e.rect[3] - 2 and o.rect[0] < e.rect[2] and o.rect[2] > e.rect[0] for o in seen)
+
+    lines = [f"{e.name}: {e.value}" if e.value and e.type in _FIELDS else e.name for e in seen if goes_on(e)]
+    lines = [" ".join(line.split())[:300].lower() for line in lines]
+    lines = [line for line in lines if not _REPEATS.search(line)]
     names = re.findall(r"(?<=\s)[A-Z]\w{2,}", _SITE_IN.sub(" ", question)) or re.findall(r"\w{3,}", task.searched)
     if names := [n.lower() for n in names if n.lower() not in _COMMON]:
         return any(all(n in line for n in names) for line in lines)  # not every kite is the Kite Storm

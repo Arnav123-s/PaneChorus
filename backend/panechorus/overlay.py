@@ -63,6 +63,10 @@ def create_overlay():
         from .overlay_x11 import X11Overlay
 
         return X11Overlay()
+    if sys.platform == "darwin":
+        from .overlay_mac import MacOverlay
+
+        return MacOverlay()
     return NullOverlay()
 
 
@@ -246,7 +250,7 @@ class Overlay(cursors.Pointers):
         for cursor in self._cursors.values():
             its = cursor["is"]
             if look:
-                cursor["seen"] = self._can_be_seen(cursor["behind"], its.glide.goal)
+                cursor["seen"] = self._stays(cursor, now)
             place = its.place(now) if cursor["seen"] else (-9000, -9000)
             if place != cursor["shown"]:
                 cursor["window"].geometry("+%d+%d" % place)
@@ -290,6 +294,14 @@ class Overlay(cursors.Pointers):
         # Fast only while something moves.
         self._root.after(15 if self._friend or any(c["is"].moves(now) for c in self._cursors.values()) else 40, self._tick)
 
+    def _stays(self, cursor: dict, now: float) -> bool:
+        import ctypes
+        from ctypes import wintypes
+
+        window, user32, box = cursor["behind"], _user32(), wintypes.RECT()
+        there = window and not user32.IsIconic(wintypes.HWND(window)) and user32.GetWindowRect(wintypes.HWND(window), ctypes.byref(box))
+        return cursor["is"].stay_with((box.left, box.top, box.right, box.bottom) if there else None, lambda point: self._can_be_seen(window, point), now)
+
     @staticmethod
     def _can_be_seen(window: int, point: tuple[int, int]) -> bool:
         if not window:
@@ -311,7 +323,7 @@ class Overlay(cursors.Pointers):
             cursor = self._cursors[agent_id] = self._make_cursor(cursors.Cursor(*look, card.scale_for(self._root.winfo_screenheight()), goal, now))
         cursor["is"].go(goal, doing, word, now)
         cursor["behind"] = window
-        cursor["seen"] = self._can_be_seen(window, goal)
+        cursor["seen"] = self._stays(cursor, now)
         cursor["window"].lift()
 
         old = self._outlines.pop(agent_id, None)

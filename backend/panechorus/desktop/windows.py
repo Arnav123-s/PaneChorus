@@ -16,8 +16,8 @@ import ctypes
 import io
 import os
 import platform
-import re
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -26,12 +26,17 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 import mss
-import uiautomation as auto
+
+# Threads share what the accessibility service gives them. Windows only allows that in this mode, which it also asks programs like this one to use.
+# In the usual one, two agents in one window sometimes got "The parameter is incorrect" until the window closed.
+sys.coinit_flags = 0
+import comtypes.client  # noqa: E402
+import uiautomation as auto  # noqa: E402
 import winreg
 from PIL import Image
 
-from ..safety import BROWSERS, TERMINALS, is_search
-from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard
+from ..safety import BROWSERS, TERMINALS, is_search, is_search_button
+from . import DesktopError, Element, NeedsInput, NotAnswering, PointerOverride, Snapshot, Window, is_web_address, keep_guard, whereabouts
 from .pages import on_lines
 from .rooms import Rooms
 
@@ -81,7 +86,6 @@ NO_WELCOME = ["--no-first-run", "--no-default-browser-check"]  # a browser that 
 MAX_PAGE = 5000  # parts of a web page
 WM_KEYDOWN, WM_KEYUP, WM_CHAR, VK_RETURN = 0x0100, 0x0101, 0x0102, 0x0D
 WM_ACTIVATE, WM_SETFOCUS, WM_KILLFOCUS = 0x0006, 0x0007, 0x0008
-_LOOKS = re.compile(r"^\W*(?:search|find|go|submit|look up)\b(?! (?:back|home|to|up|down|for)\b)", re.I)
 ONE_WINDOW = {"settings"}  # starting these again only brings their window to the front
 STORE_HOST = "applicationframehost.exe"  # Windows draws the frame of every Store app with this process
 APP_ALIASES = {
@@ -237,8 +241,8 @@ def _give_focus_back(previous: int) -> None:
 @contextmanager
 def _user_keeps_focus(is_agents: Callable[[int], bool], linger: float = 0.0) -> Iterator[None]:
     """While an agent works, hand focus straight back whenever one of its windows takes it, to the window that the user was in last."""
-    previous = _front()
-    if not previous or is_agents(previous):
+    me = object()
+    if not whereabouts.begin(me, _front(), is_agents):
         yield  # the user is not in a window of their own
         return
     done, there, taken = threading.Event(), set(), [0.0]  # when an agent's window last took the focus
@@ -251,15 +255,15 @@ def _user_keeps_focus(is_agents: Callable[[int], bool], linger: float = 0.0) -> 
     user32.EnumWindows(visit, 0)
 
     def watch() -> None:
-        users = previous
         while not done.is_set():
             now = _front()
-            if now and is_agents(now):
-                taken[0] = time.monotonic()
-                if user32.IsWindow(wintypes.HWND(users)):
-                    _give_focus_back(users)
+            if now and whereabouts.is_agents(now):
+                if is_agents(now):
+                    taken[0] = time.monotonic()
+                if user32.IsWindow(wintypes.HWND(whereabouts.users)):
+                    _give_focus_back(whereabouts.users)
             elif now in there:  # the user went to another window of theirs. A new one may be the agent's that is still coming up
-                users = now
+                whereabouts.users = now
             time.sleep(0.004)
 
     watcher = threading.Thread(target=watch, daemon=True)
@@ -273,6 +277,7 @@ def _user_keeps_focus(is_agents: Callable[[int], bool], linger: float = 0.0) -> 
     finally:
         done.set()
         watcher.join()
+        whereabouts.end(me)
 
 
 def _is_own(title: str, pid: int, process: str) -> bool:
@@ -382,6 +387,23 @@ def _all_windows() -> list[int]:
     return found
 
 
+_client_lock = threading.Lock()
+
+
+def _leave_the_focus_alone() -> None:
+    """Windows gives the focus to whatever a program is about to use, unless told not to. The user then lost up to four of a hundred letters.
+
+    Only the newer kind of client can be told, and the library starts with the older one.
+    """
+    ours = auto.uiautomation._AutomationClient.instance()
+    with _client_lock:
+        if getattr(ours, "leaves_focus", False):
+            return
+        client = comtypes.client.CreateObject("{e22ad333-b25f-460c-83d0-0581107395c9}", interface=ours.UIAutomationCore.IUIAutomation2)
+        client.AutoSetFocus = False
+        ours.IUIAutomation, ours.ViewWalker, ours.leaves_focus = client, client.RawViewWalker, True
+
+
 class WindowsDesktop:
     available = True
     aliases = APP_ALIASES
@@ -402,6 +424,7 @@ class WindowsDesktop:
     def _com(self) -> None:
         if not getattr(self._thread, "ready", None):
             self._thread.ready = auto.UIAutomationInitializerInThread()
+            _leave_the_focus_alone()
             auto.SetGlobalSearchTimeout(2)
 
     # -- reading ----------------------------------------------------------
@@ -450,6 +473,18 @@ class WindowsDesktop:
         return Window(handle, title, _app_name(handle, process), (rect.left, rect.top, rect.right, rect.bottom))
 
     def snapshot(self, handle: int, owner: str) -> Snapshot:
+        """An app that is busy, such as one that has just opened, may not say what is in its window. That is not the same as an empty window."""
+        for wait in (0.2, 0.3, 0.5, 0):
+            shot, trouble = self._look_at(handle, owner, again=wait != 0.2)
+            if shot.elements:
+                return shot
+            time.sleep(wait)
+        if trouble:
+            raise NotAnswering(f"That window does not answer right now ({trouble}). Wait a moment and look again.")
+        return shot
+
+    def _look_at(self, handle: int, owner: str, again: bool) -> tuple[Snapshot, str]:
+        """What is in a window, and what went wrong on the way. ``again``: the first look found nothing, so take what counts as off screen as well."""
         self._com()
         window = self._window(handle)
         root = auto.ControlFromHandle(handle)
@@ -464,7 +499,8 @@ class WindowsDesktop:
             stack = [*self._tabs(root), page]
         most = MAX_ELEMENTS * (3 if page else 1)
         elsewhere = _cloaked(handle)
-        away = elsewhere or bool(user32.IsIconic(wintypes.HWND(handle)))
+        away = elsewhere or again or bool(user32.IsIconic(wintypes.HWND(handle)))
+        trouble = ""
         parts, seen = _child_windows(handle) if elsewhere else [], {handle}
         while stack or parts:
             if not stack:  # Windows leaves the inner windows of an app on another desktop out, such as the text of Notepad, so ask for each
@@ -495,7 +531,8 @@ class WindowsDesktop:
                         )
                         controls[index] = control
                 stack.extend(reversed(control.GetChildren()))
-            except Exception:  # the element vanished while we were reading it
+            except Exception as exc:  # the element vanished while we were reading it, or the app does not answer
+                trouble = trouble or " ".join(str(exc).split())[:120] or type(exc).__name__
                 continue
         above = below = False
         if page:
@@ -509,7 +546,7 @@ class WindowsDesktop:
             if place := self._place_on(page):
                 above, below = place[0] > 0.5, place[0] < 99.5
         self._controls[owner] = (handle, controls)
-        return Snapshot(window, elements, truncated, above, below)
+        return Snapshot(window, elements, truncated, above, below), trouble
 
     # -- web pages --------------------------------------------------------
     def _page(self, handle: int) -> auto.Control | None:
@@ -627,7 +664,7 @@ class WindowsDesktop:
             self._wrote.pop(handle, None)
         return went
 
-    def _enter_by_keys(self, handle: int, field: auto.Control | None = None) -> bool:
+    def _enter_by_keys(self, handle: int, field: auto.Control | None = None, bar: auto.Control | None = None) -> bool:
         """A browser drops keys while it is not the active window. So it is told that it is, and only it: the user's window stays active."""
         was, window, answer = self._face(handle), wintypes.HWND(handle), ctypes.c_size_t()
 
@@ -640,6 +677,8 @@ class WindowsDesktop:
                 time.sleep(0.15)
             tell(WM_ACTIVATE, 1)  # so only after that. It goes on in the field that had the focus last
             tell(WM_SETFOCUS, 0)
+            if bar and not bar.HasKeyboardFocus:
+                return False  # Enter would go to whatever has it on the page, such as a link
             for message, value in ((WM_KEYDOWN, VK_RETURN), (WM_CHAR, 13), (WM_KEYUP, VK_RETURN)):
                 user32.PostMessageW(window, message, value, 0x001C0001 if message != WM_KEYUP else 0xC01C0001)
             return self._loaded(handle, was, 2.5)
@@ -659,7 +698,7 @@ class WindowsDesktop:
             try:
                 if after:
                     left -= 1
-                    if control.ControlTypeName == "ButtonControl" and control.IsEnabled and _LOOKS.search(control.Name or ""):
+                    if control.ControlTypeName == "ButtonControl" and control.IsEnabled and is_search_button(control.Name or ""):
                         control.GetPattern(auto.PatternId.InvokePattern).Invoke(waitTime=0)
                         return self._loaded(handle, was, 2.5)
                 elif auto.ControlsAreSame(control, field):
@@ -699,7 +738,7 @@ class WindowsDesktop:
                             for _ in range(3):
                                 control.SetFocus()
                                 control.GetPattern(auto.PatternId.ValuePattern).SetValue(url, waitTime=0.15)
-                                if self._enter_by_keys(handle) or (self._face(handle) or ("", "", ""))[2].rstrip("/") == url.rstrip("/"):
+                                if self._enter_by_keys(handle, bar=control) or (self._face(handle) or ("", "", ""))[2].rstrip("/") == url.rstrip("/"):
                                     return True
                         return False
                     if control.ControlTypeName != "DocumentControl":

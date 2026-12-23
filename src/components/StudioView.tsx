@@ -70,7 +70,7 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
     setBusy(null);
   };
 
-  const editor = state.system === 'linux' ? 'the text editor' : 'Notepad';
+  const editor = { windows: 'Notepad', linux: 'the text editor', mac: 'TextEdit' }[state.system];
   const examples: [typeof Pencil, string][] = [
     [Pencil, `Open ${editor} and write a short to-do list for today`],
     [Calculator, 'Open Calculator and work out 128 times 46'],

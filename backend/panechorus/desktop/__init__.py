@@ -1,9 +1,10 @@
-"""Desktop access. The engine only knows this interface; ``windows.py`` is the real one."""
+"""Desktop access. The engine only knows this interface; ``windows.py``, ``linux.py`` and ``mac.py`` are the real ones."""
 
 from __future__ import annotations
 
 import re
 import sys
+import threading
 import time
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
@@ -18,6 +19,10 @@ class NeedsInput(DesktopError):
     """Only the user's real mouse or keyboard can do this. The user has to agree to lend it."""
 
 
+class NotAnswering(DesktopError):
+    """The window is there, but its app does not say what is in it right now."""
+
+
 class PointerOverride(RuntimeError):
     """The user moved the mouse while an agent was using it."""
 
@@ -25,6 +30,39 @@ class PointerOverride(RuntimeError):
 def is_web_address(url: str) -> bool:
     """It goes to the browser as one argument and never through a shell, so "&" and "%" are fine."""
     return bool(re.fullmatch(r"https?://[\w.~-]+(?::\d+)?(?:[/?#][^\s\"<>^|`\\{}]*)?", url, re.I | re.A)) and len(url) <= 2000
+
+
+class Whereabouts:
+    """Where the user is, as all agents know it together.
+
+    A window of one agent can have the keyboard for a few milliseconds just when another agent begins.
+    That is not where the user is, so nobody may take it for the user's window, or the user never gets the keyboard back.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._working: dict[object, Callable[..., bool]] = {}
+        self.users: Any = None  # the window that the user was in last
+
+    def begin(self, agent: object, front: Any, is_agents: Callable[..., bool], *more: Any) -> Any:
+        """An agent starts to work. Says which window the user is in, or None if that is one which this agent works in."""
+        with self._lock:
+            users = self.users if any(works_in(front, *more) for works_in in self._working.values()) else front
+            if not users or is_agents(users, *more):
+                return None
+            self._working[agent], self.users = is_agents, users
+            return users
+
+    def is_agents(self, window: Any, *more: Any) -> bool:
+        """Whether any agent works in this window right now."""
+        return any(works_in(window, *more) for works_in in list(self._working.values()))
+
+    def end(self, agent: object) -> None:
+        with self._lock:
+            self._working.pop(agent, None)
+
+
+whereabouts = Whereabouts()
 
 
 def keep_guard(guard: AbstractContextManager[None], came: Callable[[], bool], seconds: float = 60.0) -> None:
@@ -67,7 +105,7 @@ class Snapshot:
 
 class Desktop(Protocol):
     available: bool
-    system: str  # "windows" or "linux"
+    system: str  # "windows", "linux" or "mac"
     note: str  # what does not work on this computer, in words for the user
     aliases: dict[str, str]  # other names of the apps that open_app knows
     rooms: Any  # desktops of their own for agents, see rooms.py, or None where the system has none
@@ -96,6 +134,7 @@ class UnavailableDesktop:
     rooms = None
     aliases: dict[str, str] = {}
     again: Callable[[], Desktop] | None = None  # another try, where it may only not have been ready yet
+    longest = 60.0  # seconds between two tries at most
     system = {"win32": "windows", "darwin": "mac"}.get(sys.platform, "linux")
 
     def __init__(self, note: str) -> None:
@@ -140,6 +179,20 @@ def _linux_desktop(patience: float) -> Desktop:
             return missing  # type: ignore[return-value]
 
 
+def _mac_desktop(ask: bool) -> Desktop:
+    """``ask``: macOS then tells the user where to allow it."""
+    from .mac import MacDesktop, allowed
+
+    if allowed(ask):
+        return MacDesktop()
+    missing = UnavailableDesktop(
+        "Agents may not use this Mac yet. Open System Settings > Privacy & Security > Accessibility and turn on PaneChorus, "
+        "or the terminal that you started it from. It works a moment after that."
+    )
+    missing.again, missing.longest = lambda: _mac_desktop(False), 2.0
+    return missing  # type: ignore[return-value]
+
+
 def get_desktop() -> Desktop:
     if sys.platform == "win32":
         from .windows import WindowsDesktop
@@ -147,4 +200,9 @@ def get_desktop() -> Desktop:
         return WindowsDesktop()
     if sys.platform.startswith("linux"):
         return _linux_desktop(PATIENCE)
-    return UnavailableDesktop("Desktop control needs Windows 10 or 11, or Linux.")  # type: ignore[return-value]
+    if sys.platform == "darwin":
+        from .mac_system import learn_keyboard
+
+        learn_keyboard()  # only the main thread can, and it is the one that comes here first
+        return _mac_desktop(True)
+    return UnavailableDesktop("Desktop control needs Windows 10 or 11, Linux, or a Mac.")  # type: ignore[return-value]
