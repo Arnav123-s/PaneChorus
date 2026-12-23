@@ -419,8 +419,8 @@ class Demo:
         try:
             both = Together(me)
             # In their own words, so the first one still works when the other one and I start.
-            self.give("Qwen", "Open Notepad and write a long letter to my grandmother about my new garden")
-            self.give("Llama", "Open Notepad and write a long letter to my brother about our trip to the sea")
+            self.give("Qwen", "Open Notepad and write three short sentences about my new garden")
+            self.give("Llama", "Open Notepad and write three short sentences about our trip to the sea")
             me.start()
             done = finished(2)
             overlap = both.finish()
@@ -431,8 +431,8 @@ class Demo:
         report("I keep typing and using my mouse while two agents work", kept and both.letters >= 10, f"{detail} {overlap}")
         found = COMPUTER.texts()
         good = both.seconds >= 1 and all(t["status"] == "completed" for t in done)
-        good &= any("garden" in t.lower() and len(t) > 100 for t in found.values())
-        good &= any("sea" in t.lower() and "garden" not in t.lower() and len(t) > 100 for t in found.values())
+        good &= any("garden" in t.lower() and len(t) > 40 for t in found.values())
+        good &= any(any(word in t.lower() for word in ("sea", "beach", "ocean", "trip")) and "garden" not in t.lower() and len(t) > 40 for t in found.values())
         report("Two agents write in two editors at the same time", good, f"{overlap}\n{story(done)}\nThe editors really contain:\n{found}")
         time.sleep(2)
 

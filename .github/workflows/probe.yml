@@ -15,6 +15,9 @@ jobs:
         with: { python-version: "3.13", cache: pip, cache-dependency-path: "backend/requirements*.txt" }
       - run: pip install -q -r backend/requirements-dev.txt
       - run: sudo xattr -dr com.apple.quarantine '/Applications/Google Chrome.app'
+      - run: python probe/facts.py
+        timeout-minutes: 2
+        continue-on-error: true
       - run: for i in 1 2 3; do python -m pytest -q --tb=short -p spy tests/test_mac_web.py -k "minimized or same_browser" || bad=1; done; exit ${bad:-0}
         working-directory: backend
         env: { PYTHONPATH: ../probe }

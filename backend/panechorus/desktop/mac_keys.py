@@ -16,12 +16,15 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from typing import Any
 
 MOST = 0.6
 QUIET = 1.0  # macOS can lose a key that is on its way just when nobody listens any more, so that waits for a pause
 LOST = 1.0  # a key that waited and did not come by here again after this long never will. A busy Mac needs some of it
+BETWEEN = 0.3  # and a key that macOS did not hand to an app after this long was for macOS itself, like a shortcut
 OURS = 0x50414E45  # a mark on what has waited already
+AGENTS = OURS + 1  # and on the keys that an agent gives to one app
 
 
 class Keys:
@@ -78,10 +81,13 @@ class _Holder:
 
         from . import mac_system
 
-        self._q, self._mac, self._tap = Quartz, mac_system, None
+        self._q, self._mac = Quartz, mac_system
+        self._taps: list[Any] = []
         self._guards: dict[str, tuple[int, bool]] = {}
         self._said: queue.SimpleQueue[str | None] = queue.SimpleQueue()
         self._held: list[Any] = []
+        self._astray: list[Any] = []  # went by here in time, but would have reached the wrong app. All of them are older than those held
+        self._between: deque[float] = deque()  # when the keys went by here that no app has got yet
         self._since = self._off_until = self._sent = 0.0
         self._passing = 0  # how many keys that waited are on their way now
         self._on, self._last = False, 0.0  # whether keys come by here, and when the last one did
@@ -94,7 +100,7 @@ class _Holder:
     def run(self) -> None:
         threading.Thread(target=self._listen, daemon=True).start()
         while True:
-            busy = self._guards or self._held or self._on
+            busy = self._guards or self._waiting() or self._on
             try:
                 while True:
                     line = self._said.get(block=not busy)
@@ -106,19 +112,33 @@ class _Holder:
             except queue.Empty:
                 pass
             with self._mac.pool():
-                self._q.CFRunLoopRunInMode(self._q.kCFRunLoopDefaultMode, 0.003 if self._guards or self._held else 0.02, True)
+                self._q.CFRunLoopRunInMode(self._q.kCFRunLoopDefaultMode, 0.003 if self._guards or self._waiting() else 0.02, True)
                 self._turn()
                 self._rest()
 
+    def _waiting(self) -> bool:
+        return bool(self._held or self._astray)
+
     def _turn(self) -> None:
-        if self._held and not self._overtakes() and (time.monotonic() > self._since + MOST or not self._wrong()):
+        now = time.monotonic()
+        while self._between and now > self._between[0] + BETWEEN:
+            self._between.popleft()
+        if not self._waiting():
+            return
+        if not (wrong := self._wrong()):
+            self._since = now  # what counts is how long the keyboard is away, and not that of the queue
+        if not self._between and not self._overtakes() and (now > self._since + MOST or now < self._off_until or not wrong):
             self._go_on()
 
     def _rest(self) -> None:
         """Stop listening when no agent needs it, and the user does not type just then."""
-        if self._on and not (self._guards or self._held) and time.monotonic() > self._last + QUIET:
-            self._q.CGEventTapEnable(self._tap, False)
+        if self._on and not (self._guards or self._waiting()) and time.monotonic() > self._last + QUIET:
+            self._listen_to_keys(False)
             self._on = False
+
+    def _listen_to_keys(self, on: bool) -> None:
+        for tap in self._taps:
+            self._q.CGEventTapEnable(tap, on)
 
     def _hear(self, words: list[str]) -> None:
         if len(words) == 1:
@@ -127,16 +147,18 @@ class _Holder:
         number, users, taken = words
         self._guards[number] = int(users), taken == "1"
         if not self._on:
-            self._tap = self._tap or self._new_tap()  # not before the user has allowed it
-            if self._tap:
-                self._q.CGEventTapEnable(self._tap, True)
+            q = self._q
+            if not self._taps and (first := self._new_tap(q.kCGSessionEventTap, self._typed)):  # not before the user has allowed it
+                self._taps = [first, *filter(None, [self._new_tap(q.kCGAnnotatedSessionEventTap, self._goes_to)])]
+            if self._taps:
+                self._listen_to_keys(True)
                 self._on, self._last = True, time.monotonic()
         print("ready", flush=True)
 
-    def _new_tap(self) -> Any:
+    def _new_tap(self, place: int, called: Any) -> Any:
         q = self._q
         kinds = sum(q.CGEventMaskBit(kind) for kind in (q.kCGEventKeyDown, q.kCGEventKeyUp, q.kCGEventFlagsChanged))
-        tap = q.CGEventTapCreate(q.kCGSessionEventTap, q.kCGHeadInsertEventTap, q.kCGEventTapOptionDefault, kinds, self._typed, None)
+        tap = q.CGEventTapCreate(place, q.kCGHeadInsertEventTap, q.kCGEventTapOptionDefault, kinds, called, None)
         if tap:
             q.CFRunLoopAddSource(q.CFRunLoopGetCurrent(), q.CFMachPortCreateRunLoopSource(None, tap, 0), q.kCFRunLoopDefaultMode)
         return tap
@@ -150,20 +172,48 @@ class _Holder:
     def _typed(self, _proxy: Any, kind: int, event: Any, _more: Any) -> Any:
         """Called for every key. None means that nobody gets it now."""
         q = self._q
-        if kind in (q.kCGEventTapDisabledByTimeout, q.kCGEventTapDisabledByUserInput):
-            if self._on:
-                q.CGEventTapEnable(self._tap, True)
+        if self._was_stopped(kind):
             return event
-        self._last = time.monotonic()
-        if q.CGEventGetIntegerValueField(event, q.kCGEventSourceUserData) == OURS:
-            self._passing -= 1
+        self._last = now = time.monotonic()
+        mark = q.CGEventGetIntegerValueField(event, q.kCGEventSourceUserData)
+        if mark == AGENTS:
             return event
-        now = time.monotonic()
-        if not self._held and not self._overtakes() and (now < self._off_until or not self._wrong()):
+        if mark == OURS:
+            self._passing, self._sent = self._passing - 1, now  # as long as they come, none is lost
+        if mark == OURS or (not self._waiting() and not self._overtakes() and (now < self._off_until or not self._wrong())):
+            if len(self._taps) > 1:
+                self._between.append(now)
             return event
-        if not self._held:
+        if not self._waiting():
             self._since = now
         self._held.append(q.CGEventCreateCopy(event))
+        return None
+
+    def _was_stopped(self, kind: int) -> bool:
+        """macOS says that it no longer waits for this program, which was too slow once."""
+        if kind not in (self._q.kCGEventTapDisabledByTimeout, self._q.kCGEventTapDisabledByUserInput):
+            return False
+        if self._on:
+            self._listen_to_keys(True)
+        return True
+
+    def _goes_to(self, _proxy: Any, kind: int, event: Any, _more: Any) -> Any:
+        """Called when macOS has chosen the app that gets a key. The keyboard may have gone to an agent's window since the key went by ``_typed``."""
+        q = self._q
+        if self._was_stopped(kind):
+            return event
+        mark = q.CGEventGetIntegerValueField(event, q.kCGEventSourceUserData)
+        if mark == AGENTS:
+            return event
+        if self._between:
+            self._between.popleft()
+        app, now = q.CGEventGetIntegerValueField(event, q.kCGEventTargetUnixProcessID), time.monotonic()
+        right = not app or now < self._off_until or all(app == users and not taken for users, taken in self._guards.values())
+        if not self._astray and (right or (mark == OURS and not self._wrong())):  # such as Spotlight, which is never the app in front
+            return event
+        if not self._waiting():
+            self._since = now
+        self._astray.append(q.CGEventCreateCopy(event))
         return None
 
     def _overtakes(self) -> bool:
@@ -174,7 +224,7 @@ class _Holder:
         now = time.monotonic()
         if now > self._since + MOST and self._wrong():
             self._off_until = now + 2  # it did not come back, so do not make the user wait again
-        held, self._held = self._held, []
+        held, self._held, self._astray = self._astray + self._held, [], []
         self._passing, self._sent = len(held), now
         for event in held:
             self._q.CGEventSetIntegerValueField(event, self._q.kCGEventSourceUserData, OURS)

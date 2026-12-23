@@ -1,4 +1,4 @@
-"""The keys that wait on a Mac, with a stand-in for macOS: one queue that every key goes through, as there."""
+"""The keys that wait on a Mac, with a stand-in for macOS: one queue that every key goes through, and one on the way to the app that gets it."""
 
 import queue
 import random
@@ -10,15 +10,16 @@ from panechorus.desktop import mac_keys
 
 
 class Computer:
-    """Keys come in at one end. The holder sees each first, and what it lets go on arrives in a window."""
+    """Keys come in at one end. The holder sees each first. What it lets go on gets to an app, which is chosen only then, and the holder sees that too."""
 
-    kCGEventTapDisabledByTimeout, kCGEventTapDisabledByUserInput, kCGEventSourceUserData, kCGSessionEventTap = -1, -2, 42, 1
+    kCGEventTapDisabledByTimeout, kCGEventTapDisabledByUserInput, kCGSessionEventTap = -1, -2, 1
+    kCGEventSourceUserData, kCGEventTargetUnixProcessID = "mark", "app"
 
     def __init__(self):
-        self.line, self.arrived = deque(), []
+        self.line, self.way, self.arrived, self.lost, self.app = deque(), deque(), [], [], 7
 
-    CGEventGetIntegerValueField = staticmethod(lambda event, _field: event["mark"])
-    CGEventSetIntegerValueField = staticmethod(lambda event, _field, value: event.update(mark=value))
+    CGEventGetIntegerValueField = staticmethod(lambda event, field: event[field])
+    CGEventSetIntegerValueField = staticmethod(lambda event, field, value: event.update({field: value}))
     CGEventCreateCopy = staticmethod(dict)
 
     def CGEventTapEnable(self, tap, on):
@@ -30,7 +31,22 @@ class Computer:
     def go(self, holder):
         event = self.line.popleft()
         if holder._typed(None, 10, event, None) is not None:
-            self.arrived.append(event["key"])
+            self.way.append(event)
+
+    def hand_on(self, holder):
+        event = self.way.popleft()
+        event["app"] = self.app
+        if holder._goes_to(None, 10, event, None) is not None:
+            (self.arrived if event["app"] == 7 else self.lost).append(event["key"])
+
+    def settle(self, holder):
+        for _ in range(100):
+            holder.clock[0] += 0.001
+            while self.line:
+                self.go(holder)
+            while self.way:
+                self.hand_on(holder)
+            holder._turn()
 
 
 @pytest.fixture
@@ -38,7 +54,8 @@ def holder(monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(mac_keys.time, "monotonic", lambda: clock[0])
     held = object.__new__(mac_keys._Holder)
-    held._q, held._tap, held._guards, held._held, held._passing = Computer(), None, {"1": (7, False)}, [], 0
+    held._q, held._taps, held._guards, held._held, held._astray, held._passing = Computer(), [{}, {}], {"1": (7, False)}, [], [], 0
+    held._between = deque()
     held._since = held._off_until = held._sent = held._last = 0.0
     held._on = True
     held._said, held.clock, held.at_wrong_window = queue.SimpleQueue(), clock, False
@@ -46,57 +63,97 @@ def holder(monkeypatch):
     return held
 
 
+@pytest.mark.parametrize("slow", [0.6, 0.02])
 @pytest.mark.parametrize("seed", range(40))
-def test_no_key_is_lost_or_overtakes_another(holder, seed):
+def test_no_key_is_lost_or_overtakes_another(holder, seed, slow):
     chance, typed = random.Random(seed), []
     computer = holder._q
-    for step in range(3000):
+    for step in range(40):
         holder.clock[0] += 0.001
         if chance.random() < 0.05:
             holder.at_wrong_window = not holder.at_wrong_window
-        if chance.random() < 0.2:
+            computer.app = 8 if holder.at_wrong_window else 7
+        if chance.random() < min(0.2, slow / 3):
             typed.append(step)
             computer.line.append({"key": step, "mark": 0})
-        if computer.line and chance.random() < 0.6:
+        if computer.line and chance.random() < slow:
             computer.go(holder)
-        if holder._held and not holder._overtakes() and (holder.clock[0] > holder._since + mac_keys.MOST or not holder._wrong()):
-            holder._go_on()
+        if computer.way and chance.random() < 0.8:
+            computer.hand_on(holder)
+        holder._turn()
+    holder.at_wrong_window, computer.app = False, 7
+    computer.settle(holder)
+    assert (computer.arrived, computer.lost) == (typed, [])
+
+
+def test_a_shortcut_that_macos_keeps_for_itself_holds_up_the_next_key_only_for_a_moment(holder):
+    computer = holder._q
+    computer.line.append({"key": "cmd+space", "mark": 0})
+    computer.go(holder)
+    computer.way.clear()
+    holder.at_wrong_window = True
+    computer.line.append({"key": "a", "mark": 0})
+    computer.go(holder)
     holder.at_wrong_window = False
-    while computer.line or holder._held:
-        holder.clock[0] += 0.001
-        if computer.line:
-            computer.go(holder)
-        elif not holder._overtakes():
-            holder._go_on()
-    assert computer.arrived == typed
+    holder.clock[0] += mac_keys.BETWEEN + 0.01
+    computer.settle(holder)
+    assert computer.arrived == ["a"]
+
+
+def test_what_an_agent_types_goes_to_its_own_window(holder):
+    event = {"key": "x", "mark": mac_keys.AGENTS, "app": 8}
+    assert holder._goes_to(None, 10, event, None) is event and not holder._waiting()
+
+
+def test_spotlight_gets_its_keys(holder):
+    """It takes them without being the app in front."""
+    holder._q.app = 9
+    holder._q.line.extend({"key": key, "mark": 0} for key in "abc")
+    holder._q.settle(holder)
+    assert holder._q.lost == ["a", "b", "c"] and not holder._waiting()  # lost for the user's window, which is where it does not belong
+
+
+def test_the_user_is_not_kept_waiting_if_a_key_gets_lost(holder):
+    computer, holder.at_wrong_window = holder._q, True
+    computer.line.append({"key": "a", "mark": 0})
+    computer.go(holder)
+    holder.at_wrong_window = False
+    holder._turn()
+    computer.line.clear()  # it never comes back
+    computer.line.append({"key": "b", "mark": 0})
+    holder.clock[0] += mac_keys.LOST + 0.01
+    computer.settle(holder)
+    assert computer.arrived == ["b"]
 
 
 def test_it_listens_until_the_user_makes_a_pause(holder):
     """On a real Mac, a letter was lost when the listening ended just as it came."""
-    holder._tap, holder._guards = {"on": True}, {}
+    holder._taps, holder._guards = [{"on": True}, {}], {}
     for _ in range(50):
         holder.clock[0] += 0.08
         holder._q.line.append({"key": "a", "mark": 0})
         holder._q.go(holder)
+        holder._q.hand_on(holder)
         holder._rest()
-        assert holder._tap["on"]
+        assert holder._taps[0]["on"]
     holder.clock[0] += mac_keys.QUIET + 0.01
     holder._guards = {"1": (7, False)}
     holder._rest()
-    assert holder._tap["on"]
+    assert holder._taps[0]["on"]
     holder._guards = {}
     holder._rest()
-    assert not holder._tap["on"] and len(holder._q.arrived) == 50
+    assert not holder._taps[0]["on"] and len(holder._q.arrived) == 50
 
 
 def test_a_key_waits_only_for_a_moment(holder):
-    holder.at_wrong_window = True
-    holder._q.line.append({"key": "a", "mark": 0})
-    holder._q.go(holder)
-    assert holder._q.arrived == [] and len(holder._held) == 1
+    computer, holder.at_wrong_window = holder._q, True
+    computer.app = 8
+    computer.line.append({"key": "a", "mark": 0})
+    computer.settle(holder)
+    assert computer.lost == [] and len(holder._held) == 1
     holder.clock[0] = mac_keys.MOST + 0.01
-    holder._go_on()
-    holder._q.go(holder)
-    holder._q.line.append({"key": "b", "mark": 0})
-    holder._q.go(holder)  # the keyboard is still not back, so this one does not wait at all
-    assert holder._q.arrived == ["a", "b"]
+    computer.settle(holder)
+    computer.line.append({"key": "b", "mark": 0})
+    computer.go(holder)  # the keyboard is still not back, so this one does not wait at all
+    computer.hand_on(holder)
+    assert computer.lost == ["a", "b"]

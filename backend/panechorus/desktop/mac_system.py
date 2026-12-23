@@ -33,6 +33,8 @@ from ApplicationServices import (
     kAXValueCGSizeType,
 )
 
+from .mac_keys import AGENTS
+
 _services = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
 _sky = ctypes.CDLL("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight")
 _proc = ctypes.CDLL("/usr/lib/libproc.dylib")
@@ -284,6 +286,7 @@ def learn_keyboard() -> None:
 
 def _post(event: Any, pid: int) -> None:
     if pid:
+        Quartz.CGEventSetIntegerValueField(event, Quartz.kCGEventSourceUserData, AGENTS)
         Quartz.CGEventPostToPid(pid, event)
     else:
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
