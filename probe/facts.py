@@ -107,34 +107,58 @@ def names():
             time.sleep(1); b = ctypes.create_string_buffer(4096); k = mac._proc.proc_pidpath(p.pid, b, 4096); print("  ", n, p.poll(), k, b.value, mac.begun_from(p.pid), mac.running(m._bundle(["Google Chrome"])) == p.pid, flush=True)
         quit_it("Google Chrome")
 def no_page():
-    """A minimized Chrome goes to another page and does not say what is on it. What makes it?"""
+    """A minimized Chrome goes to another page and does not say what is on it. When, and what makes it?"""
+    from ApplicationServices import AXUIElementCopyElementAtPosition, AXUIElementCreateSystemWide
     m.APPS["browser"] = ["Google Chrome"]; me = a_user()
+    def named(frame, name): return next((x for x in walk(frame, 500) if name in (ask(x, "AXTitle"), ask(x, "AXDescription")) and ask(x, "AXRole") == "AXButton"), None)
+    def url_of(w): return str(ask(the_bar(w.handle), "AXValue"))
     try:
-        w = d.open_url(shop); pid, frame = d._frames[w.handle]; mac.put(frame, "AXMinimized", True); time.sleep(1.5); app = mac.app(pid)
-        def toggle(name):
-            print("     ", name, "off", mac.put(app, name, False)); time.sleep(.3); print("     ", name, "on", mac.put(app, name, True))
-        def hit():
-            from ApplicationServices import AXUIElementCopyElementAtPosition
-            x, y = 400, 400; e, r = AXUIElementCopyElementAtPosition(app, x, y, None); print("      hit", e, r and about(r))
-        def look_at_all():
-            stack, n = [frame], 0
-            while stack and n < 400:
-                r = stack.pop(); n += 1; ask(r, "AXFocusedUIElement"); [ask(r, a) for a in ("AXSelectedText", "AXVisibleChildren", "AXContents")]; stack += mac.children(r)
-        ways = {"wait 2 s more": lambda: time.sleep(2), "manual off/on": lambda: toggle("AXManualAccessibility"), "enhanced off/on": lambda: toggle("AXEnhancedUserInterface"), "hit": hit, "look at everything": look_at_all,
-                "reload": lambda: next((mac.do(b, "AXPress") for b in [x for x in walk(frame) if ask(x, "AXDescription") == "Reload"]), None), "unminimize": lambda: (mac.put(frame, "AXMinimized", False), time.sleep(1), mac.put(frame, "AXMinimized", True))}
-        for n in range(10):
-            word = f"kite{n}"
-            try:
-                field = next(e.index for e in d.snapshot(w.handle, "t").elements if e.type == "Edit" and e.name == "Search"); d.write_text("t", field, word)
-                how = "address" if n % 3 == 2 else "enter"; t = time.time()
-                d._go_to(w.handle, f"{shop}/search?q={word}") if how == "address" else d.press_keys(w.handle, "enter")
-            except Exception as e: print("   ", n, repr(e))
-            there = has_page(w.handle); face = d._face(w.handle); print(f"   {n} {how}: page {there} after {time.time() - t:.1f} s", face, flush=True)
-            if not there or word not in str(face):
-                for name in [*list(ways)[n % 2 * 2:], *list(ways)]:
-                    ways[name](); time.sleep(.7); there = has_page(w.handle); face = d._face(w.handle); print(f"      {name}: page {there}", face, flush=True)
-                    if there and word in str(face): break
+        for n, (first, wait) in enumerate((("Go", 1.5), ("address", 1.5), ("Go", 6), ("Go, field untouched", 1.5), ("address", 1.5))):
+            w = d.open_url(shop); pid, frame = d._frames[w.handle]; mac.put(frame, "AXMinimized", True); time.sleep(wait); print(f"  round {n}: first {first}, {wait} s after minimizing", flush=True)
+            ways = {"address again": lambda: d._go_to(w.handle, "http://" + url_of(w).removeprefix("http://")), "Reload": lambda: print("      pressed", (b := named(frame, "Reload")) is not None and mac.do(b, "AXPress")),
+                    "back and forward": lambda: ((b := named(frame, "Back")) is not None and mac.do(b, "AXPress"), time.sleep(1.2), print("      after back", has_page(w.handle)), (b := named(frame, "Forward")) is not None and mac.do(b, "AXPress")),
+                    "hit": lambda: print("      hit", [r and about(r)[:2] for _, r in [AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), 500, 400, None), AXUIElementCopyElementAtPosition(mac.app(pid), 500, 400, None)]])}
+            names = list(ways)
+            for step in range(3):
+                word, t = f"kite{n}{step}", time.time()
+                if first.startswith("Go") or step:
+                    page = [x for x in walk(frame, 500)]; field = next((x for x in page if ask(x, "AXRole") == "AXTextField" and "Search" in (ask(x, "AXTitle"), ask(x, "AXDescription"), ask(x, "AXPlaceholderValue"))), None)
+                    if field is None: print("    no field"); break
+                    if "untouched" not in first: mac.put(field, "AXFocused", True)
+                    mac.put(field, "AXValue", word); time.sleep(.2); go = named(frame, "Go"); print("    Go", go is not None and mac.do(go, "AXPress"))
+                else: print("    address", d._go_to(w.handle, f"{shop}/search?q={word}"))
+                seen = []
+                for _ in range(8): time.sleep(.4); seen.append(has_page(w.handle))
+                print(f"    step {step}: page {seen}, bar {url_of(w)[-14:]!r}, title {str(ask(frame, 'AXTitle'))[:20]!r}", flush=True)
+                if not seen[-1]:
+                    for k in range(len(names)):
+                        name = names[(n + k) % len(names)]; ways[name](); time.sleep(1.5); there = has_page(w.handle); print(f"      {name}: page {there}, bar {url_of(w)[-14:]!r}", flush=True)
+                        if there: break
+            quit_it("Google Chrome"); mac.put(mac.app(me.pid), "AXFrontmost", True); time.sleep(.5)
     finally: me.kill(); quit_it("Google Chrome")
+def small_safari():
+    """Writing into a field of a page in a minimized Safari: what brings the window up, and for how long?"""
+    m.APPS["browser"] = ["Safari"]; me = a_user()
+    try:
+        w = d.open_url(shop); pid, frame = d._frames[w.handle]
+        for how in ("value", "focus value", "told focus value", "told value", "focus wait value", "write_text"):
+            mac.put(frame, "AXMinimized", True); time.sleep(1.5); mac.put(mac.app(me.pid), "AXFrontmost", True); time.sleep(.6)
+            index = next((e.index for e in d.snapshot(w.handle, "t").elements if e.type == "Edit" and e.name == "Search"), None)
+            if index is None: print("   no field"); continue
+            field, did, small = d._control("t", index)[1], [], []
+            with Fronts():
+                if how == "write_text":
+                    try: did = d.write_text("t", index, "by write_text")
+                    except Exception as e: did = repr(e)
+                else:
+                    for step in how.split():
+                        if step == "told": mac.tell_focus(pid, w.handle, True); time.sleep(.05)
+                        if step == "focus": did.append(mac.put(field, "AXFocused", True)); time.sleep(.05)
+                        if step == "wait": time.sleep(.5)
+                        if step == "value": did.append(mac.put(field, "AXValue", how))
+                for _ in range(10): time.sleep(.2); small.append(ask(frame, "AXMinimized"))
+            print(f"   {how}: did {did}, holds {ask(field, 'AXValue')!r}, minimized {small}", flush=True)
+    finally: me.kill(); quit_it("Safari")
 def walk(ref, n=300):
     stack, found = [ref], []
     while stack and len(found) < n: r = stack.pop(); found.append(r); stack += mac.children(r)
@@ -194,7 +218,7 @@ def listening():
             on[0] = False; h.join(); mac_keys.subprocess.Popen = real; time.sleep(.5)
             print(f"ends after {quiet} s without a key: sent {sent[0]}, arrived {len(open('/tmp/me.txt').read()) - had}, guards {times[0]}", flush=True); keys._program.stdin.close(); time.sleep(.5)
     finally: me.kill()
-JOBS = {"names": [(names,)], "safari address": [(address, "Safari", "")], "no page": [(no_page,)], "spans": [(spans,)]}
+JOBS = {"small safari": [(small_safari,)], "no page": [(no_page,)], "spans": [(spans,)]}
 if len(sys.argv) < 2:
     for name in JOBS:
         try: print(f"\n######## {name}", "ended with", subprocess.run([sys.executable, __file__, name], timeout=150).returncode, flush=True)

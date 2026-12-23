@@ -878,56 +878,33 @@ class MacDesktop(Commands):
             level = [part for ref in level if ask(ref, "AXRole") not in ("AXWebArea", *SKIP) for part in mac.children(ref)][:300]
         return None
 
-    def _put_address(self, handle: int, url: str) -> bool:
-        """Put an address into the address bar as a whole. Then only Enter needs the keyboard, for less than a tenth of a second."""
-        pid, bar = self._frames[handle][0], self._address_bar(handle)
-        if bar is None:
+    def _go_to(self, handle: int, url: str) -> bool:
+        """Put an address into the address bar of this window as a whole, so no key of the user can come between. True if it went there."""
+        if not self.types_quietly(handle) or (bar := self._address_bar(handle)) is None:
             return False
+        pid, safari, went = self._frames[handle][0], self._window(handle).process == "safari", False
         with self._user_keeps_focus(pid, {handle}, linger=0.1) as guard:
             for _ in range(3):
                 was = self._face(handle)
-                mac.put(bar, "AXValue", url)
-                if not self._holds(bar, url):
-                    continue
+                if not safari:
+                    mac.put(bar, "AXValue", url)
+                    if not self._holds(bar, url):
+                        continue
                 with guard.holding() if guard else nullcontext():
                     mac.put(bar, "AXFocused", True)
-                    mac.tell_focus(pid, handle, True)
-                    time.sleep(0.03)
-                    if there := ask(bar, "AXValue") == url:
-                        mac.keys(["enter"], pid)
+                    if safari:  # it only takes the text while the bar has the focus, and needs no key at all
+                        time.sleep(0.05)
+                        there = mac.put(bar, "AXValue", url) and self._holds(bar, url) and mac.do(bar, "AXConfirm") in (0, mac.BUSY)
+                    else:
+                        mac.tell_focus(pid, handle, True)
                         time.sleep(0.03)
-                    if mac.front_app() != pid:
-                        mac.tell_focus(pid, handle, False)
+                        if there := ask(bar, "AXValue") == url:
+                            mac.keys(["enter"], pid)
+                            time.sleep(0.03)
+                        if mac.front_app() != pid:
+                            mac.tell_focus(pid, handle, False)
                 if not there:
                     continue
-                self._loaded(handle, was, 3.0)
-                now = self._face(handle)
-                if now is None or now != was or now[0].rstrip("/") == url.rstrip("/"):
-                    return True
-        return False
-
-    def _go_to(self, handle: int, url: str) -> bool:
-        """Go to an address with the address bar of this window. True if it went there."""
-        if not self.types_quietly(handle):
-            return False
-        if self._window(handle).process != "safari":
-            if self._put_address(handle, url):
-                return True
-            if mac.front_app() == self._frames[handle][0]:
-                return False  # the user types in the same browser, and their letters would come between those of the address
-        went = False
-        with self._told_it_has_focus(handle) as pid:
-            for _ in range(3):  # the browser can lose the focus meanwhile, because the user gets it back
-                mac.tell_focus(pid, handle, True)
-                mac.keys(["cmd", "l"], pid)
-                time.sleep(0.15)
-                mac.type_text(url, pid)
-                mac.keys(["delete"], pid)  # what the browser added from its history
-                bar = ask(mac.app(pid), "AXFocusedUIElement")
-                if bar is None or not self._holds(bar, url):
-                    continue
-                was = self._face(handle)
-                mac.keys(["enter"], pid)
                 self._loaded(handle, was, 3.0)
                 now = self._face(handle)
                 if was is None and now and urlsplit(now[0]).netloc != urlsplit(url).netloc:
