@@ -23,7 +23,7 @@ from ..safety import TERMINALS, is_search, is_search_button
 from . import DesktopError, Element, NeedsInput, PointerOverride, Snapshot, Window, is_web_address, keep_guard, whereabouts
 from . import mac_system as mac
 from .mac_system import Gone, ask, several
-from .pages import on_lines
+from .pages import NO_PLACE, on_lines, with_places
 from .posix import Commands, _clean_env, _normal
 
 OWN_TITLE = "PaneChorus"
@@ -266,6 +266,7 @@ class MacDesktop(Commands):
         stack: list[tuple[Any, str, bool, bool]] = [(root, "", False, False)]  # what, the name above it, whether it is in the page, and in a question
         visited, truncated, deadline = 0, False, time.monotonic() + 4
         above = below = False
+        unseen = 0  # parts of the page since the last one that shows
         while stack:
             visited += 1
             if visited > (MAX_PAGE if page is not None else MAX_VISITED) or len(found) >= MAX_ELEMENTS * (3 if page is not None else 1) or time.monotonic() > deadline:
@@ -286,14 +287,20 @@ class MacDesktop(Commands):
                 element = None  # the page and questions of the browser, but not its many buttons
             if element:
                 element.rect = box or window.rect
-                shows = bool(box) and (minimized or _meets(box, view if inside and view else window.rect))
-                if inside and view and box and not shows:
-                    above, below = above or box[3] <= view[1] + 1, below or box[1] >= view[3] - 1
+                shows = bool(box) and (minimized and not inside or _meets(box, view if inside and view else window.rect))
+                if inside and view:
+                    if box and not shows:
+                        above, below = above or box[3] <= view[1] + 1, below or box[1] >= view[3] - 1
+                    elif shows:
+                        above, unseen = above or unseen >= NO_PLACE, 0
+                    else:
+                        unseen += 1
                 if shows:
                     found.append((ref, role, about["AXSubrole"] == SECRET, element))
                 if element.type == "ListItem":
                     continue  # its texts are in its name
             stack.extend((child, element.name if element else over, inside, question) for child in reversed(about["AXChildren"] or ()))
+        below = below or unseen >= NO_PLACE
         if page is not None:
             found = on_lines(found, lambda item: item[3])
         elif not any(e.type == "ListItem" and "." in e.name for *_, e in found):  # in a list of files, the menus only distract
@@ -389,10 +396,14 @@ class MacDesktop(Commands):
                 around = ask(page, "AXParent")
                 view = _box({n: ask(around, n) for n in ("AXPosition", "AXSize")}) if around is not None and ask(around, "AXRole") == "AXScrollArea" else None
                 return page, _shared(view or box, mac.box_of(self._listed(handle)))
-            for name in ("AXManualAccessibility", "AXEnhancedUserInterface"):
-                mac.put(mac.app(pid), name, True)  # Chromium only says what is on a page after somebody asked for it
+            self._ask_for_page(handle)
             time.sleep(wait)
         return None, None
+
+    def _ask_for_page(self, handle: int) -> None:
+        """Chromium only says what is on a page after somebody asked for it."""
+        for name in ("AXManualAccessibility", "AXEnhancedUserInterface"):
+            mac.put(mac.app(self._pid(handle)), name, True)
 
     @staticmethod
     def _listed(handle: int) -> dict:
@@ -401,8 +412,8 @@ class MacDesktop(Commands):
             raise DesktopError("That window is closed.")
         return found
 
-    def _whole_page(self, page: Any) -> list[tuple[Any, str, tuple[int, int, int, int]]]:
-        """Everything on a web page, also what does not show: what, its text and its place."""
+    def _whole_page(self, page: Any) -> list[tuple[Any, str, tuple[int, int, int, int] | None]]:
+        """Everything on a web page, also what does not show: what, its text and its place, if it has one."""
         found, stack, deadline = [], [page], time.monotonic() + 4
         while stack and time.monotonic() < deadline:
             ref = stack.pop()
@@ -411,9 +422,9 @@ class MacDesktop(Commands):
             except Gone:
                 continue
             words = next((v for v in (about["AXTitle"], about["AXDescription"], about["AXValue"]) if isinstance(v, str) and v.strip()), "")
-            if ref != page and (box := _box(about)) and words:
-                found.append((ref, " ".join(words.split()), box))
-            stack.extend(about["AXChildren"] or ())
+            if ref != page and words:
+                found.append((ref, " ".join(words.split()), _box(about)))
+            stack.extend(reversed(about["AXChildren"] or ()))
         return found
 
     def scroll(self, handle: int, where: str, words: str = "") -> str:
@@ -422,8 +433,9 @@ class MacDesktop(Commands):
         page, view = self._page(handle) if self._in_browser(window) else (None, None)
         if page is None or not view:
             raise DesktopError("Only web pages can be scrolled.")
-        parts = [p for p in self._whole_page(page) if p[2][3] - p[2][1] < view[3] - view[1]]  # not what surrounds everything
         top, bottom, high = view[1], view[3], view[3] - view[1]
+        whole = [p for p in self._whole_page(page) if not p[2] or p[2][3] - p[2][1] < high]  # not what surrounds everything
+        parts = with_places(whole, view)
         if words:
             wanted = " ".join(words.lower().split())
             fits = [p for p in parts if wanted in p[1].lower()]
@@ -460,7 +472,11 @@ class MacDesktop(Commands):
             page, _ = self._page(handle)
             if page is None or ask(page, "AXLoaded", True) is False or ask(page, "AXElementBusy", False):
                 return None
-            return str(ask(page, "AXURL", "")), ask(self._frames[handle][1], "AXTitle", ""), len(mac.children(page))
+            url, parts = str(ask(page, "AXURL", "")), len(mac.children(page))
+            if not parts and not url.startswith("about:"):
+                self._ask_for_page(handle)
+                return None
+            return url, ask(self._frames[handle][1], "AXTitle", ""), parts
         except (DesktopError, Gone, KeyError):
             return None
 
@@ -518,7 +534,7 @@ class MacDesktop(Commands):
         """``what``: files to open, or with ``program`` words for the command line, which also reach a browser that runs already."""
         with self._launch_lock:  # so two agents never confuse each other's new window
             before = {w.handle for w in self.windows()}
-            pid, late, asked = mac.running(bundle), False, 0.0
+            pid, late, asked, again = mac.running(bundle), False, 0.0, 3
 
             def of_app(pid: int) -> bool:
                 return mac.belongs(mac.program(pid), bundle)
@@ -531,9 +547,9 @@ class MacDesktop(Commands):
             try:
                 if program:
                     command = [f"{bundle}/Contents/MacOS/{Path(bundle).stem}", *what]
-                    started = subprocess.Popen(command, env=_clean_env(), cwd=str(Path.home()), start_new_session=True,
-                                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    threading.Thread(target=started.wait, daemon=True).start()  # or it stays behind as a zombie
+                    begin = lambda: subprocess.Popen(command, env=_clean_env(), cwd=str(Path.home()), start_new_session=True,  # noqa: E731
+                                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    started = begin()
                 elif not pid or what or not several_windows:
                     # -g: it opens behind the user's windows
                     subprocess.run(["/usr/bin/open", "-g", "-a", bundle, *what], env=_clean_env(), capture_output=True, timeout=20)
@@ -544,12 +560,17 @@ class MacDesktop(Commands):
                     ready = [w for w in fresh if self._is_ready(w.handle)]
                     if ready:
                         return ready[0]
+                    if program and started.poll() is not None and not mac.running(bundle) and again:
+                        time.sleep(1)  # Chrome quits instead of starting when it has just put an update of itself in place
+                        started, again = begin(), again - 1
                     # An app that runs already, or that starts with a list of files, gets one more window from its menu.
                     if several_windows and time.monotonic() > max(asked + 3, begun + (0 if pid else 1.5)) and (now := mac.running(bundle)) and self._new_window(now):
                         asked = time.monotonic()
                     time.sleep(0.12)
                 late = True
             finally:
+                if program:
+                    threading.Thread(target=started.wait, daemon=True).start()  # or it stays behind as a zombie
                 if late:
                     # It may still come, and then it must not take the keyboard either.
                     came = lambda: any(w.handle not in before and of_app(self._pid(w.handle)) for w in self.windows())  # noqa: E731
@@ -567,7 +588,11 @@ class MacDesktop(Commands):
     def _is_ready(self, handle: int) -> bool:
         """The window is there a moment before its contents are, and it is not one that only asks which file to open."""
         frame = self._frames[handle][1]
-        return any(mac.box_of(self._listed(handle))) and bool(mac.children(frame)) and ask(frame, "AXSubrole") != "AXDialog" and ask(frame, "AXIdentifier") != "open-panel"
+        try:
+            placed = any(mac.box_of(self._listed(handle)))
+        except DesktopError:  # closed again
+            return False
+        return placed and bool(mac.children(frame)) and ask(frame, "AXSubrole") != "AXDialog" and ask(frame, "AXIdentifier") != "open-panel"
 
     @staticmethod
     def _new_window(pid: int) -> bool:
@@ -695,9 +720,8 @@ class MacDesktop(Commands):
         if after is not None and _normal(str(ask(ref, "AXValue", ""))) != _normal(after):
             raise DesktopError("Somebody else wrote there at the same moment. Look again before you write.")
         with self._user_keeps_focus(self._frames[handle][0], {handle}):
-            done = mac.put(ref, "AXValue", wanted) and self._holds(ref, wanted)
             browser = self.types_quietly(handle)
-            if done or (browser and self._type_there(handle, ref, wanted)):
+            if self._type_there(handle, ref, wanted) if browser else mac.put(ref, "AXValue", wanted) and self._holds(ref, wanted):
                 if browser:
                     self._wrote[handle] = ref  # Enter means this field
                 return f"Wrote {len(text)} characters without using your keyboard, and read them back to check."
@@ -746,7 +770,16 @@ class MacDesktop(Commands):
                     mac.tell_focus(pid, handle, False)
 
     def _type_there(self, handle: int, ref: Any, wanted: str) -> bool:
-        """Into a field of a web page, with keys that only this window gets."""
+        """Into a field of a web page: as a whole, which Safari only takes in the field that has the focus, or else with keys that only this window gets."""
+        frame = self._frames[handle][1]
+        minimized = ask(frame, "AXMinimized", False)
+        try:
+            return self._type_into(handle, ref, wanted)
+        finally:
+            if minimized and not ask(frame, "AXMinimized", False):
+                mac.put(frame, "AXMinimized", True)  # Safari brings it back for a field that gets the focus
+
+    def _type_into(self, handle: int, ref: Any, wanted: str) -> bool:
         with self._told_it_has_focus(handle) as pid:
             for _ in range(3):  # the browser can lose the focus meanwhile, because the user gets it back
                 mac.put(ref, "AXFocused", True)
@@ -755,6 +788,8 @@ class MacDesktop(Commands):
                     time.sleep(0.05)
                 if not ask(ref, "AXFocused", False):
                     continue
+                if mac.put(ref, "AXValue", wanted) and self._holds(ref, wanted):
+                    return True
                 mac.tell_focus(pid, handle, True)
                 mac.keys(["cmd", "a"], pid)
                 mac.type_text(wanted, pid) if wanted else mac.keys(["backspace"], pid)

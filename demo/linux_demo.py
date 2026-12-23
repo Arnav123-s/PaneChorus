@@ -316,8 +316,16 @@ class Demo:
     def give(self, agent: str, task: str) -> None:
         self.page.get_by_role("group", name="Agent").get_by_text(agent, exact=True).click()
         self.page.get_by_label("Task").press_sequentially(task, delay=15)
-        self.page.get_by_role("button", name="Start", exact=True).click()
-        expect(self.page.get_by_label("Task")).to_have_value("", timeout=10_000)
+        for _ in range(4):
+            self.page.get_by_role("button", name="Start", exact=True).click()
+            low = self.page.get_by_role("alert").filter(has_text="low on memory")
+            if not wait_for(lambda: self.page.get_by_label("Task").input_value() == "" or low.count(), 10) or not low.count():
+                break
+            print("The computer was low on memory, so PaneChorus did not start one more agent. I wait a moment.", flush=True)
+            time.sleep(15)
+            self.page.get_by_role("button", name="Dismiss").click()
+        problem = self.page.get_by_role("alert").all_inner_texts()
+        expect(self.page.get_by_label("Task"), f"The app says: {problem}").to_have_value("", timeout=10_000)
 
     def look(self):
         """A picture of the real screen."""

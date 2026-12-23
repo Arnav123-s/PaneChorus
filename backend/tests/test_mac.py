@@ -36,7 +36,7 @@ if not (found := get_desktop()).available:
 
 USER_APP = """
 import os, sys, AppKit
-path, title = sys.argv[1:]
+path, title = sys.argv[1:3]
 app = AppKit.NSApplication.sharedApplication(); app.setActivationPolicy_(0)
 window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(((560, 30), (420, 200)), 15, 2, False)
 window.setTitle_(title)
@@ -85,7 +85,8 @@ def notepad(desktop):
 
 
 def own_window(path, title="Letter by the user"):
-    return subprocess.Popen([sys.executable, "-c", USER_APP, str(path), title])
+    quiet = ("-ApplePersistenceIgnoreState", "YES")  # or macOS first asks about the last time, when it was killed
+    return subprocess.Popen([sys.executable, "-c", USER_APP, str(path), title, *quiet])
 
 
 def what_it_does(pid):
@@ -303,7 +304,7 @@ def test_card_is_answered_without_taking_the_focus(desktop, notepad):
             box = places[answer]
             return left + (box[0] + box[2]) // 2 // fine, top + (box[1] + box[3]) // 2 // fine
 
-        time.sleep(0.3)
+        assert wait_for(lambda: desktop._at(*spot("yes")) == 0)
         press_as_the_user(*spot("yes"))
         assert answers == []  # it appeared under the mouse just now
         time.sleep(1)

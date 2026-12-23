@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Callable, TypeVar
+from typing import Any, Callable, TypeVar
 
 from . import Element
 
 Item = TypeVar("Item")
+Box = tuple[int, int, int, int]
+NO_PLACE = 2  # so many parts without a place are out of view. A single one is often a hidden link for screen readers
 
 
 def on_lines(found: list[Item], element_of: Callable[[Item], Element]) -> list[Item]:
@@ -36,3 +38,22 @@ def on_lines(found: list[Item], element_of: Callable[[Item], Element]) -> list[I
                 continue
         kept.append(item)
     return kept
+
+
+def with_places(parts: list[tuple[Any, str, Box | None]], view: Box) -> list[tuple[Any, str, Box]]:
+    """A guess for parts of a page that have no place because they are out of view: they follow each other above or below, as far apart as those that show."""
+    seen = [n for n, (_, _, box) in enumerate(parts) if box and box[1] < view[3] - 1 and box[3] > view[1] + 1]
+    if not seen:
+        return [p for p in parts if p[2]]
+    first, last = seen[0], seen[-1]
+    over, under = sum(not box for *_, box in parts[:first]) >= NO_PLACE, sum(not box for *_, box in parts[last + 1:]) >= NO_PLACE
+    each = max(8, (view[3] - view[1]) // (last - first + 1))
+    placed = []
+    for n, (ref, words, box) in enumerate(parts):
+        if not box and under and n > last:
+            box = (view[0], view[3] + each * (n - last - 1) + 2, view[2], view[3] + each * (n - last) + 2)
+        elif not box and over and n < first:
+            box = (view[0], view[1] - each * (first - n) - 2, view[2], view[1] - each * (first - n - 1) - 2)
+        if box:
+            placed.append((ref, words, box))
+    return placed
