@@ -26,8 +26,11 @@ from ApplicationServices import (
     AXUIElementPerformAction,
     AXUIElementSetAttributeValue,
     AXUIElementSetMessagingTimeout,
+    AXValueCreate,
     AXValueGetType,
     AXValueGetValue,
+    kAXValueCGPointType,
+    kAXValueCGSizeType,
 )
 
 _services = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
@@ -185,6 +188,14 @@ def _plain(value: Any) -> Any:
 
 def put(element: Any, name: str, value: Any) -> bool:
     return AXUIElementSetAttributeValue(element, name, value) == 0
+
+
+def move_to(element: Any, x: float, y: float) -> bool:
+    return put(element, "AXPosition", AXValueCreate(kAXValueCGPointType, (x, y)))
+
+
+def resize(element: Any, width: float, height: float) -> bool:
+    return put(element, "AXSize", AXValueCreate(kAXValueCGSizeType, (width, height)))
 
 
 def can_put(element: Any, name: str) -> bool:

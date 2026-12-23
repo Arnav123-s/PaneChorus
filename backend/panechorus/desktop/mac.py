@@ -396,7 +396,7 @@ class MacDesktop(Commands):
     def _page(self, handle: int) -> tuple[Any, tuple[int, int, int, int] | None]:
         """The web page in a browser window and the part of the screen that it shows in."""
         pid, frame = self._frames[handle]
-        for wait in (0.2, 0.3, 0.5, 0.5, 0):
+        for wait in (0.2, 0.3, 0.6, 0.7, 0):
             level, pages = [frame], []
             for _ in range(16):
                 below = []
@@ -417,8 +417,19 @@ class MacDesktop(Commands):
                 view = _box({n: ask(around, n) for n in ("AXPosition", "AXSize")}) if around is not None and ask(around, "AXRole") == "AXScrollArea" else None
                 return page, _shared(view or box, mac.box_of(self._listed(handle)))
             self._ask_for_page(handle)
+            if wait == 0.3:
+                self._nudge(handle)
             time.sleep(wait)
         return None, None
+
+    def _nudge(self, handle: int) -> None:
+        """A minimized Chrome leaves out a page that it went to meanwhile, until the size of the window changes. Nobody sees that."""
+        frame = self._frames[handle][1]
+        if self._window(handle).process == "safari" or not ask(frame, "AXMinimized", False) or (size := ask(frame, "AXSize")) is None:
+            return
+        mac.resize(frame, size.width - 7, size.height)
+        time.sleep(0.1)
+        mac.resize(frame, size.width, size.height)
 
     def _ask_for_page(self, handle: int) -> None:
         """Chromium only says what is on a page after somebody asked for it."""
@@ -797,13 +808,15 @@ class MacDesktop(Commands):
                 with guard.holding() if guard else nullcontext():
                     mac.tell_focus(pid, handle, True)
                     time.sleep(0.05)
-                    yield
+                    try:
+                        yield
+                    finally:  # before the keys of the user go on, or the first of them come here too
+                        time.sleep(0.03)
+                        if mac.front_app() != pid:
+                            mac.tell_focus(pid, handle, False)
+                            time.sleep(0.02)
 
-            try:
-                yield pid, moment
-            finally:
-                if mac.front_app() != pid:
-                    mac.tell_focus(pid, handle, False)
+            yield pid, moment
 
     def _type_there(self, handle: int, ref: Any, wanted: str) -> bool:
         """Into a field of a web page: as a whole, which Safari only takes in the field that has the focus, or else with keys that only this window gets."""
@@ -828,6 +841,29 @@ class MacDesktop(Commands):
         finally:
             if minimized and not ask(frame, "AXMinimized", False):
                 mac.put(frame, "AXMinimized", True)
+
+    @contextmanager
+    def _aside(self, handle: int) -> Iterator[None]:
+        """A minimized window takes no keys. So for a moment it comes up in the corner of the screen, where little of it shows, and goes down again."""
+        frame = self._frames[handle][1]
+        if not ask(frame, "AXMinimized", False):
+            yield
+            return
+        place = ask(frame, "AXPosition")
+        mac.move_to(frame, 9000, 9000)
+        mac.put(frame, "AXMinimized", False)
+        try:
+            for _ in range(20):
+                time.sleep(0.1)
+                if any(w["kCGWindowNumber"] == handle for w in mac.window_list()):
+                    break
+            time.sleep(0.4)  # it is still on its way out of the Dock
+            yield
+        finally:
+            mac.put(frame, "AXMinimized", True)
+            time.sleep(0.6)
+            if place is not None:
+                mac.move_to(frame, place.x, place.y)
 
     def _type_into(self, handle: int, ref: Any, wanted: str) -> bool:
         with self._with_keys(handle) as (pid, moment):
@@ -916,7 +952,7 @@ class MacDesktop(Commands):
         if not self.types_quietly(handle) or (bar := self._address_bar(handle)) is None:
             return False
         pid, safari, went = self._frames[handle][0], self._window(handle).process == "safari", False
-        with self._user_keeps_focus(pid, {handle}, linger=0.1) as guard:
+        with self._user_keeps_focus(pid, {handle}, linger=0.1) as guard, nullcontext() if safari else self._aside(handle):
             for _ in range(3):
                 was = self._face(handle)
                 if not safari:
@@ -965,7 +1001,7 @@ class MacDesktop(Commands):
                 if turn:
                     names = ["cmd", "[" if names[1] == "left" else "]"]  # back and forward are other keys here
                 was = self._face(handle)
-                with self._stays_minimized(handle), self._with_keys(handle) as (pid, moment):
+                with self._with_keys(handle) as (pid, moment), self._aside(handle):
                     with moment():
                         if wrote is not None and not ask(wrote, "AXFocused", False):  # it was written without the focus
                             mac.put(wrote, "AXFocused", True)

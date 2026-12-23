@@ -100,6 +100,27 @@ def test_an_agent_uses_a_website_while_the_user_types(desktop, user, browser, sh
     assert bool(mac.ask(desktop._frames[window.handle][1], "AXMinimized", False)) == (place == "minimized")
 
 
+def test_keys_reach_a_minimized_browser(desktop, user, browser, shop, monkeypatch):
+    """Without the button that does the same as Enter."""
+    letter, path = user
+    window = desktop.open_url(shop)
+    frame = desktop._frames[window.handle][1]
+    place = mac.ask(frame, "AXPosition")
+    mac.put(frame, "AXMinimized", True)
+    time.sleep(1.5)
+    desktop._bring_to_front(letter.handle)
+    monkeypatch.setattr(desktop, "_enter", lambda *_: False)
+    typing = Typing(0.05)
+    try:
+        desktop.write_text("t", find(desktop, window, "Edit", "Search"), "red kite")
+        desktop.press_keys(window.handle, "enter")
+        assert see(desktop, window).window.title.startswith("red kite by price")
+    finally:
+        typed = typing.stop()
+    assert wait_for(lambda: path.read_text() == typed), (path.read_text(), typed, typing.fronts)
+    assert mac.ask(frame, "AXMinimized") and mac.ask(frame, "AXPosition") == place
+
+
 def test_the_user_types_in_the_same_browser(desktop, browser, shop):
     """Both windows belong to one browser, which has only one idea of who has the keyboard."""
     mine, agents = desktop.open_url(shop), desktop.open_url(shop)

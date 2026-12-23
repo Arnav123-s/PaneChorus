@@ -182,19 +182,22 @@ def test_entries_of_menus_work_without_opening_them(desktop, notepad, user):
 def test_user_can_take_the_mouse_back(desktop, notepad):
     time.sleep(1)
     mac.move(5, 400)
-    index = editor(desktop, notepad).index
+    index, over = editor(desktop, notepad).index, threading.Event()
 
     def push():
         wait_for(lambda: mac.pointer() != (5, 400), 20)
-        time.sleep(0.3)
-        x, y = mac.pointer()
-        mac.move(x + 150, y + 120)
+        while not over.wait(0.1):  # more than once, as a busy computer may be late
+            x, y = mac.pointer()
+            mac.move(x + 150, y + 120)
 
     thread = threading.Thread(target=push)
     thread.start()
-    with pytest.raises(PointerOverride):
-        desktop.click("t", index, True, 28)
-    thread.join()
+    try:
+        with pytest.raises(PointerOverride):
+            desktop.click("t", index, True, 28)
+    finally:
+        over.set()
+        thread.join()
     time.sleep(1)
     assert "real mouse" in desktop.click("t", index, True, 28)  # works again once the mouse is let go
 
