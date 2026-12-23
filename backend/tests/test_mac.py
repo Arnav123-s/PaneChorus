@@ -250,18 +250,27 @@ def test_an_app_that_starts_slowly_gets_one_window(desktop, user):
     subprocess.run(["pkill", "-x", "TextEdit"], check=False)
     assert wait_for(lambda: not mac.running(mac_module._bundle(mac_module.APPS["notepad"])) and not editors())
 
+    stopped = []
+
+    def stop():
+        pid = mac.running(mac_module._bundle(mac_module.APPS["notepad"]))
+        try:
+            return pid and (os.kill(pid, signal.SIGSTOP) or pid)
+        except PermissionError:  # it is not yet a process of this user, just when it starts
+            return 0
+
     def slow_down():
-        pid = wait_for(lambda: mac.running(mac_module._bundle(mac_module.APPS["notepad"])), 20)
-        os.kill(pid, signal.SIGSTOP)
-        time.sleep(2.5)
-        os.kill(pid, signal.SIGCONT)
+        if pid := wait_for(stop, 20):
+            stopped.append(pid)
+            time.sleep(2.5)
+            os.kill(pid, signal.SIGCONT)
 
     slow = threading.Thread(target=slow_down)
     slow.start()
     opened = desktop.open_app("notepad")
     slow.join()
     time.sleep(3)
-    assert editors() == {opened.handle}
+    assert stopped and editors() == {opened.handle}
 
 
 def test_only_listed_apps_and_local_folders_open(desktop):

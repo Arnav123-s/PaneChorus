@@ -20,6 +20,7 @@ from typing import Any
 
 MOST = 0.6
 QUIET = 1.0  # macOS can lose a key that is on its way just when nobody listens any more, so that waits for a pause
+LOST = 1.0  # a key that waited and did not come by here again after this long never will. A busy Mac needs some of it
 OURS = 0x50414E45  # a mark on what has waited already
 
 
@@ -106,9 +107,12 @@ class _Holder:
                 pass
             with self._mac.pool():
                 self._q.CFRunLoopRunInMode(self._q.kCFRunLoopDefaultMode, 0.003 if self._guards or self._held else 0.02, True)
-                if self._held and not self._overtakes() and (time.monotonic() > self._since + MOST or not self._wrong()):
-                    self._go_on()
+                self._turn()
                 self._rest()
+
+    def _turn(self) -> None:
+        if self._held and not self._overtakes() and (time.monotonic() > self._since + MOST or not self._wrong()):
+            self._go_on()
 
     def _rest(self) -> None:
         """Stop listening when no agent needs it, and the user does not type just then."""
@@ -164,11 +168,11 @@ class _Holder:
 
     def _overtakes(self) -> bool:
         """Whether a key that goes on now would arrive before those that have waited, which come by here once more."""
-        return self._passing > 0 and time.monotonic() < self._sent + 0.2
+        return self._passing > 0 and time.monotonic() < self._sent + LOST
 
     def _go_on(self) -> None:
         now = time.monotonic()
-        if now > self._since + MOST:
+        if now > self._since + MOST and self._wrong():
             self._off_until = now + 2  # it did not come back, so do not make the user wait again
         held, self._held = self._held, []
         self._passing, self._sent = len(held), now
