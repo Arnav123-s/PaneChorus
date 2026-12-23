@@ -15,6 +15,17 @@ import type {
 
 export const CURSOR_PALETTE = ['#B4532A', '#2F7F73', '#7256A8', '#3B6EA5', '#A8324E', '#93468F', '#5A5048'];
 
+/** The first of the choices that is taken least. */
+export function rarest<T>(choices: readonly T[], taken: readonly T[]): T {
+  const often = choices.map((choice) => taken.filter((t) => t === choice).length);
+  return choices[often.indexOf(Math.min(...often))];
+}
+
+const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+/** The name on the cursor goes along with the name, unless it is one of its own, such as "CW" for "Claude for work". */
+export const tagFollows = (name: string, tag: string) => letters(name).includes(letters(tag));
+export const tagOf = (name: string) => name.trim().slice(0, 14).trim();
+
 export const DEFAULT_PERMISSIONS: AgentPermissions = {
   readScreen: true,
   virtualInput: true,

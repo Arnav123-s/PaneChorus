@@ -309,7 +309,10 @@ class Demo:
         time.sleep(1)
 
     def give(self, agent: str, task: str, mode: str = "Side by side") -> None:
-        self.page.get_by_role("group", name="Agent").get_by_text(agent, exact=True).click()
+        # On the animal itself, as most people would.
+        who = self.page.get_by_role("group", name="Agent").locator("label").filter(has=self.page.get_by_text(agent, exact=True))
+        who.locator("[data-pet]").click()
+        expect(who.get_by_role("radio")).to_be_checked()
         if not self.page.get_by_role("button", name=mode, exact=True).is_visible():
             self.page.get_by_role("button", name="How they work").click()
         self.page.get_by_role("button", name=mode, exact=True).click()
@@ -426,7 +429,7 @@ class Demo:
         self.give("Qwen", task)
         expect(card.get_by_text("Needs your OK")).to_be_visible(timeout=120_000)
         waiting = target.exists()
-        self.say("Nothing happens while it waits. We press Deny.", 5)
+        self.say("Nothing happens while it waits. We press No.", 5)
         card.get_by_role("button", name="No", exact=True).click()
         first = finished(1, 60)
         report("A denied deletion does not happen", waiting and target.exists() and first[0]["status"] == "denied", story(first))

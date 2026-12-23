@@ -161,6 +161,7 @@ export function GroupChatView({ state, run, onOpenStudio }: { state: StudioState
           />
         )}
         <Card title="Members" hint="Turn off agents that should not speak in chats.">
+          {inChat.length === 0 && <p className="text-sm text-slate-500 dark:text-slate-400">Nobody yet. Set up your first agent under Home.</p>}
           <ul className="space-y-3">
             {inChat.map((agent) => (
               <li key={agent.id} className="flex items-center gap-3">

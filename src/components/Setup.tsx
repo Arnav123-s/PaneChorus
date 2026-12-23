@@ -34,7 +34,7 @@ export function Setup({ state, run, onMore }: { state: StudioState; run: Run; on
   const [checking, setChecking] = useState('');
   const [local, setLocal] = useState(LOCAL_MODELS[0].id);
   const find = (provider: AgentProvider) =>
-    state.agents.find((a) => a.provider === provider && (provider !== 'openai_compatible' || a.endpoint.includes(':11434')));
+    [...state.agents, ...(state.starters ?? [])].find((a) => a.provider === provider && (provider !== 'openai_compatible' || a.endpoint.includes(':11434')));
 
   /** The official program shows its own sign-in. The agent is made first, if there is none yet. */
   const signIn = (provider: AgentProvider, fresh: Partial<AgentProfile>) =>

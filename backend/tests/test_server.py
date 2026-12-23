@@ -540,3 +540,63 @@ async def test_programs_and_sign_in_on_a_mac(tmp_path, monkeypatch):
     providers.Path(file).unlink()
     assert opener == ["open", "-a", "Terminal"] and file.endswith(".command") and f"exec '{desktop_copy}'" in text and 'rm -f "$0"' in text
 
+
+
+def shown(store):
+    return [a["id"] for a in store.agents if a["added"]]
+
+
+def as_new(store):
+    """The other tests start with everybody connected."""
+    store.data = Store(store.directory / "nowhere").data
+    assert shown(store) == []  # a new user has no agents yet, only suggestions for the setup
+    return store
+
+
+async def test_only_agents_that_the_user_connected_are_theirs(client, monkeypatch):
+    store = as_new(client.engine.store)
+
+    async def check(agent):
+        return ("ready", "ok") if agent["id"] == "agent-claude-code" else ("unconfigured", "not installed")
+
+    monkeypatch.setattr(providers, "check", check)
+    await client.engine.check_all()
+    assert shown(store) == ["agent-claude-code"] and store.default_agent()["id"] == "agent-claude-code"
+    assert sum(a["isDefault"] for a in store.agents) == 1
+    # One that worked before stays, whatever happens to it, and so does one with a key that is not right yet.
+    monkeypatch.setattr(providers, "check", lambda _agent: asyncio.sleep(0, ("error", "no answer")))
+    await client.engine.check_all()
+    await client.put("/api/agents/agent-gemini/key", json={"key": "k"}, headers=AUTH)
+    assert shown(store) == ["agent-gemini", "agent-claude-code"] and store.default_agent()["id"] == "agent-claude-code"
+
+
+async def test_a_suggestion_nobody_sees_keeps_no_name_from_the_user(client):
+    store = as_new(client.engine.store)
+    mine = {"name": "Gemini", "shortTag": "Gemini", "provider": "openai_compatible", "model": "m", "endpoint": "http://127.0.0.1:1/v1", "cursorColor": "#112233"}
+    answer = await client.put("/api/agents", json=mine, headers=AUTH)
+    assert answer.status == 200
+    assert [a["name"] for a in store.agents if a["added"]] == ["Gemini"] and store.agent("agent-gemini") is None
+    assert store.default_agent()["id"] == (await answer.json())["id"]
+    assert (await client.put("/api/agents", json={**mine, "name": "Other"}, headers=AUTH)).status == 400  # that one is seen
+
+
+def test_agents_from_before_are_all_kept(tmp_path):
+    store = Store(tmp_path)
+    for agent in store.agents:
+        del agent["added"]
+    store.agent("agent-ollama")["lastStatus"] = "unreachable"
+    store.agent("agent-gemini").update(lastStatus="unconfigured", pet="frog")
+    store.agent("agent-claude")["paidBy"] = "API key"
+    store.agent("agent-codex")["lastStatus"] = "ready"
+    store.data["sessions"] = [{"agentName": "Claude Code CLI"}]
+    store.agents.append({**store.agent("agent-ollama"), "id": "agent-mine", "name": "Mine"})
+    store.save()
+    assert shown(Store(tmp_path)) == ["agent-gemini", "agent-claude", "agent-codex", "agent-claude-code", "agent-mine"]
+
+
+def test_a_new_user_is_asked_by_the_pet_and_others_as_before(tmp_path):
+    store = Store(tmp_path)
+    assert store.data["settings"]["askStyle"] == "pet"
+    store.data["settings"]["askStyle"] = "card"
+    store.save()
+    assert Store(tmp_path).data["settings"]["askStyle"] == "card"

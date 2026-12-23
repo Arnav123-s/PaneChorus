@@ -1,5 +1,5 @@
 import { AlertCircle, Menu, Moon, OctagonX, Pause, Play, PlugZap, Sun } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { send, useStudio } from './api';
 import { AgentsView } from './components/AgentsView';
 import { ApprovalStack } from './components/ApprovalStack';
@@ -29,7 +29,12 @@ const TITLES: Record<NavSection, string> = {
 };
 
 export default function App() {
-  const { state, connection, error, clearError, run } = useStudio();
+  const { state: whole, connection, error, clearError, run } = useStudio();
+  const state = useMemo(() => whole && {
+    ...whole,
+    agents: whole.agents.filter((a) => a.added !== false),
+    starters: whole.agents.filter((a) => a.added === false),
+  }, [whole]);
   const [section, setSection] = useState<NavSection>('studio');
   const [menuOpen, setMenuOpen] = useState(false);
   const { look, dark, change } = useLook();
@@ -55,7 +60,7 @@ export default function App() {
   }
 
   const working = state.tasks.filter(isActive).length;
-  const allPaused = state.agents.every((a) => a.paused);
+  const allPaused = state.agents.length > 0 && state.agents.every((a) => a.paused);
 
   return (
     <Team.Provider value={state}>

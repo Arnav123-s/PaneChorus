@@ -367,11 +367,14 @@ async def save_agent(request):
     data = await body(request)
     clean = clean_agent(data)
     agent = engine.store.agent(str(data.get("id", "")))
-    tag = re.sub(r"[^a-z0-9]+", "", clean["shortTag"].lower())
+    letters = lambda text: re.sub(r"[^a-z0-9]+", "", text.lower())
+    tag = letters(clean["shortTag"])
+    # A suggestion that the user never connected does not show, so it may not keep a name from anybody. The setup makes a new one if needed.
+    same = [a for a in engine.store.agents if a is not agent and not a.get("added", True) and (letters(a["shortTag"]) == tag or a["name"].lower() == clean["name"].lower())]
     for other in engine.store.agents:
-        if other is not agent and re.sub(r"[^a-z0-9]+", "", other["shortTag"].lower()) == tag:
+        if other is not agent and other not in same and letters(other["shortTag"]) == tag:
             raise EngineError(f"Another agent already uses the name tag '{clean['shortTag']}'.")
-    names = {n.lower() for other in engine.store.agents if other is not agent for n in (other["name"], *other.get("nicknames", []))}
+    names = {n.lower() for other in engine.store.agents if other is not agent and other not in same for n in (other["name"], *other.get("nicknames", []))}
     if clean["name"].lower() in names and agent:
         raise EngineError(f"Another agent is already called '{clean['name']}'.")
     wish = clean["name"][:44]
@@ -390,6 +393,9 @@ async def save_agent(request):
     if agent.get("name") != clean["name"]:
         agent["namedBy"] = "you"
     agent.update(clean)
+    engine.store.add_agent(agent)
+    for other in same:
+        engine.store.agents.remove(other)
     if changed:
         agent.pop("lastModel", None)
         agent.pop("paidBy", None)
@@ -411,7 +417,7 @@ async def delete_agent(request):
         raise EngineError("Stop this agent before deleting it.")
     engine.store.agents.remove(agent)
     if agent.get("isDefault"):
-        engine.store.agents[0]["isDefault"] = True
+        next((a for a in engine.store.agents if a.get("added", True)), engine.store.agents[0])["isDefault"] = True
     for chat in list(engine.store.data["chats"]):
         if agent["id"] in chat["members"]:
             chat["members"].remove(agent["id"])
@@ -575,6 +581,7 @@ async def save_key(request):
         secrets_store.set_key(request.match_info["id"], str(data.get("key", "")).strip())
     except Exception as exc:
         raise EngineError("This computer has no place to save keys (Windows Credential Manager, the keychain of a Mac or a Linux keyring). Use an environment variable instead.") from exc
+    engine.store.add_agent(engine.store.agent(request.match_info["id"]))
     await engine.check_agent(request.match_info["id"])
     return web.json_response({"status": engine.store.agent(request.match_info["id"])["lastStatus"]})
 

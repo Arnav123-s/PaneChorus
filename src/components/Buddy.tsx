@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from 'react';
 import shapes from '../../backend/panechorus/pets.json';
 import { createPortal } from 'react-dom';
-import { doingNow, isActive, moodSays, plainSummary, originOf, type Mood } from '../labels';
+import { CURSOR_PALETTE, doingNow, isActive, moodSays, plainSummary, originOf, rarest, type Mood } from '../labels';
 import type { AgentProfile, AgentTask, StudioState } from '../types';
 import type { Life } from './useLives';
 
@@ -107,7 +107,7 @@ export function Buddy({ color, mood = 'idle', size = 48, name, agentId, pet, lif
   return (
     <span
       ref={box}
-      className={`buddy buddy-${mood} ${petted ? `buddy-petted buddy-trick-${petted % 3}` : ''} buddy-${asleep ? 'nap' : act} relative inline-block shrink-0`}
+      className={`buddy buddy-${mood} ${petted ? `buddy-petted buddy-trick-${petted % 3}` : ''} buddy-${asleep ? 'nap' : act} relative inline-block shrink-0 *:pointer-events-none`} // the parts change while it is pressed, and then the browser sees no click
       style={{ '--px': `${pixel}px` } as CSSProperties}
       role={name ? 'img' : undefined}
       aria-label={name ? `${name}: ${moodSays[mood]}` : undefined}
@@ -232,6 +232,12 @@ function Summary({ agent, agents, tasks, at }: { agent: AgentProfile; agents: Ag
     document.body,
   );
 }
+
+/** For a new agent: a pet and a color that the others have least, so that nobody gets a twin. */
+export const newLook = (agents: AgentProfile[]) => ({
+  pet: rarest(Object.keys(PETS), agents.map((a) => a.pet ?? 'cat')),
+  cursorColor: rarest(CURSOR_PALETTE, agents.map((a) => a.cursorColor)),
+});
 
 export function PetPicker({ value, color, onChange }: { value: string; color: string; onChange: (pet: string) => void }) {
   return (

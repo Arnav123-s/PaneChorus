@@ -58,6 +58,8 @@ export interface AgentProfile {
   lastModel?: string;
   paidBy?: string;
   permissions: AgentPermissions;
+  /** False for a suggestion of the setup that the user never connected. */
+  added?: boolean;
   lastStatus: AgentStatus;
   lastMessage: string;
   lastCheckedAt: string | null;
@@ -235,6 +237,8 @@ export interface SessionRecord {
 }
 
 export interface StudioState {
+  /** Agents that the setup can wake up, and that the user never connected. Split off from the agents in App.tsx. */
+  starters?: AgentProfile[];
   version: string;
   mcpCommand: string[];
   desktopAvailable: boolean;

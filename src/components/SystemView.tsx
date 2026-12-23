@@ -16,11 +16,11 @@ export function SystemView({ state, run }: { state: StudioState; run: Run }) {
   const checks: [boolean, string, string][] = [
     [true, 'Desktop service', `Version ${state.version}, reachable from this computer only.`],
     [state.desktopAvailable, 'Desktop control', state.desktopNote || service],
-    [ready.length > 0, 'Agents', ready.length ? `Ready: ${ready.map((a) => a.name).join(', ')}.` : 'No agent is ready. Set one up on the Agents page.'],
+    [ready.length > 0, 'Agents', ready.length ? `Ready: ${ready.map((a) => a.name).join(', ')}.` : 'No agent is ready. Set one up under My agents.'],
   ];
   const testAll = async () => {
     setTesting(true);
-    await run(Promise.all(state.agents.map((a) => send('POST', `/agents/${a.id}/test`))));
+    await run(Promise.all([...state.agents, ...(state.starters ?? [])].map((a) => send('POST', `/agents/${a.id}/test`))));
     setTesting(false);
   };
 

@@ -64,9 +64,9 @@ def draw(request: dict, scale: float = 1.0) -> tuple[Image.Image, dict[str, tupl
     if (request.get("review") or {}).get("verdict") == "be_careful":
         content.append((f"{request['review']['agentName'][:24]} says: be careful. See PaneChorus.", small, "#8f2f2a"))
 
-    names = {"guide": ("End", "Done, next"), "borrow": ("Not now", "Allow once")}.get(kind, ("Deny", "Allow once"))
+    names = {"guide": ("End", "Done, next"), "borrow": ("Not now", "Yes, once")}.get(kind, ("No", "Yes, do it"))  # the same words as in the app
     answers = [("no", names[0])] + ([("yes", names[1])] if complete else [])
-    answers += [("always", "Allow for this task")] if complete and request.get("canRemember") else []
+    answers += [("always", "Always, for this task")] if complete and request.get("canRemember") else []
 
     line, top = px(19), px(40)
     height = top + line * len(content) + px(52)

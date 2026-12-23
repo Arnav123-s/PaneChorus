@@ -430,7 +430,7 @@ class Engine:
                 agent["model"] = model
                 self.store.save()
                 self.download = None
-                agent["lastStatus"], agent["lastMessage"] = await providers.check(agent)
+                await self.check_agent(agent["id"])
             except providers.ProviderError as exc:
                 self.download["error"] = str(exc)
             self.on_change()
@@ -1893,6 +1893,7 @@ class Engine:
         agent.update(lastStatus=status, lastMessage=message, lastCheckedAt=now_iso())
         if status == "ready":
             agent["paidBy"] = providers.paid_by(agent, message)
+            self.store.add_agent(agent)
         self.store.save()
         self.on_change()
 

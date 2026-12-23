@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completeMention, DEFAULT_PERMISSIONS, filterAgents, filterSessions, handleOf, mentionMatches, moodOf, plainStep, plainSummary, teamsOf, originOf } from './labels.ts';
+import { completeMention, DEFAULT_PERMISSIONS, filterAgents, filterSessions, handleOf, mentionMatches, moodOf, plainStep, plainSummary, rarest, tagFollows, tagOf, teamsOf, originOf } from './labels.ts';
 import type { AgentProfile, AgentTask, SessionRecord } from './types.ts';
 
 const agent = (values: Partial<AgentProfile>): AgentProfile => ({
@@ -71,4 +71,18 @@ test('says which model works, and on whose account', () => {
   assert.equal(originOf({ provider: 'claude_cli', model: 'default', lastModel: 'claude-opus-5-6[1m]', paidBy: 'Claude Max plan' }), 'claude-opus-5-6 · Claude Max plan');
   assert.equal(originOf({ provider: 'codex_cli', model: 'default' }), 'Codex CLI');
   assert.equal(originOf({ provider: 'openai_compatible', model: 'qwen2.5:7b', paidBy: 'on this computer' }), 'qwen2.5:7b · on this computer');
+});
+
+test('a new agent gets what the others have least', () => {
+  assert.equal(rarest(['cat', 'dog', 'frog'], []), 'cat');
+  assert.equal(rarest(['cat', 'dog', 'frog'], ['cat', 'dog', 'cat']), 'frog');
+  assert.equal(rarest(['cat', 'dog'], ['cat', 'dog', 'cat']), 'dog');
+});
+
+test('the name on the cursor goes along with the name, unless it is one of its own', () => {
+  assert.equal(tagFollows('Local Ollama', 'Ollama'), true);
+  assert.equal(tagFollows('Claude Code CLI', 'ClaudeCode'), true);
+  assert.equal(tagFollows('Claude for work', 'CW'), false);
+  assert.equal(tagFollows('', ''), true);
+  assert.equal(tagOf(' My helper for letters '), 'My helper for');
 });

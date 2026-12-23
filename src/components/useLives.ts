@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { APART, misplaced, roomFor, type Place } from '../room';
 import { still } from './Buddy';
 
 export type Act = 'rest' | 'walk' | 'hop' | 'nap' | 'play' | 'eat';
@@ -32,6 +33,20 @@ export function useLives(field: RefObject<HTMLElement | null>, pets: { id: strin
     now.current = { ...now.current, [id]: { ...(now.current[id] ?? HOME), ...life } };
     setLives(now.current);
   };
+  const drawn = (id: string) => {
+    const place = spot(id);
+    return place ? Math.round(new DOMMatrix(getComputedStyle(place).transform).m41) : 0;
+  };
+  const placeOf = (id: string): Place | null => {
+    const at = home(id);
+    return at && { home: at.x, y: at.y, at: drawn(id), to: (now.current[id] ?? HOME).x };
+  };
+  /** How far it may go without leaving the meadow or covering somebody. */
+  const room = (id: string): [number, number] => {
+    const me = placeOf(id);
+    const others = all.current.flatMap((p) => (p.id === id ? [] : placeOf(p.id) ?? []));
+    return me ? roomFor(me, others, field.current!.clientWidth) : [0, 0];
+  };
   const be = (id: string, act: Act, ms: number) => {
     set(id, { act });
     plan.current[id] = { until: Date.now() + ms };
@@ -45,12 +60,21 @@ export function useLives(field: RefObject<HTMLElement | null>, pets: { id: strin
   };
 
   useEffect(() => {
+    let wide = 0;
     const timer = window.setInterval(() => {
       const width = field.current?.clientWidth;
       if (document.hidden || !width) return;
       if (still()) {
         if (Object.keys(now.current).length) setLives((now.current = {}));
         return;
+      }
+      if (width !== wide) {
+        wide = width;
+        // The homes have moved, so whoever is in the way starts again from there.
+        if (misplaced(all.current.flatMap((p) => placeOf(p.id) ?? []), width)) {
+          plan.current = {};
+          setLives((now.current = {}));
+        }
       }
       const time = Date.now();
       const idle: string[] = [];
@@ -71,16 +95,20 @@ export function useLives(field: RefObject<HTMLElement | null>, pets: { id: strin
         const luck = Math.random();
         const here = home(id);
         if (!here) continue;
-        const friend = luck < 0.25 && idle.find((other) => other !== id && time >= plan.current[other].until && home(other)?.y === here.y && Math.abs(home(other)!.x - here.x) < reach * 2);
+        const friend = luck < 0.25 && idle.find((other) => {
+          const there = home(other);
+          if (other === id || time < plan.current[other].until || there?.y !== here.y || Math.abs(there.x - here.x) >= reach * 2) return false;
+          return !all.current.some((p) => { const at = home(p.id); return at?.y === here.y && (at.x - here.x) * (at.x - there.x) < 0; }); // nobody lives between them
+        });
         if (friend) {
           const there = home(friend)!;
           const middle = (here.x + there.x) / 2;
           const side = here.x < there.x ? -1 : 1;
-          walk(id, middle + side * 38 - here.x, { act: 'play', ms: 3200 });
-          walk(friend, middle - side * 38 - there.x, { act: 'play', ms: 3200 });
+          walk(id, middle + side * (APART / 2 + 6) - here.x, { act: 'play', ms: 3200 });
+          walk(friend, middle - side * (APART / 2 + 6) - there.x, { act: 'play', ms: 3200 });
         } else if (luck < 0.7) {
-          const to = some(Math.max(-reach, 44 - here.x), Math.min(reach, width - 44 - here.x));
-          walk(id, Math.round(to / 3) * 3, { act: 'rest', ms: some(1500, 5000) });
+          const [from, to] = room(id);
+          walk(id, Math.round(some(Math.max(-reach, from), Math.min(reach, to))), { act: 'rest', ms: some(1500, 5000) });
         } else if (luck < 0.8) be(id, 'hop', 1000);
         else if (luck < 0.88) be(id, 'nap', some(7000, 13000));
         else be(id, 'rest', some(2000, 5000));
@@ -94,7 +122,7 @@ export function useLives(field: RefObject<HTMLElement | null>, pets: { id: strin
   const hold = (id: string, on: boolean) => {
     const place = spot(id);
     if (!place || !all.current.find((p) => p.id === id)?.free) return;
-    if (on) set(id, { x: Math.round(new DOMMatrix(getComputedStyle(place).transform).m41), act: 'rest', ms: 0, steps: 1 });
+    if (on) set(id, { x: drawn(id), act: 'rest', ms: 0, steps: 1 });
     plan.current[id] = { until: Date.now() + 1500, held: on };
   };
 
@@ -109,8 +137,9 @@ export function useLives(field: RefObject<HTMLElement | null>, pets: { id: strin
     if (!near) return;
     const id = Date.now();
     setTreat({ x, y: near.at.y - edge.top + (spot(near.id)?.offsetHeight ?? 78) - 14, id });
+    const [from, until] = room(near.id);
     const to = x - near.at.x + (x > near.at.x + (now.current[near.id]?.x ?? 0) ? -26 : 26);
-    walk(near.id, to, { act: 'eat', ms: 1800 }, SPEED * 3);
+    walk(near.id, Math.min(Math.max(to, from), until), { act: 'eat', ms: 1800 }, SPEED * 3);
     window.setTimeout(() => {
       setTreat((t) => (t?.id === id ? null : t));
       if (now.current[near.id]?.act === 'eat') be(near.id, 'hop', 1000);

@@ -29,6 +29,7 @@ def _agent(**values: Any) -> dict[str, Any]:
         "envVarName": "",
         "supportsVision": False,
         "isDefault": False,
+        "added": False,  # only a suggestion for the setup, until the user connects or changes it
         "notes": "",
         "pet": "cat",
         "cursor": "pet",  # how it appears on the screen, see cursors.py
@@ -161,7 +162,7 @@ DEFAULT_STATE: dict[str, Any] = {
         "voiceHears": "app",  # voice.py on this computer, "browser", or the id of an agent whose service does it
         "voiceSpeaks": "computer",  # or the id of an agent whose service does it
         "voiceOnlyMe": False,
-        "askStyle": "card",  # or "pet", "pointer" or "hidden", see companion.py
+        "askStyle": "pet",  # or "card", "pointer" or "hidden", see companion.py
     },
     "routing": {"visionAgentId": "", "terminalAgentId": "", "safetyReviewAgentId": ""},
     "chats": [{"id": "all", "name": "Everyone", "members": []}],  # no members means every agent
@@ -198,10 +199,19 @@ class Store:
                 self.data[key] = saved[key]
         for agent in self.data["agents"]:
             agent["permissions"] = {**DEFAULT_PERMISSIONS, **agent["permissions"]}
+            agent.setdefault("added", self._was_used(agent))
         if not any(c["id"] == "all" for c in self.data["chats"]):
             self.data["chats"] = copy.deepcopy(DEFAULT_STATE["chats"]) + self.data["chats"]
         if not self.data["agents"]:
             self.data["agents"] = copy.deepcopy(DEFAULT_STATE["agents"])
+
+    def _was_used(self, agent: dict[str, Any]) -> bool:
+        """For data from before "added" was noted: everything but a suggestion that nobody ever touched."""
+        fresh = next((a for a in DEFAULT_STATE["agents"] if a["id"] == agent["id"]), None)
+        if not fresh or agent.get("lastStatus") == "ready" or agent.get("paidBy"):
+            return True
+        told = ("isDefault", "lastStatus", "lastMessage", "lastCheckedAt")
+        return any(agent.get(k, v) != v for k, v in fresh.items() if k not in told) or agent["name"] in {s.get("agentName") for s in self.data["sessions"]}
 
     def save(self) -> None:
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -224,6 +234,13 @@ class Store:
 
     def default_agent(self) -> dict[str, Any]:
         return next((a for a in self.agents if a.get("isDefault")), self.agents[0])
+
+    def add_agent(self, agent: dict[str, Any]) -> None:
+        """From now on it is one of the user's agents. The first one becomes the default."""
+        agent["added"] = True
+        if not self.default_agent().get("added", True):
+            for other in self.agents:
+                other["isDefault"] = other is agent
 
     def add_message(self, message: dict[str, Any]) -> None:
         self.data["messages"] = (self.data["messages"] + [message])[-500:]

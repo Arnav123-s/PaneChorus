@@ -32,7 +32,7 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
   const [voiceProblem, setVoiceProblem] = useState('');
   const box = useRef<HTMLInputElement>(null);
   const ready = state.agents.filter((a) => a.lastStatus === 'ready');
-  const checked = state.agents.every((a) => a.lastStatus !== 'unknown');
+  const checked = [...state.agents, ...(state.starters ?? [])].every((a) => a.lastStatus !== 'unknown');
   const chosen = agentId === 'all' || ready.some((a) => a.id === agentId && !a.paused) ? agentId : 'auto';
   const canShare = state.agents.some((a) => !a.paused && (a.permissions.delegateTasks || (a.rank ?? 'helper') !== 'helper'));
   const together = chosen === 'all' && share && canShare;

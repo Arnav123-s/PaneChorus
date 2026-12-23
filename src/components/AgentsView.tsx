@@ -1,9 +1,9 @@
 import { Check, Copy, MousePointer2, MousePointerBan, Pause, Pencil, PawPrint, Play, PlugZap, Plus, Trash2, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { send, type Run } from '../api';
-import { AGENT_STATUS, CURSOR_PALETTE, DEFAULT_PERMISSIONS, filterAgents, isActive, moodOf, originOf, PROVIDER_LABELS, RANK_LABELS } from '../labels';
+import { AGENT_STATUS, CURSOR_PALETTE, DEFAULT_PERMISSIONS, filterAgents, isActive, moodOf, originOf, PROVIDER_LABELS, RANK_LABELS, tagFollows, tagOf } from '../labels';
 import type { AgentPermissions, AgentProfile, AgentProvider, Rank, RoutingConfig, StudioState } from '../types';
-import { Buddy, CursorPicker, PetPicker } from './Buddy';
+import { Buddy, CursorPicker, newLook, PetPicker } from './Buddy';
 import { Setup } from './Setup';
 import { Button, Card, Field, IconButton, INPUT, Segmented, Toggle } from './ui';
 
@@ -63,6 +63,7 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
   const [deleting, setDeleting] = useState('');
   const [connecting, setConnecting] = useState(false);
   const visible = filterAgents(state.agents, kind, query);
+  const fresh = { ...EMPTY, ...newLook(state.agents) };
   const unnamed = state.agents.filter((a) => a.lastStatus === 'ready' && !a.namedBy).length;
 
   const test = async (id: string) => {
@@ -90,7 +91,7 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
               <PawPrint className="h-4 w-4" /> {choosing === 'all' ? 'They are choosing…' : 'Let them pick names'}
             </Button>
           )}
-          <Button onClick={() => setDraft(EMPTY)}>
+          <Button onClick={() => setDraft(fresh)}>
             <Plus className="h-4 w-4" /> Add by hand
           </Button>
           <Button variant="primary" aria-expanded={connecting} onClick={() => setConnecting((c) => !c)}>
@@ -98,9 +99,9 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
           </Button>
         </div>
       </div>
-      {connecting && <Setup state={state} run={run} onMore={() => setDraft(EMPTY)} />}
+      {(connecting || state.agents.length === 0) && <Setup state={state} run={run} onMore={() => setDraft(fresh)} />}
 
-      <Card className="!p-0 divide-y divide-slate-100 dark:divide-slate-800">
+      {state.agents.length > 0 && <Card className="!p-0 divide-y divide-slate-100 dark:divide-slate-800">
         {visible.length === 0 && <p className="p-6 text-sm text-center text-slate-500">No agent matches.</p>}
         {visible.map((agent) => {
           const status = AGENT_STATUS[agent.lastStatus];
@@ -160,11 +161,11 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
                 </IconButton>
                 <IconButton
                   label={`Duplicate ${agent.name}`}
-                  onClick={() => setDraft({ ...agent, id: undefined, name: `${agent.name} 2`, shortTag: `${agent.shortTag.slice(0, 13)}2` })}
+                  onClick={() => setDraft({ ...agent, ...newLook(state.agents), id: undefined, name: `${agent.name.slice(0, 44)} 2`, shortTag: `${agent.shortTag.slice(0, 13)}2` })}
                 >
                   <Copy className="h-3.5 w-3.5" />
                 </IconButton>
-                {state.agents.length > 1 &&
+                {state.agents.length + (state.starters?.length ?? 0) > 1 &&
                   (deleting === agent.id ? (
                     <Button variant="danger" onBlur={() => setDeleting('')} autoFocus onClick={() => run(send('DELETE', `/agents/${agent.id}`))}>
                       Delete
@@ -178,7 +179,7 @@ export function AgentsView({ state, run }: { state: StudioState; run: Run }) {
             </div>
           );
         })}
-      </Card>
+      </Card>}
 
       <Card title="Who does what">
         <div className="grid sm:grid-cols-3 gap-4">
@@ -207,6 +208,7 @@ function AgentForm({ initial, rooms, onClose }: { initial: Draft; rooms: boolean
   const [key, setKey] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [follows, setFollows] = useState(!initial.id || tagFollows(initial.name, initial.shortTag));
   const [offered, setOffered] = useState<string[]>([]);
   const set = (values: Partial<Draft>) => setForm((f) => ({ ...f, ...values }));
   const cli = form.provider.endsWith('_cli');
@@ -242,10 +244,10 @@ function AgentForm({ initial, rooms, onClose }: { initial: Draft; rooms: boolean
         </div>
         <div className="p-5 grid sm:grid-cols-2 gap-4">
           <Field label="Name">
-            <input required autoFocus maxLength={48} value={form.name} onChange={(e) => set({ name: e.target.value })} className={INPUT} />
+            <input required autoFocus maxLength={48} value={form.name} onChange={(e) => set({ name: e.target.value, ...(follows && { shortTag: tagOf(e.target.value) }) })} className={INPUT} />
           </Field>
           <Field label="Name on its cursor">
-            <input maxLength={14} value={form.shortTag} onChange={(e) => set({ shortTag: e.target.value })} className={INPUT} />
+            <input maxLength={14} value={form.shortTag} onChange={(e) => { setFollows(false); set({ shortTag: e.target.value }); }} className={INPUT} />
           </Field>
           <Field label="Provider">
             <select
