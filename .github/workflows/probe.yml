@@ -1,0 +1,50 @@
+name: Probe (temporary)
+# Finds out where a test on Windows waits. It goes away again before this pull request is merged.
+on: { pull_request: { paths: [.github/workflows/probe.yml] } }
+permissions: { contents: read }
+concurrency: { group: "probe-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix: { run: [1, 2, 3, 4, 5, 6], what: ["", "tests/test_news.py tests/test_windows.py"] }
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: backend, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements*.txt }
+      - run: pip install -r requirements-dev.txt
+      - run: |
+          cat > sampler.py <<'PY'
+          import ctypes, subprocess, sys, threading, time, traceback
+          test, began = [""], [0.0]
+          def look():
+              main = threading.main_thread().ident
+              user32 = ctypes.WinDLL("user32")
+              while True:
+                  time.sleep(1.5)
+                  if "too_late" not in test[0] or time.monotonic() - began[0] < 7.5:
+                      continue
+                  lines = [f"@@ {time.monotonic() - began[0]:.1f} s"]
+                  for ident, frame in sys._current_frames().items():
+                      name = next((t.name for t in threading.enumerate() if t.ident == ident), "?")
+                      if ident == threading.get_ident():
+                          continue
+                      where = [f"{f.filename.replace(chr(92), '/').split('/')[-1]}:{f.lineno} {f.name}" for f in traceback.extract_stack(frame)]
+                      lines.append(f"@@   {'MAIN' if ident == main else name}: {' < '.join(where[::-1][:7])}")
+                  title = ctypes.create_unicode_buffer(200)
+                  front = user32.GetForegroundWindow()
+                  user32.InternalGetWindowText(front, title, 200)
+                  lines.append(f"@@   in front: {front} {title.value!r}")
+                  if time.monotonic() - began[0] < 12:
+                      t = time.monotonic()
+                      out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
+                      lines.append(f"@@   tasklist took {time.monotonic() - t:.1f} s: " + " ".join(",".join(l.split('","')[:2]) for l in out.splitlines() if l.startswith(('"explorer', '"python', '"Shell', '"dwm', '"Werf'))))
+                  sys.__stderr__.write("\n".join(lines) + "\n"); sys.__stderr__.flush()
+          threading.Thread(target=look, daemon=True).start()
+          def pytest_runtest_logstart(nodeid, location):
+              test[0], began[0] = nodeid, time.monotonic()
+          PY
+          PYTHONPATH=. python -m pytest -v -s -p sampler ${{ matrix.what }}
