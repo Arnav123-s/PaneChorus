@@ -335,7 +335,7 @@ class _Screen:
         for cursor in self._cursors.values():
             its = cursor["is"]
             if look:
-                cursor["seen"] = self._can_be_seen(cursor["behind"], its.glide.goal, there)
+                cursor["seen"] = self._stays(cursor, there, now)
             place = its.place(now) if cursor["seen"] else FAR
             if place != cursor["shown"]:
                 self._put(cursor["window"], *place)
@@ -353,6 +353,10 @@ class _Screen:
                 found.append((window["kCGWindowNumber"], box["X"], box["Y"], box["X"] + box["Width"], box["Y"] + box["Height"]))
         return found
 
+    def _stays(self, cursor: dict, stack: list[tuple[int, float, float, float, float]], now: float) -> bool:
+        window = cursor["behind"]
+        return cursor["is"].stay_with(next((box for n, *box in stack if n == window), None), lambda point: self._can_be_seen(window, point, stack), now)
+
     @staticmethod
     def _can_be_seen(window: int, point: tuple[int, int], stack: list[tuple[int, float, float, float, float]]) -> bool:
         return not window or next((n for n, left, top, right, bottom in stack if left <= point[0] < right and top <= point[1] < bottom), 0) == window
@@ -367,7 +371,8 @@ class _Screen:
             first = cursors.draw(*look, self._scale * self._fine, *its.frame(now))
             cursor = self._cursors[agent_id] = {"is": its, "window": self._window(first, *FAR, self._fine), "shown": None, "frame": None}
         cursor["is"].go(goal, doing, word, now)
-        cursor.update(behind=window, seen=self._can_be_seen(window, goal, self._stack()))
+        cursor["behind"] = window
+        cursor["seen"] = self._stays(cursor, self._stack(), now)
         old = self._outlines.pop(agent_id, None)
         if old:
             old.close()

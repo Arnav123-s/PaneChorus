@@ -111,6 +111,15 @@ async def test_an_answer_further_down_the_page(engine, desktop, until):
     assert 1 <= sum(s["action"] == "scroll" for s in task.steps) <= 3
 
 
+@pytest.mark.parametrize("lines", range(5, 20))
+async def test_an_answer_that_is_cut_off_at_the_edge(engine, desktop, until, monkeypatch, lines):
+    """The question can be the last line that shows. A small model then takes an answer that belongs to another question."""
+    monkeypatch.setattr("website.SHOWN", lines)
+    engine = engine(on_page=lambda prompt: {"on_page": True, "answer": "Within 45 days." if "45 days" in prompt else "From Monday to Friday."})
+    task = await run(engine, until, f"Open {SHOP}/questions and tell me how long I can send things back")
+    assert task.status == "completed" and task.summary == "Within 45 days.", task.steps
+
+
 async def test_an_answer_that_needs_the_search_of_the_site(engine, desktop, until):
     engine = engine(on_page=lambda prompt: {"on_page": "65 euros" in prompt, "answer": "65 euros."}, words={"words": "Storm"})
     task = await run(engine, until, "How much is the Kite Storm on shop.example.com?")

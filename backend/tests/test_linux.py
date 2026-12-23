@@ -290,6 +290,39 @@ def test_cursor_is_drawn_but_lets_clicks_through(desktop, notepad):
         overlay.close()
 
 
+def pink_at(desktop):
+    """The middle of what is pink on the screen."""
+    picture = Image.open(io.BytesIO(desktop.screenshot(max_width=10_000))).convert("RGB")
+    found = [(n % picture.width, n // picture.width) for n, (r, g, b) in enumerate(zip(*[iter(picture.tobytes())] * 3)) if r > 200 and g < 80 and b > 200]
+    return tuple(sum(p[n] for p in found) / len(found) for n in (0, 1)) if len(found) > 100 else None
+
+
+def move_window(desktop, handle, x, y):
+    desktop._screen.window(handle).configure(x=x, y=y)
+    desktop._screen.display.sync()
+
+
+def test_a_pointer_goes_along_when_its_window_is_moved(desktop, notepad):
+    """People move windows while an agent thinks, and an app can open somewhere else than it first says."""
+    overlay = create_overlay()
+    try:
+        desktop._bring_to_front(notepad.handle)
+        area = editor(desktop, notepad).rect
+        overlay.show("a", "Tester", "#ff00ff", area, window=notepad.handle)
+        assert wait_for(lambda: pink_at(desktop))
+        time.sleep(0.5)
+        before = pink_at(desktop)
+        left, top, *_ = desktop._window(notepad.handle).rect
+        move_window(desktop, notepad.handle, left + 90, top + 60)
+        assert wait_for(lambda: (now := pink_at(desktop)) and abs(now[0] - before[0] - 90) < 25 and abs(now[1] - before[1] - 60) < 25), (before, pink_at(desktop))
+        overlay.hide("a")
+        assert wait_for(lambda: not pink_at(desktop))
+        overlay.show("a", "Tester", "#ff00ff", (area[0] - 5000, area[1], area[0] - 4000, area[3]), window=notepad.handle)  # where it was before
+        assert wait_for(lambda: pink_at(desktop)), "The pointer does not find its window"
+    finally:
+        overlay.close()
+
+
 REQUEST = {
     "id": "ok-1", "agentName": "Tester", "color": "#BE123C", "kind": "borrow", "title": 'Click button "Save"', "exact": "",
     "window": "Notes", "reason": "", "canRemember": True, "review": None,
