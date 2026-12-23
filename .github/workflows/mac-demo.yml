@@ -59,7 +59,13 @@ jobs:
           nohup nice -n 10 ollama/ollama serve > ollama.log 2>&1 &
           for i in $(seq 30); do curl -fsS localhost:11434 && break; sleep 1; done
           for model in qwen2.5:1.5b llama3.2:3b; do ollama/ollama pull $model > pull.log 2>&1 || (tail -c 600 pull.log ollama.log; exit 1); done
-          for model in qwen2.5:1.5b llama3.2:3b; do curl -fsS localhost:11434/api/generate -d "{\"model\":\"$model\",\"prompt\":\"Say hello.\",\"stream\":false}" | tail -c 400; done
+          speed() { curl -fsS localhost:11434/api/generate -d "{\"model\":\"$1\",\"prompt\":\"Write three sentences about the sea.\",\"stream\":false,\"options\":{\"num_predict\":40}}" | python -c "import json, sys; a = json.load(sys.stdin); print('$1, $2:', round(a['eval_count'] / a['eval_duration'] * 1e9, 1), 'tokens a second')"; }
+          for model in qwen2.5:1.5b llama3.2:3b; do
+            speed $model "graphics chip"
+            printf 'FROM %s\nPARAMETER num_gpu 0\n' $model > Modelfile  # these Macs are virtual, and so is their graphics chip, which is slower than the processor
+            ollama/ollama create $model -f Modelfile > pull.log 2>&1 || (tail -c 600 pull.log; exit 1)
+            speed $model processor
+          done
           sudo xattr -dr com.apple.quarantine '/Applications/Google Chrome.app'  # or macOS asks about it first
 
       - name: Use the app on the real desktop and record it
