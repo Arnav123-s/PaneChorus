@@ -42,6 +42,107 @@ def mouse_waits():
     finally:
         for b in busy: b.kill()
         me.kill()
+def about(ref): return ask(ref, "AXRole"), ask(ref, "AXDescription") or ask(ref, "AXTitle"), str(ask(ref, "AXValue"))[:70], "actions", mac.actions(ref), "value", mac.can_put(ref, "AXValue"), "focus", mac.can_put(ref, "AXFocused")
+ask = mac.ask
+def the_bar(handle):
+    level = [d._frames[handle][1]]
+    for _ in range(16):
+        for ref in level:
+            if ask(ref, "AXRole") == "AXTextField": return ref
+        level = [c for r in level if ask(r, "AXRole") not in ("AXWebArea",) for c in mac.children(r)][:300]
+def quit_it(name): subprocess.run(["pkill", "-TERM", "-f", f"MacOS/{name}"]); time.sleep(3)
+def a_user():
+    from test_mac import USER_APP
+    me = subprocess.Popen([sys.executable, "-c", USER_APP, "/tmp/me.txt", "My own work", "-ApplePersistenceIgnoreState", "YES"]); time.sleep(3); mac.put(mac.app(me.pid), "AXFrontmost", True); time.sleep(.5); return me
+class Fronts:
+    """Who has the keyboard, and for how long at a time."""
+    def __enter__(self):
+        self.on, self.seen, self.t = True, [], time.time(); self.h = threading.Thread(target=self.look); self.h.start(); return self
+    def look(self):
+        with mac.pool():
+            while self.on:
+                now = m._focus()
+                if not self.seen or self.seen[-1][1] != now: self.seen.append((round(time.time() - self.t, 2), now))
+                time.sleep(.008)
+    def __exit__(self, *a): self.on = False; self.h.join(); print("      fronts:", self.seen[:24], flush=True)
+def address(name, process):
+    """Can an address be put into the address bar without keys, and confirmed?"""
+    m.APPS["browser"] = [name]; me = a_user()
+    try:
+        mine, his = d.open_url(shop), d.open_url(shop); pid = d._frames[his.handle][0]
+        bar = the_bar(his.handle); print("bar", about(bar), "its window", ask(bar, "AXWindow") is not None)
+        for front in ("another app", "the same browser"):
+            if front == "the same browser": d._bring_to_front(mine.handle); note = d._control("u", next(e.index for e in d.snapshot(mine.handle, "u").elements if e.name == "Note"))[1]; mac.put(note, "AXFocused", True)
+            else: mac.put(mac.app(me.pid), "AXFrontmost", True)
+            time.sleep(.6)
+            for n, confirm in enumerate(("AXConfirm", "enter", "told enter", "focus, told enter")):
+                url = f"{shop}/search?q=v{n}{front[:3]}"; bar = the_bar(his.handle); was = d._face(his.handle)
+                with Fronts():
+                    t = time.time(); put = mac.put(bar, "AXValue", url); time.sleep(.15); holds = ask(bar, "AXValue"); got = None
+                    if confirm == "AXConfirm": got = mac.do(bar, "AXConfirm")
+                    if confirm == "focus, told enter": got = mac.put(bar, "AXFocused", True)
+                    if "told" in confirm: mac.tell_focus(pid, his.handle, True); time.sleep(.03)
+                    if "enter" in confirm: mac.keys(["enter"], pid)
+                    if "told" in confirm: time.sleep(.03); mac.tell_focus(pid, his.handle, False)
+                    time.sleep(1.5)
+                print(f"   {front}, {confirm}: put {put} holds {str(holds)[-24:]!r} confirm {got} now {(d._face(his.handle) or ['?'])[0][-24:]!r} was {(was or ['?'])[0][-14:]!r}", flush=True)
+                if front != "another app": mac.tell_focus(pid, mine.handle, True); d._bring_to_front(mine.handle)
+    finally: me.kill(); quit_it(name)
+def has_page(handle):
+    level = [d._frames[handle][1]]
+    for _ in range(16):
+        if any(ask(r, "AXRole") == "AXWebArea" for r in level): return True
+        level = [c for r in level if ask(r, "AXRole") not in m.SKIP for c in mac.children(r)][:300]
+    return False
+def no_page():
+    """A minimized Chrome goes to another page and does not say what is on it. What makes it?"""
+    m.APPS["browser"] = ["Google Chrome"]; me = a_user()
+    try:
+        w = d.open_url(shop); pid, frame = d._frames[w.handle]; mac.put(frame, "AXMinimized", True); time.sleep(1.5); app = mac.app(pid)
+        def toggle(name):
+            print("     ", name, "off", mac.put(app, name, False)); time.sleep(.3); print("     ", name, "on", mac.put(app, name, True))
+        def hit():
+            from ApplicationServices import AXUIElementCopyElementAtPosition
+            x, y = 400, 400; e, r = AXUIElementCopyElementAtPosition(app, x, y, None); print("      hit", e, r and about(r))
+        def look_at_all():
+            stack, n = [frame], 0
+            while stack and n < 400:
+                r = stack.pop(); n += 1; ask(r, "AXFocusedUIElement"); [ask(r, a) for a in ("AXSelectedText", "AXVisibleChildren", "AXContents")]; stack += mac.children(r)
+        ways = {"wait 2 s more": lambda: time.sleep(2), "manual off/on": lambda: toggle("AXManualAccessibility"), "enhanced off/on": lambda: toggle("AXEnhancedUserInterface"), "hit": hit, "look at everything": look_at_all,
+                "reload": lambda: next((mac.do(b, "AXPress") for b in [x for x in walk(frame) if ask(x, "AXDescription") == "Reload"]), None), "unminimize": lambda: (mac.put(frame, "AXMinimized", False), time.sleep(1), mac.put(frame, "AXMinimized", True))}
+        for n in range(10):
+            word = f"kite{n}"
+            try:
+                field = next(e.index for e in d.snapshot(w.handle, "t").elements if e.type == "Edit" and e.name == "Search"); d.write_text("t", field, word)
+                how = "address" if n % 3 == 2 else "enter"; t = time.time()
+                d._go_to(w.handle, f"{shop}/search?q={word}") if how == "address" else d.press_keys(w.handle, "enter")
+            except Exception as e: print("   ", n, repr(e))
+            there = has_page(w.handle); face = d._face(w.handle); print(f"   {n} {how}: page {there} after {time.time() - t:.1f} s", face, flush=True)
+            if not there or word not in str(face):
+                for name in [*list(ways)[n % 2 * 2:], *list(ways)]:
+                    ways[name](); time.sleep(.7); there = has_page(w.handle); face = d._face(w.handle); print(f"      {name}: page {there}", face, flush=True)
+                    if there and word in str(face): break
+    finally: me.kill(); quit_it("Google Chrome")
+def walk(ref, n=300):
+    stack, found = [ref], []
+    while stack and len(found) < n: r = stack.pop(); found.append(r); stack += mac.children(r)
+    return found
+def spans():
+    """How long does an agent's window have the keyboard at a time?"""
+    for name in ("Safari", "Google Chrome"):
+        m.APPS["browser"] = [name]; me = a_user()
+        try:
+            with Fronts(): w = d.open_url(shop); print(name, "opened", w)
+            for minimized in (False, True):
+                if minimized: mac.put(d._frames[w.handle][1], "AXMinimized", True); time.sleep(1.5); mac.put(mac.app(me.pid), "AXFrontmost", True); time.sleep(.5)
+                d._go_to(w.handle, shop); field = next(e.index for e in d.snapshot(w.handle, "t").elements if e.type == "Edit" and e.name == "Search")
+                for what, work in (("write", lambda: d.write_text("t", field, "red kite")), ("enter", lambda: d.press_keys(w.handle, "enter")), ("back", lambda: d.press_keys(w.handle, "alt+left")), ("address", lambda: d.open_url(f"{shop}/search?q=x", frozenset(), w.handle))):
+                    t = time.time()
+                    try:
+                        with Fronts(): work()
+                        print(f"   {name} minimized {minimized} {what}: {time.time() - t:.1f} s", flush=True)
+                    except Exception as e: print(f"   {name} minimized {minimized} {what}:", repr(e), flush=True)
+        finally: me.kill(); quit_it(name)
 def lost_letters():
     """Where do letters of a user get lost who types in another window of the same app?"""
     from test_mac import Typing, editor
@@ -62,9 +163,11 @@ def lost_letters():
             import difflib
             gone = [(op, a, typed[max(a - 6, 0):b + 6], there[max(c - 6, 0):e + 6]) for op, a, b, c, e in difflib.SequenceMatcher(None, typed, there, autojunk=False).get_opcodes() if op != "equal"]
             print(f"{how}: typed {len(typed)}, arrived {len(there)}, steps {n}", gone[:8], "the other window:", other[:40], flush=True)
-JOBS = {"mouse": [(mouse_waits,)], "letters": [(lost_letters,)]}
+JOBS = {"letters": [(lost_letters,)], "mouse": [(mouse_waits,)], "chrome address": [(address, "Google Chrome", "")], "safari address": [(address, "Safari", "")], "no page": [(no_page,)], "spans": [(spans,)]}
 if len(sys.argv) < 2:
-    for name in JOBS: print(f"\n######## {name}", "ended with", subprocess.run([sys.executable, __file__, name], timeout=200).returncode, flush=True)
+    for name in JOBS:
+        try: print(f"\n######## {name}", "ended with", subprocess.run([sys.executable, __file__, name], timeout=150).returncode, flush=True)
+        except subprocess.TimeoutExpired: print(f"\n######## {name} took too long", flush=True)
 else:
     for job in JOBS[sys.argv[1]]: part(*job)
     sys.stdout.flush(); os._exit(0)

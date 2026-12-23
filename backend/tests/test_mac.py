@@ -6,6 +6,7 @@ The program that runs them must be allowed to use other apps and to record the s
 import asyncio
 import io
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -438,6 +439,23 @@ def test_agents_keep_working_behind_other_windows_and_minimized(desktop, notepad
     desktop.write_text("t", editor(desktop, notepad).index, "written while minimized")
     assert editor(desktop, notepad).value == "written while minimized"
     assert mac.ask(desktop._frames[notepad.handle][1], "AXMinimized") and mac_module._focus()[1] == user[0].handle
+
+
+def test_an_app_that_is_updated_while_it_runs_is_still_known(tmp_path):
+    """Chrome does that by itself. Without this, no window of it was found any more until it was started again."""
+    program = tmp_path / "Clock.app/Contents/MacOS/Clock"
+    program.parent.mkdir(parents=True)
+    shutil.copy("/bin/sleep", program)
+    app = subprocess.Popen([str(program), "20"])
+    try:
+        assert wait_for(lambda: mac.running(str(tmp_path / "Clock.app")) == app.pid)
+        program.unlink()
+        shutil.copy("/bin/sleep", program)
+        assert mac.running(str(tmp_path / "Clock.app")) == app.pid and mac.program(app.pid).endswith("/Clock.app/Contents/MacOS/Clock")
+    finally:
+        app.kill()
+        app.wait()
+    assert not mac.program(app.pid)
 
 
 def test_the_user_works_in_another_window_of_the_same_app(desktop, notepad):
