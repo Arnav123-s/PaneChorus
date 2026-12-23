@@ -114,6 +114,8 @@ class FakeDesktop:
 
 
 class FakeOverlay:
+    asks = True
+
     def __init__(self) -> None:
         self.pointers: dict[str, tuple] = {}
         self.shown: list[tuple[str, str]] = []  # what the pointers did, and the word they carried

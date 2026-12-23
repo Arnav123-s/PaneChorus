@@ -163,6 +163,8 @@ DEFAULT_STATE: dict[str, Any] = {
         "voiceSpeaks": "computer",  # or the id of an agent whose service does it
         "voiceOnlyMe": False,
         "lookForUpdates": True,  # once a day, see updates.py
+        "notify": "all",  # messages of the system, see news.py. Or "questions" or "off"
+        "knowsItGoesOn": False,  # the user has heard that PaneChorus goes on when they close its window
         "askStyle": "pet",  # or "card", "pointer" or "hidden", see companion.py
     },
     "routing": {"visionAgentId": "", "terminalAgentId": "", "safetyReviewAgentId": ""},

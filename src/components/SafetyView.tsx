@@ -109,6 +109,13 @@ export function SafetyView({ state, run, look, dark, change }: {
               <option value="hidden">Hidden: requests wait in this window</option>
             </select>
           </Field>
+          <Field label="Messages while you do something else" hint="From your computer, as from any other app. You never have to give a permission there.">
+            <select value={settings.notify} onChange={(e) => save({ settings: { notify: e.target.value as StudioSettings['notify'] } })} className={INPUT}>
+              <option value="all">When an agent is done or needs your OK</option>
+              <option value="questions">Only when an agent needs your OK</option>
+              <option value="off">None</option>
+            </select>
+          </Field>
           <Field label="Most agents working at once" hint="Protects this computer. New agents also wait when memory is nearly full.">
             <select value={settings.maxAgentsAtOnce} onChange={(e) => save({ settings: { maxAgentsAtOnce: Number(e.target.value) } })} className={INPUT}>
               {[1, 2, 3, 4, 6, 8].map((n) => <option key={n}>{n}</option>)}

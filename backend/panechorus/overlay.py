@@ -41,6 +41,8 @@ def _work_area(x: int, y: int) -> tuple[int, int, int, int]:
 
 
 class NullOverlay:
+    asks = False  # whether it shows questions on the screen
+
     def show(self, *_args, **_kwargs) -> float:
         return 0.0
 

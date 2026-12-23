@@ -25,7 +25,7 @@ from panechorus import __version__, companion  # noqa: E402
 from panechorus.updates import BUNDLE, FILES, LINUX_HOME, numbers  # noqa: E402
 
 EXTRAS = {
-    "win32": ["--collect-all", "uiautomation", "--hidden-import", "keyring.backends.Windows"],
+    "win32": ["--windowed", "--collect-all", "uiautomation", "--hidden-import", "keyring.backends.Windows"],
     "linux": ["--collect-submodules", "Xlib", "--hidden-import", "keyring.backends.SecretService"],
     "darwin": ["--windowed", "--osx-bundle-identifier", BUNDLE, "--hidden-import", "keyring.backends.macOS"],
 }

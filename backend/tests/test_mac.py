@@ -451,7 +451,7 @@ def test_keys_that_waited_arrive_in_the_right_order(desktop, user):
 def test_the_stop_keys_work_everywhere(desktop, user):
     overlay, stopped = create_overlay(), []
     try:
-        overlay.on_stop = lambda: stopped.append(True)
+        overlay.do = stopped.append
         assert wait_for(lambda: overlay.area)
         time.sleep(0.5)
         mac.keys(["control", "alt", "esc"])
@@ -463,8 +463,8 @@ def test_the_stop_keys_work_everywhere(desktop, user):
 def test_the_menu_at_the_top_of_the_screen(desktop):
     overlay, chosen = create_overlay(), []
     try:
-        for name in ("open", "stop", "quit"):
-            setattr(overlay, f"on_{name}", lambda name=name: chosen.append(name))
+        overlay.do = chosen.append
+        overlay.state("Mochi has a question for you", True, True)
         assert wait_for(lambda: overlay.area)
         extras = lambda: mac.ask(mac.app(overlay._program.pid), "AXExtrasMenuBar")  # noqa: E731
         assert wait_for(extras)
@@ -472,6 +472,7 @@ def test_the_menu_at_the_top_of_the_screen(desktop):
         mac.do(item, "AXPress")
         entries = lambda: {mac.ask(e, "AXTitle"): e for part in mac.children(item) for e in mac.children(part)}  # noqa: E731
         assert wait_for(lambda: "Stop all agents" in entries()), entries()
+        assert {"Mochi has a question for you", "Resume all agents"} <= entries().keys()
         mac.do(entries()["Stop all agents"], "AXPress")
         assert wait_for(lambda: chosen == ["stop"]), chosen
     finally:

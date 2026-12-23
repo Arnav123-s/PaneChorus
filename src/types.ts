@@ -204,6 +204,7 @@ export interface StudioSettings {
   showModels: boolean;
   /** Which steps an agent of each rank may allow for agents below it. */
   rankPowers: Record<Exclude<Rank, 'helper'>, Exclude<RiskCategory, 'none'>[]>;
+  notify: 'all' | 'questions' | 'off';
   askStyle: 'card' | 'pet' | 'pointer' | 'hidden';
   /** Off: nothing listens and nobody talks, until it is switched on again. */
   voice: boolean;

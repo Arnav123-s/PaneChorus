@@ -140,6 +140,10 @@ def main() -> None:
         call("PUT", "/settings", body=settings)
         # Another AI app keeps a copy of the program busy.
         helper = subprocess.Popen([str(PROGRAM), "--mcp"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        helper.stdin.write(b'{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}\n')
+        helper.stdin.flush()
+        assert json.loads(helper.stdout.readline())["result"]["tools"]  # also on Windows, where the program has no console
+        print("ok: another AI app can talk to it", flush=True)
 
         call("POST", "/update/look", body={})
         update = call("GET", "/state")["update"]

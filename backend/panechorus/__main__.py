@@ -7,7 +7,6 @@ import asyncio
 import json
 import os
 import secrets
-import signal
 import shutil
 import socket
 import subprocess
@@ -34,12 +33,12 @@ if sys.argv[1:] == ["--keys"]:  # holds the user's keys for a moment on a Mac, s
 
 from aiohttp import web
 
-from . import mcp_bridge
+from . import mcp_bridge, tray
 from .desktop import get_desktop
 from .engine import Engine
 from .overlay import create_overlay, has_x11
-from .server import QUIT, UPDATES, WINDOW, create_app
-from .store import Store
+from .server import NEWS, QUIT, SOCKETS, UPDATES, WINDOW, create_app
+from .store import Store, default_data_dir
 
 DEFAULT_PORT = 4782
 
@@ -110,6 +109,17 @@ def open_window(url: str) -> None:
     webbrowser.open(url)
 
 
+def write_down() -> bool:
+    """The packaged app has no console on Windows. What it would say there goes into a file. False if there is a console."""
+    if sys.stdout is not None:
+        return False
+    path = default_data_dir() / "panechorus.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = "a" if path.exists() and path.stat().st_size < 1_000_000 else "w"
+    sys.stdout = sys.stderr = open(path, mode, buffering=1, encoding="utf-8", errors="replace")
+    return True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="panechorus")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -121,6 +131,7 @@ def main() -> None:
         mcp_bridge.serve()
         return
 
+    alone = write_down()
     if sys.platform == "win32":
         make_dpi_aware()
         import ctypes
@@ -156,17 +167,27 @@ def main() -> None:
     try:
         server.bind(("127.0.0.1", options.port))
     except OSError:
+        if sys.platform == "win32":
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)  # the user started this one, and lets the first one come to the front
         if not options.no_window and mcp_bridge.show_window(options.port):
             return
-        sys.exit(f"Port {options.port} is in use. Is PaneChorus already running? Try --port {options.port + 1}.")
+        problem = f"Port {options.port} is in use. Is PaneChorus already running? Try --port {options.port + 1}."
+        if alone:
+            ctypes.windll.user32.MessageBoxW(None, problem, "PaneChorus", 0x30)
+        sys.exit(problem)
 
     overlay = create_overlay()
     engine = Engine(Store(), get_desktop(), overlay)
     ports = {options.port} | ({5173} if options.dev else set())
     bridge_token = secrets.token_urlsafe(32)
     app = create_app(engine, token, ports, ui_folder(), bridge_token)
+
+    def show() -> None:
+        if not (app[SOCKETS] and tray.show_window()):
+            open_window(url)
+
     if not options.no_window:
-        app[WINDOW] = lambda: open_window(url)
+        app[WINDOW] = show
     link = mcp_bridge.connection_file(engine.store.directory)
 
     def leave():
@@ -176,7 +197,6 @@ def main() -> None:
     app[UPDATES].arguments = sys.argv[1:]
 
     async def ready(_app):
-
         link.parent.mkdir(parents=True, exist_ok=True)
         link.unlink(missing_ok=True)
         with os.fdopen(os.open(link, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
@@ -184,10 +204,10 @@ def main() -> None:
 
         loop = asyncio.get_running_loop()
         listen = listen_for_stop_key if sys.platform == "win32" else listen_for_stop_key_x11 if has_x11() else None
-        if sys.platform == "darwin":
-            overlay.on_stop = lambda: loop.call_soon_threadsafe(engine.stop_all)
-            overlay.on_open = lambda: open_window(url)
-            overlay.on_quit = lambda: os.kill(os.getpid(), signal.SIGTERM)  # the server then ends as with Ctrl+C
+        chosen = {"open": show, "pause": lambda: engine.pause_agent("all", True), "resume": lambda: engine.pause_agent("all", False),
+                  "stop": engine.stop_all, "quit": app[QUIT]}
+        app[NEWS].tray = tray.create_tray(overlay, lambda what: loop.call_soon_threadsafe(chosen[what]))
+        app[NEWS].look()
         if listen:
             threading.Thread(target=listen, args=(lambda: loop.call_soon_threadsafe(engine.stop_all),), daemon=True).start()
         if options.no_window:
@@ -195,7 +215,7 @@ def main() -> None:
             if options.dev:
                 print(f"Dev UI: http://127.0.0.1:5173/#token={token}", flush=True)
         else:
-            print("PaneChorus is running. " + ("Quit it with its icon at the top of the screen." if sys.platform == "darwin" else "Keep this window open; close it to quit."), flush=True)
+            print("PaneChorus is running. Its icon next to the clock opens the window again, and can also quit it.", flush=True)
             loop.call_later(0.5, open_window, url)
 
     async def gone(_app):

@@ -16,10 +16,12 @@ from aiohttp import WSCloseCode, WSMsgType, web
 from . import __version__, companion, cursors, providers, secrets_store, service_voice
 from .desktop import DesktopError
 from .engine import Engine, EngineError, new_id
+from .news import KINDS, News
 from .providers import ProviderError
 from .voice import PARTS, VoiceError
 from .safety import RANKS, RISK_POLICY_KEYS
 from .store import DEFAULT_PERMISSIONS, PROVIDERS
+from .tray import NullTray
 from .updates import UpdateError, Updates
 
 ENGINE = web.AppKey("engine", Engine)
@@ -28,6 +30,7 @@ BRIDGE_TOKEN = web.AppKey("bridge_token", str)
 PORTS = web.AppKey("ports", set)
 SOCKETS = web.AppKey("sockets", set)
 UPDATES = web.AppKey("updates", Updates)
+NEWS = web.AppKey("news", News)
 WINDOW: web.AppKey[Callable[[], None]] = web.AppKey("window")  # opens the window
 QUIT: web.AppKey[Callable[[], None]] = web.AppKey("quit")
 SEND_LIMIT = 5.0  # seconds for the window to take an update
@@ -100,14 +103,20 @@ async def events(request):
     socket = web.WebSocketResponse(heartbeat=20)
     await socket.prepare(request)
     socket["transport"] = request.transport
+    news = request.app[NEWS]
     request.app[SOCKETS].add(socket)
     try:
         await socket.send_json({**request.app[ENGINE].state(), **about(request.app)})
         async for message in socket:
             if message.type == WSMsgType.ERROR:
                 break
+            if message.type == WSMsgType.TEXT:  # the window says whether the user looks at it
+                (news.looking.add if message.data == "looking" else news.looking.discard)(socket)
     finally:
         request.app[SOCKETS].discard(socket)
+        news.looking.discard(socket)
+        if not request.app[SOCKETS]:
+            news.window_left()
     return socket
 
 
@@ -316,6 +325,7 @@ async def bridge_stop(request):
 
 CHOICES = {
     "askStyle": companion.STYLES,
+    "notify": KINDS,
     "overrideSensitivity": {"low", "medium", "high"},
     "defaultMode": {"co_work", "guide", "control"},
     "snapshotMode": {"ui_tree", "active_window", "full_frame"},
@@ -626,6 +636,7 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
         app.router.add_get("/", index)
         app.router.add_static("/assets", ui / "assets")
 
+    news = app[NEWS] = News(engine, NullTray(), lambda: len(app[SOCKETS]))
     changed = asyncio.Event()
     engine.on_change = changed.set
 
@@ -645,6 +656,7 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
         while True:
             await changed.wait()
             changed.clear()
+            news.look()
             payload = json.dumps({**engine.state(), **about(app)})
             await asyncio.gather(*(update(socket, payload) for socket in list(app[SOCKETS])))
             await asyncio.sleep(0.08)  # merge bursts of small changes
@@ -652,6 +664,7 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
     async def lifecycle(_app):
         jobs = [asyncio.create_task(work) for work in (broadcast(), engine.check_all(), engine.find_desktop(), app[UPDATES].watch())]
         yield
+        news.close()
         for socket in list(app[SOCKETS]):
             await socket.close()
         jobs += leaving
@@ -659,6 +672,7 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
         await engine.close()
+        news.tray.close()
 
     app.cleanup_ctx.append(lifecycle)
     return app
