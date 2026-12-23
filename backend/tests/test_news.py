@@ -55,6 +55,9 @@ async def test_it_says_when_an_agent_is_done(tell, until):
     assert icon.states[0] == ("1 agent is working", False, False) and icon.states[-1] == ("No agent is working", False, False)
     engine.on_change()
     assert len(icon.messages) == 1
+    its.seen("the window")
+    its.seen("the window")
+    assert icon.taken_back == [task.id]
 
 
 async def test_it_is_quiet_when_there_is_no_news(tell, until):

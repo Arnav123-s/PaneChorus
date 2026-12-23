@@ -111,7 +111,7 @@ async def events(request):
             if message.type == WSMsgType.ERROR:
                 break
             if message.type == WSMsgType.TEXT:  # the window says whether the user looks at it
-                (news.looking.add if message.data == "looking" else news.looking.discard)(socket)
+                (news.seen if message.data == "looking" else news.looking.discard)(socket)
     finally:
         request.app[SOCKETS].discard(socket)
         news.looking.discard(socket)

@@ -28,8 +28,20 @@ class News:
         self.looking: set[Any] = set()  # the windows that the user looks at right now
         self._working: set[str] = set()
         self._told: dict[str, asyncio.TimerHandle | None] = {}  # question: when it is told, None once it is
+        self._sent: set[str] = set()
         self._shown: tuple | None = None
         self._leaving: asyncio.TimerHandle | None = None
+
+    def seen(self, window: Any) -> None:
+        """The user looks at the window, where everything is, so the messages about it can go."""
+        self.looking.add(window)
+        for key in self._sent:
+            self.tray.forget(key)
+        self._sent.clear()
+
+    def _tell(self, key: str, title: str, text: str, agent: dict) -> None:
+        self._sent.add(key)
+        self.tray.notify(key, title, text, agent)
 
     @property
     def _settings(self) -> dict:
@@ -64,15 +76,16 @@ class News:
                 return  # the last one tells it for all
             failed = [t.name for t in team if t.status == "failed"]
             title = "Your team is done" if not failed else "Your team stopped early"
-            return self.tray.notify(task.team, title, shorten(f"{', '.join(failed)} could not finish: {task.goal}" if failed else task.goal), task.agent)
+            return self._tell(task.team, title, shorten(f"{', '.join(failed)} could not finish: {task.goal}" if failed else task.goal), task.agent)
         title = f"{task.name} is done" if task.status == "completed" else f"{task.name} could not finish"
-        self.tray.notify(task.id, title, shorten(f"{task.whole.strip().rstrip('.')}." if task.status == "completed" else task.summary), task.agent)
+        self._tell(task.id, title, shorten(f"{task.whole.strip().rstrip('.')}." if task.status == "completed" else task.summary), task.agent)
 
     def _questions(self) -> None:
         for gone in set(self._told) - set(self.engine.approvals):
             if timer := self._told.pop(gone):
                 timer.cancel()
-            else:
+            elif gone in self._sent:
+                self._sent.discard(gone)
                 self.tray.forget(gone)
         if self._settings["notify"] == "off":
             return
@@ -88,7 +101,7 @@ class News:
             self._told[question] = asyncio.get_running_loop().call_later(5, self._remind, question)
             return
         self._told[question] = None
-        self.tray.notify(question, f"{asked['agentName']} needs your OK", shorten(asked["title"]), self.engine.store.agent(asked["agentId"]) or {})
+        self._tell(question, f"{asked['agentName']} needs your OK", shorten(asked["title"]), self.engine.store.agent(asked["agentId"]) or {})
 
     def window_left(self) -> None:
         """The first time that the user closes the window, they hear that PaneChorus is still there."""
@@ -101,7 +114,7 @@ class News:
             return
         self._settings["knowsItGoesOn"] = True
         self.engine.store.save()
-        self.tray.notify("goes-on", "PaneChorus is still here", "Your agents go on with their work. Its icon opens the window again, and can also quit it.", {})
+        self._tell("goes-on", "PaneChorus is still here", "Your agents go on with their work. Its icon opens the window again, and can also quit it.", {})
 
     def close(self) -> None:
         for timer in (*self._told.values(), self._leaving):

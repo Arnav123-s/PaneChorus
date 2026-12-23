@@ -32,6 +32,8 @@ Get the installer for your computer from the [newest release](../../releases/lat
 | Mac with an Apple chip | [PaneChorus.dmg](../../releases/latest/download/PaneChorus.dmg). Open it and drag PaneChorus to Applications. See below for the first start |
 | Ubuntu, Debian and relatives | [panechorus.deb](../../releases/latest/download/panechorus.deb), for Ubuntu 22.04, Debian 12 or newer |
 
+**While you do something else**: PaneChorus stays as a small cat next to the clock (on a Mac at the top of the screen). It gets a dot when an agent has a question, and its menu opens the window, pauses or stops all agents, and quits. When an agent is done, or its question waits for a while, your computer shows a message. Under **Settings** you choose which ones you want. Some Linux desktops, such as plain GNOME, show the messages but no icon; there you open PaneChorus again to get its window back.
+
 **New versions**: PaneChorus looks once a day on GitHub and tells you when there is one. Press **Update now** and it fetches it, checks its fingerprint, installs it and starts again; your agents, chats and settings stay. It never installs anything by itself, and not while agents work. You can switch the looking off under **Help and status**, where you also find the version and **Quit**. On a Mac, macOS asks for the Accessibility permission again after each update, until the app is signed by a registered developer.
 
 Removing PaneChorus leaves your settings in the `.panechorus` folder of your user folder. Delete that, too, if you want nothing to stay.
