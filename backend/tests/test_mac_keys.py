@@ -117,6 +117,26 @@ def test_spotlight_gets_its_keys(holder):
     assert holder._q.lost == ["a", "b", "c"] and not holder._waiting()  # lost for the user's window, which is where it does not belong
 
 
+def test_keys_wait_again_once_the_keyboard_has_been_back(holder):
+    """On a real Mac, an agent needed the keyboard for 0.7 seconds, and a second later for 0.3. Letters of that second time were lost."""
+    computer, holder.at_wrong_window = holder._q, True
+    computer.app = 8
+    computer.line.append({"key": "a", "mark": 0})
+    computer.go(holder)
+    holder.clock[0] += mac_keys.MOST + 0.01
+    computer.settle(holder)
+    assert computer.lost == ["a"]  # it has waited long enough
+    holder.at_wrong_window, computer.app = False, 7
+    computer.line.append({"key": "b", "mark": 0})
+    computer.settle(holder)
+    holder.at_wrong_window, computer.app = True, 8
+    computer.line.append({"key": "c", "mark": 0})
+    computer.settle(holder)
+    holder.at_wrong_window, computer.app = False, 7
+    computer.settle(holder)
+    assert (computer.arrived, computer.lost) == (["b", "c"], ["a"])
+
+
 def test_keys_that_only_ever_go_to_an_agent_do_not_wait_for_good(holder):
     computer = holder._q
     computer.app = 8  # while the app of the user is the one in front

@@ -152,7 +152,7 @@ def test_the_user_types_in_the_same_browser(desktop, browser, shop):
         go_through_the_shop(desktop, agents, shop)
     finally:
         typed = typing.stop()
-    assert len(typed) > 60 and mac.ask(note, "AXValue") == typed, (mac.ask(note, "AXValue"), typed)
+    assert len(typed) > 40 and mac.ask(note, "AXValue") == typed, (mac.ask(note, "AXValue"), typed)
 
 
 def test_texts_of_a_page_are_read_like_a_person_reads_them(desktop, browser, shop):

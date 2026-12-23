@@ -214,6 +214,8 @@ class _Holder:
         app, now = q.CGEventGetIntegerValueField(event, q.kCGEventTargetUnixProcessID), time.monotonic()
         right = not app or all(app == users and not taken for users, taken, _ in self._guards.values())
         others = mark == OURS and not self._wrong() and all(app != agents for _, _, agents in self._guards.values())  # Spotlight is never the app in front
+        if right and not self._wrong():
+            self._off_until = 0.0  # it is back
         if right or others:
             self._tries = 0
         elif not self._astray:
