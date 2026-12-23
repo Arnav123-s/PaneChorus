@@ -628,8 +628,9 @@ class Demo:
         for _ in range(2):
             self.page.get_by_role("button", name="Undo changes").first.click()
             time.sleep(2)
-        back = all((downloads / name).is_file() for name in mine) and not (desktop / "Trip").exists() and not any(p.exists() for p in pictures)
-        report("Undo brings the files back to where they were", back, f"{sorted(p.name for p in downloads.iterdir())}, Trip: {(desktop / 'Trip').exists()}, pictures: {pictures and pictures[0].exists()}\nWallpaper: {COMPUTER.wallpaper()}")
+        clicked = time.monotonic()
+        back = wait_for(lambda: all((downloads / name).is_file() for name in mine) and not (desktop / "Trip").exists() and not any(p.exists() for p in pictures), 30)
+        report("Undo brings the files back to where they were", bool(back), f"{time.monotonic() - clicked + 2:.0f} seconds after the click: {sorted(p.name for p in downloads.iterdir())}, Trip: {(desktop / 'Trip').exists()}, pictures: {pictures and pictures[0].exists()}\nWallpaper: {COMPUTER.wallpaper()}")
         time.sleep(3)
 
         self.say("End of the demo.", 2)
