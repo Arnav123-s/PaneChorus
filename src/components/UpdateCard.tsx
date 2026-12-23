@@ -42,7 +42,9 @@ function UpdateButton({ state, run }: { state: StudioState; run: Run }) {
     return (
       <div className="w-56 text-sm" role="status">
         {percent < 100 ? `Downloading… ${percent}%` : 'Installing… PaneChorus starts again by itself.'}
-        <progress max={100} value={percent} className="block w-full accent-brand" aria-label="Update" />
+        <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700" aria-hidden="true">
+          <div className="h-full rounded-full bg-brand transition-[width]" style={{ width: `${percent}%` }} />
+        </div>
       </div>
     );
   }
