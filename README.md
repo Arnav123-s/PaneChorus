@@ -113,7 +113,7 @@ If a newer version works worse for you, the version of [53c35cd](https://github.
 
 ## Develop
 
-**Publish a version:** on GitHub, open *Actions*, *Installers and release*, press *Run workflow* on `main`, and type a number such as `1.1.0` and what is new. It builds the three installers, tries each one and makes the release; from then on every installed PaneChorus offers it. Whoever can do this decides what runs on the computers of your users, so protect that GitHub account with two-factor sign-in.
+**Publish a version:** on GitHub, open *Actions*, *Installers and release*, press *Run workflow* on `main`, and type a number such as `1.1.0` and what is new. It builds the three installers, tries each one and makes the release; from then on every installed PaneChorus offers it. When GitHub has no Mac free, it asks again by itself, up to three times. Whoever can do this decides what runs on the computers of your users, so protect that GitHub account with two-factor sign-in.
 
 ```
 backend/panechorus/   desktop service: engine, safety, providers, Windows, Mac and Linux control, overlay, server
