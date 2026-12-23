@@ -1,5 +1,5 @@
 import {
-  Ban, Calculator, Check, ChevronDown, Crown, CircleAlert, CircleCheck, CircleHelp, HardDrive, Lightbulb, Loader2, Monitor, MousePointer2,
+  Ban, Calculator, CalendarClock, Check, ChevronDown, Crown, CircleAlert, CircleCheck, CircleHelp, HardDrive, Lightbulb, Loader2, Monitor, MousePointer2,
   MousePointerBan, Pause, Pencil, Play, RotateCcw, Sparkles, Square, Undo2, Users, X,
 } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
@@ -11,9 +11,11 @@ import { Away } from './Away';
 import { Buddy, still, Team } from './Buddy';
 import { Meadow } from './Meadow';
 import { RankTag } from './RankTag';
+import { Planner } from './ScheduleView';
 import { Setup } from './Setup';
 import { useLives } from './useLives';
 import type { Look } from '../looks';
+import { heardWhen, newWish, whenSays, type Wish } from '../schedule';
 import { understand } from '../voice';
 import { VoiceButton } from './VoiceButton';
 import { Button, Card, IconButton, INPUT, Segmented, Twice } from './ui';
@@ -24,7 +26,7 @@ const MODE_HINTS: Record<DesktopMode, string> = {
   control: 'One agent uses your real mouse. Move the mouse to take it back at any time.',
 };
 
-export function StudioView({ state, run, look, onOpenAgents }: { state: StudioState; run: Run; look: Look; onOpenAgents: () => void }) {
+export function StudioView({ state, run, look, onOpenAgents, onOpenSchedule }: { state: StudioState; run: Run; look: Look; onOpenAgents: () => void; onOpenSchedule: () => void }) {
   const [agentId, setAgentId] = useState('auto');
   const [mode, setMode] = useState<DesktopMode>(state.policy.defaultMode);
   const [text, setText] = useKept('task');
@@ -32,6 +34,8 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
   const [share, setShare] = useState(true);
   const [busy, setBusy] = useState<'run' | 'team' | 'ideas' | null>(null);
   const [voiceProblem, setVoiceProblem] = useState('');
+  const [planning, setPlanning] = useState<Wish | null>(null);
+  const planned = heardWhen(text);
   const box = useRef<HTMLInputElement>(null);
   const ready = state.agents.filter((a) => a.lastStatus === 'ready');
   const checked = [...state.agents, ...(state.starters ?? [])].every((a) => a.lastStatus !== 'unknown');
@@ -89,8 +93,13 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
     if (meant.kind !== 'task') return void run(send('POST', '/agents/all/pause', { paused: meant.kind === 'pause' }));
     setText(meant.text);
     if (meant.agentId) setAgentId(meant.agentId);
-    if (state.policy.voiceAutoSend) void start(!meant.agentId && together ? 'team' : 'run', meant.text, meant.agentId ?? chosen);
+    const when = heardWhen(meant.text);
+    if (state.policy.voiceAutoSend && when && when.repeat !== 'once') plan(meant.text, meant.agentId ?? chosen); // "every morning" is not now
+    else if (state.policy.voiceAutoSend) void start(!meant.agentId && together ? 'team' : 'run', meant.text, meant.agentId ?? chosen);
   };
+
+  /** The planner, with everything that is known already. */
+  const plan = (said = text, who = chosen) => setPlanning({ ...(heardWhen(said) ?? { ...newWish(), task: said.trim() }), agentId: who === 'all' ? 'auto' : who });
 
   const suggest = async () => {
     setBusy('ideas');
@@ -169,6 +178,14 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
 
             {voiceProblem && <p role="status" className="text-sm text-amber-800 dark:text-amber-200">{voiceProblem}</p>}
 
+            {planned && (
+              <div className="pop-in flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl bg-brand/10 px-4 py-3">
+                <CalendarClock className="h-5 w-5 shrink-0 text-brand dark:text-brand-soft" />
+                <p className="min-w-48 flex-1 text-sm">Not now, but later? <b>{whenSays(planned)}</b></p>
+                <Button onClick={() => plan()}>Schedule it</Button>
+              </div>
+            )}
+
             {chosen === 'all' && canShare && (
               <div className="pop-in flex flex-wrap items-center gap-x-4 gap-y-2">
                 <Segmented
@@ -181,8 +198,8 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
               </div>
             )}
 
-            {!together && (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              {!together && <>
                 <button
                   type="button" aria-expanded={options} onClick={() => setOptions((o) => !o)}
                   className="inline-flex items-center gap-1 rounded-lg py-1 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:underline"
@@ -195,8 +212,13 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
                     <p className="pop-in text-sm text-slate-600 dark:text-slate-300 flex-1 min-w-60">{MODE_HINTS[mode]}</p>
                   </>
                 )}
-              </div>
-            )}
+              </>}
+              {!planned && (
+                <button type="button" onClick={() => plan()} className="ml-auto inline-flex items-center gap-1.5 rounded-lg py-1 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:underline">
+                  <CalendarClock className="h-4 w-4" /> Later or regularly
+                </button>
+              )}
+            </div>
           </form>
 
           {tasks.length === 0 && (
@@ -222,6 +244,16 @@ export function StudioView({ state, run, look, onOpenAgents }: { state: StudioSt
           )}
           </div>
         </section>
+      )}
+
+      {planning && (
+        <Planner
+          agents={state.agents} first={planning} onClose={() => setPlanning(null)}
+          onSaved={() => {
+            setText('');
+            onOpenSchedule();
+          }}
+        />
       )}
 
       <Desktops state={state} run={run} />

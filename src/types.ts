@@ -1,6 +1,6 @@
 /** Shapes sent by the desktop service (backend/panechorus). Everything shown in the UI comes from there. */
 
-export type NavSection = 'studio' | 'chat' | 'agents' | 'system' | 'history' | 'safety';
+export type NavSection = 'studio' | 'chat' | 'agents' | 'schedule' | 'system' | 'history' | 'safety';
 export type DesktopMode = 'co_work' | 'guide' | 'control';
 export type RiskCategory = 'none' | 'file_delete' | 'admin_shell' | 'external_message' | 'system_config';
 export type AgentProvider = 'gemini' | 'anthropic' | 'openai_compatible' | 'codex_cli' | 'claude_cli' | 'gemini_cli' | 'copilot_cli' | 'opencode_cli' | 'hermes_cli';
@@ -109,7 +109,7 @@ export interface AgentTask {
   changes: number;
 }
 
-export type TaskSource = 'command' | 'team' | 'proactive' | 'group_chat' | 'other_app';
+export type TaskSource = 'command' | 'team' | 'proactive' | 'group_chat' | 'other_app' | 'schedule';
 
 export interface Approval {
   id: string;
@@ -254,7 +254,32 @@ export interface SessionRecord {
   steps: TaskStep[];
 }
 
+/** A task for later, or one that comes back. Times are on the clock of this computer. */
+export interface ScheduledTask {
+  id: string;
+  task: string;
+  /** 'auto', the id of an agent, or empty when that agent was removed. */
+  agentId: string;
+  repeat: 'once' | 'days' | 'hours';
+  time?: string;
+  date?: string;
+  /** 0 is Monday. */
+  days?: number[];
+  hours?: number;
+  /** Do it later if PaneChorus was closed at that time. */
+  catchUp: boolean;
+  on: boolean;
+  /** Empty when there is no next time. */
+  next: string;
+  last: { at: string; status: TaskStatus | 'missed'; summary: string; taskId?: string } | null;
+  /** The task that works on it right now, else empty. */
+  taskId: string;
+  /** Why it could not start yet, else empty. */
+  waiting: string;
+}
+
 export interface StudioState {
+  schedule: ScheduledTask[];
   /** Agents that the setup can wake up, and that the user never connected. Split off from the agents in App.tsx. */
   starters?: AgentProfile[];
   version: string;

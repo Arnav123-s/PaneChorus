@@ -20,6 +20,7 @@ from .news import KINDS, News
 from .providers import ProviderError
 from .voice import PARTS, VoiceError
 from .safety import RANKS, RISK_POLICY_KEYS
+from .schedule import Schedule
 from .store import DEFAULT_PERMISSIONS, PROVIDERS
 from .tray import NullTray
 from .updates import UpdateError, Updates
@@ -31,6 +32,7 @@ PORTS = web.AppKey("ports", set)
 SOCKETS = web.AppKey("sockets", set)
 UPDATES = web.AppKey("updates", Updates)
 NEWS = web.AppKey("news", News)
+SCHEDULE = web.AppKey("schedule", Schedule)
 WINDOW: web.AppKey[Callable[[], None]] = web.AppKey("window")  # opens the window
 QUIT: web.AppKey[Callable[[], None]] = web.AppKey("quit")
 SEND_LIMIT = 5.0  # seconds for the window to take an update
@@ -75,9 +77,9 @@ async def body(request: web.Request) -> dict[str, Any]:
 
 
 def about(app: web.Application) -> dict[str, Any]:
-    """The version, a newer one if there is any, and the command another AI app runs to reach PaneChorus."""
+    """The version, a newer one if there is any, the command another AI app runs to reach PaneChorus, and the tasks for later."""
     start = [] if getattr(sys, "frozen", False) else [str(Path(__file__).resolve().parents[1] / "app.py")]
-    return {"version": __version__, "update": app[UPDATES].state(), "mcpCommand": [sys.executable, *start, "--mcp"]}
+    return {"version": __version__, "update": app[UPDATES].state(), "mcpCommand": [sys.executable, *start, "--mcp"], "schedule": app[SCHEDULE].state()}
 
 
 def ok() -> web.Response:
@@ -248,6 +250,33 @@ async def clear_history(request):
     engine.store.data["sessions"] = []
     engine.store.save()
     engine.on_change()
+    return ok()
+
+
+@routes.post("/api/schedule")
+async def add_scheduled(request):
+    return web.json_response({"id": request.app[SCHEDULE].save(await body(request))["id"]})
+
+
+@routes.put("/api/schedule/{id}")
+async def change_scheduled(request):
+    request.app[SCHEDULE].save(await body(request), request.match_info["id"])
+    return ok()
+
+
+@routes.delete("/api/schedule/{id}")
+async def delete_scheduled(request):
+    request.app[SCHEDULE].delete(request.match_info["id"])
+    return ok()
+
+
+@routes.post("/api/schedule/{id}/{verb:on|off|run}")
+async def control_scheduled(request):
+    schedule, item, verb = request.app[SCHEDULE], request.match_info["id"], request.match_info["verb"]
+    if verb == "run":
+        schedule.run_now(item)
+    else:
+        schedule.switch(item, verb == "on")
     return ok()
 
 
@@ -459,6 +488,7 @@ async def delete_agent(request):
             chat["members"].remove(agent["id"])
             if not chat["members"]:  # an empty list would mean everyone
                 engine.store.data["chats"].remove(chat)
+    request.app[SCHEDULE].agent_gone(agent["id"])
     for key, instead in (("voiceHears", "app"), ("voiceSpeaks", "computer")):
         if engine.store.data["settings"][key] == request.match_info["id"]:
             engine.store.data["settings"][key] = instead
@@ -637,6 +667,8 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
         app.router.add_static("/assets", ui / "assets")
 
     news = app[NEWS] = News(engine, NullTray(), lambda: len(app[SOCKETS]))
+    schedule = app[SCHEDULE] = Schedule(engine)
+    schedule.missed = news.missed
     changed = asyncio.Event()
     engine.on_change = changed.set
 
@@ -661,8 +693,12 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
             await asyncio.gather(*(update(socket, payload) for socket in list(app[SOCKETS])))
             await asyncio.sleep(0.08)  # merge bursts of small changes
 
+    async def get_going():
+        await engine.check_all()  # who is ready, before anybody gets a task that was due
+        await schedule.watch()
+
     async def lifecycle(_app):
-        jobs = [asyncio.create_task(work) for work in (broadcast(), engine.check_all(), engine.find_desktop(), app[UPDATES].watch())]
+        jobs = [asyncio.create_task(work) for work in (broadcast(), get_going(), engine.find_desktop(), app[UPDATES].watch())]
         yield
         news.close()
         for socket in list(app[SOCKETS]):
