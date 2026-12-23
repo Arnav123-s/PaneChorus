@@ -827,23 +827,28 @@ class MacDesktop(Commands):
 
     def _go(self, handle: int, back: bool) -> bool:
         """Press the button of the browser itself that leads back or forward. False if there is none to press."""
-        level: list[tuple[Any, Any]] = [(self._frames[handle][1], None)]
+        safari, wanted = self._window(handle).process == "safari", "BackButton" if back else "ForwardButton"
+        level = [self._frames[handle][1]]
         for _ in range(16):
             below = []
-            for ref, around in level[:300]:
-                role = ask(ref, "AXRole")
-                button = ask(ref, "AXIdentifier") == ("BackButton" if back else "ForwardButton")
-                if role == "AXTextField" and around is not None:  # the address, and in Chromium these two are the first buttons beside it
-                    beside = [b for b in mac.children(around) if ask(b, "AXRole") == "AXButton"]
-                    ref, button = (beside[0 if back else 1], True) if len(beside) > 1 else (ref, False)
-                if button and ask(ref, "AXEnabled", True):
+            for ref in level[:300]:
+                role, button = ask(ref, "AXRole"), None
+                if safari and ask(ref, "AXIdentifier") == wanted:
+                    button = ref
+                elif role == "AXToolbar" and not safari:
+                    # Back and Forward come first in the toolbar with the address. The address has a group of its own, with other buttons in it.
+                    parts = [(part, ask(part, "AXRole")) for part in mac.children(ref)]
+                    buttons = [part for part, kind in parts if kind == "AXButton"]
+                    if len(buttons) > 1 and any(kind == "AXTextField" or any(ask(p, "AXRole") == "AXTextField" for p in mac.children(part)) for part, kind in parts if kind in ("AXTextField", "AXGroup")):
+                        button = buttons[0 if back else 1]
+                if button is not None and ask(button, "AXEnabled", True):
                     was = self._face(handle)
-                    if mac.do(ref, "AXPress") in (0, mac.BUSY):
+                    if mac.do(button, "AXPress") in (0, mac.BUSY):
                         self._loaded(handle, was, 2.5)
                         return True  # also if nothing shows yet, because going back twice would be wrong
                     return False
                 if role != "AXWebArea" and role not in SKIP:
-                    below += [(child, ref) for child in mac.children(ref)]
+                    below += mac.children(ref)
             level = below
         return False
 
