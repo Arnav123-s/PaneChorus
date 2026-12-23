@@ -173,6 +173,14 @@ class Mac:
         done = subprocess.run([sys.executable, "-c", READ], capture_output=True, text=True, timeout=30, check=False)
         return dict(json.loads(done.stdout)) if done.returncode == 0 else {"could not read": done.stderr[-300:]}
 
+    def about_pointers(self) -> str:
+        """Where the windows of PaneChorus and the editors are, front to back, and whether the program with the pointers runs."""
+        runs = subprocess.run(["pgrep", "-fl", "--", "--overlay"], capture_output=True, text=True, check=False).stdout.strip()
+        there = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0) or ()
+        return f"Pointer program: {runs or 'gone'}. Windows: " + str([
+            (w.get("kCGWindowOwnerName"), w.get("kCGWindowLayer"), *(round(w["kCGWindowBounds"][k]) for k in ("X", "Y", "Width", "Height")))
+            for w in there if w.get("kCGWindowOwnerName") in ("PaneChorus", "TextEdit", "Python")])
+
     def wallpaper(self) -> str:
         """In a new program, as one that runs already may not hear of a change."""
         return subprocess.run([sys.executable, "-c", "import AppKit; print(AppKit.NSWorkspace.sharedWorkspace().desktopImageURLForScreen_(AppKit.NSScreen.screens()[0]).path())"],

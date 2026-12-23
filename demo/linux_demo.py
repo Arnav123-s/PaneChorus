@@ -156,6 +156,9 @@ class Linux:
         done = subprocess.run([SYSTEM_PYTHON, "-c", READ], capture_output=True, text=True, timeout=30, check=False)
         return dict(json.loads(done.stdout)) if done.returncode == 0 else {"could not read": done.stderr[-300:]}
 
+    def about_pointers(self) -> str:
+        return ""
+
     def wallpaper(self) -> str:
         """What the desktop really shows, from the tool that this small desktop uses for it."""
         saved = Path.home() / ".fehbg"
@@ -403,12 +406,22 @@ class Demo:
         self.say("2. Like live pointers in Google Slides: hide or show the pointer of one agent. The agent works on either way.")
         self.give("Qwen", "Open Notepad and write a thank-you note to a neighbour who fed my cat")  # its own words, so there is time to hide it
 
+        looks = []  # when, how much of its color was there, and what the agent did
+
         def drawn() -> bool:
             """Whether this agent's color is on the part of the screen where its editor is."""
             picture = COMPUTER.picture(self.out / "pointer.png", (COMPUTER.ui[2] + 10, 0, COMPUTER.size[0], COMPUTER.size[1] - COMPUTER.caption))
-            return sum(count for count, color in picture.getcolors(2_000_000) if same(color, QWEN)) > 300
+            there = sum(count for count, color in picture.getcolors(2_000_000) if same(color, QWEN))
+            looks.append((round(time.monotonic() - began, 1), there, tasks(1)[0]["status"]))
+            return there > 300
 
-        before = wait_for(drawn, 120)
+        began = time.monotonic()
+        before = wait_for(lambda: drawn() or tasks(1)[0]["status"] in DONE, 120) and looks[-1][1] > 300
+        if not before:
+            about = COMPUTER.about_pointers()
+            report("A pointer can be hidden and shown while its agent works on", False,
+                   f"Its pointer was never there. Second, pixels, agent: {looks[:4]} ... {looks[-8:]}\n{about}\n{story(finished(1))}")
+            return
         self.page.get_by_role("button", name="Hide Qwen's pointer").first.click()
         time.sleep(1)
         running = tasks(1)[0]["status"] not in DONE
