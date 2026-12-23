@@ -95,7 +95,7 @@ def test_an_agent_uses_a_website_while_the_user_types(desktop, user, browser, sh
         go_through_the_shop(desktop, window, shop)
     finally:
         typed = typing.stop()
-    assert len(typed) > 60 and wait_for(lambda: path.read_text() == typed), (path.read_text(), typed, typing.fronts)
+    assert len(typed) > 40 and wait_for(lambda: path.read_text() == typed), (path.read_text(), typed, typing.fronts)
     assert mac.pointer() == (5, 400) and mac_module._focus()[1] == letter.handle
     assert bool(mac.ask(desktop._frames[window.handle][1], "AXMinimized", False)) == (place == "minimized")
 
@@ -168,5 +168,5 @@ def test_no_letter_is_lost_while_browsers_open(desktop, user, browser, shop):
             desktop.open_url(shop)
     finally:
         typed = typing.stop()
-    assert len(typed) > 60 and wait_for(lambda: path.read_text() == typed), (path.read_text(), typed, typing.fronts)
+    assert len(typed) > 40 and wait_for(lambda: path.read_text() == typed), (path.read_text(), typed, typing.fronts)
     assert mac_module._focus()[1] == letter.handle

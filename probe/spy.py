@@ -30,3 +30,19 @@ wrap("_go_to", lambda got: not got, about_bar)
 wrap("_launch", lambda got: False, about_start)
 wrap("_page", lambda got: got[0] is None, lambda self, a: outline(self._frames[a[0]][1]))
 wrap("_enter", lambda got: not got, about_bar)
+import re, pytest
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = yield
+    if call.when == "setup": open("/tmp/keys.log", "w").close()
+    if call.when == "call" and call.excinfo and (found := re.search(r"\('(.*?)', '(.*?)', Counter", str(call.excinfo.value).replace("\n", ""))):
+        got, _ = found.groups()
+        lines, n, want = open("/tmp/keys.log").read().splitlines(), 0, "my own words "
+        wrong = next((i for i, c in enumerate(got) if c != want[i % 13]), len(got))
+        shown = [l for l in lines if "_goes_to" in l and " on " in l and "mark 15" not in l or "heard" in l]
+        users = [i for i, l in enumerate(lines) if "_goes_to" in l and " on " in l]
+        # the letters of the file that came before anybody listened are not in the log, so show all that is not plain
+        plain = [i for i, l in enumerate(lines) if not ("mark 0" in l and " on " in l)]
+        near = sorted({j for i in plain for j in range(i - 2, i + 3) if 0 <= j < len(lines)})
+        report.sections.append(("keys", f"first wrong letter: {wrong}\n" + "\n".join(lines[j] for j in near[:260])))
+    return report

@@ -119,11 +119,11 @@ class _FocusGuard:
     If the user goes to another window meanwhile, that is the one that keeps it.
     """
 
-    def __init__(self, previous: Focus, is_agents: Callable[[int, int], bool], same_app: bool) -> None:
-        """``same_app``: the user's window and that of the agent belong to one app, so it matters which of its windows is in front."""
-        self._previous, self._is_agents, self._same_app = previous, is_agents, same_app
+    def __init__(self, previous: Focus, is_agents: Callable[[int, int], bool], pid: int) -> None:
+        """``pid``: the app that the agent works in. If the window of the user belongs to it too, it matters which of its windows is in front."""
+        self._previous, self._is_agents, self._pid, self._same_app = previous, is_agents, pid, previous[0] == pid
         self._window = ask(mac.app(previous[0]), "AXFocusedWindow")
-        if same_app and self._window is not None and mac.number_of(self._window) != previous[1]:  # another agent's window has the keyboard just now
+        if self._same_app and self._window is not None and mac.number_of(self._window) != previous[1]:  # another agent's window has the keyboard just now
             self._window = next((w for w in ask(mac.app(previous[0]), "AXWindows", ()) if mac.number_of(w) == previous[1]), self._window)
         self._users_until = self._asked_at = 0.0
         self._holding, self._saying = False, threading.Lock()
@@ -142,7 +142,7 @@ class _FocusGuard:
         with self._saying:
             if self._said != (now := (self._previous[0], taken or self._holding)):
                 self._said = now
-                held_keys.guard(id(self), *now, wait=wait)
+                held_keys.guard(id(self), *now, self._pid, wait=wait)
 
     @contextmanager
     def holding(self) -> Iterator[None]:
@@ -656,7 +656,7 @@ class MacDesktop(Commands):
         if not users:
             yield None  # the user is not in a window of their own
             return
-        guard = _FocusGuard(users, mine, same_app=users[0] == pid)
+        guard = _FocusGuard(users, mine, pid)
         try:
             yield guard
             time.sleep(linger)  # dialogs can open a moment later

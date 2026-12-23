@@ -54,25 +54,29 @@ def holder(monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(mac_keys.time, "monotonic", lambda: clock[0])
     held = object.__new__(mac_keys._Holder)
-    held._q, held._taps, held._guards, held._held, held._astray, held._passing = Computer(), [{}, {}], {"1": (7, False)}, [], [], 0
+    held._q, held._taps, held._guards, held._held, held._astray, held._passing = Computer(), [{}, {}], {"1": (7, False, 8)}, [], [], 0
     held._between = deque()
-    held._since = held._off_until = held._sent = held._last = 0.0
+    held._tries = 0
+    held._since = held._off_until = held._caught = held._sent = held._last = 0.0
     held._on = True
     held._said, held.clock, held.at_wrong_window = queue.SimpleQueue(), clock, False
     held._wrong = lambda: held.at_wrong_window
     return held
 
 
+@pytest.mark.parametrize("behind", [0, 25])
 @pytest.mark.parametrize("slow", [0.6, 0.02])
 @pytest.mark.parametrize("seed", range(40))
-def test_no_key_is_lost_or_overtakes_another(holder, seed, slow):
-    chance, typed = random.Random(seed), []
+def test_no_key_is_lost_or_overtakes_another(holder, seed, slow, behind):
+    """``behind``: for so long, keys still go to the last app when macOS already names another one."""
+    chance, typed, was = random.Random(seed), [], deque([7] * behind)
     computer = holder._q
     for step in range(40):
         holder.clock[0] += 0.001
         if chance.random() < 0.05:
             holder.at_wrong_window = not holder.at_wrong_window
-            computer.app = 8 if holder.at_wrong_window else 7
+        was.append(8 if holder.at_wrong_window else 7)
+        computer.app = was.popleft()
         if chance.random() < min(0.2, slow / 3):
             typed.append(step)
             computer.line.append({"key": step, "mark": 0})
@@ -113,6 +117,17 @@ def test_spotlight_gets_its_keys(holder):
     assert holder._q.lost == ["a", "b", "c"] and not holder._waiting()  # lost for the user's window, which is where it does not belong
 
 
+def test_keys_that_only_ever_go_to_an_agent_do_not_wait_for_good(holder):
+    computer = holder._q
+    computer.app = 8  # while the app of the user is the one in front
+    computer.line.append({"key": "a", "mark": 0})
+    computer.settle(holder)
+    assert computer.lost == []
+    for _ in range(8):
+        computer.settle(holder)
+    assert computer.lost == ["a"] and not holder._waiting()
+
+
 def test_the_user_is_not_kept_waiting_if_a_key_gets_lost(holder):
     computer, holder.at_wrong_window = holder._q, True
     computer.line.append({"key": "a", "mark": 0})
@@ -137,7 +152,7 @@ def test_it_listens_until_the_user_makes_a_pause(holder):
         holder._rest()
         assert holder._taps[0]["on"]
     holder.clock[0] += mac_keys.QUIET + 0.01
-    holder._guards = {"1": (7, False)}
+    holder._guards = {"1": (7, False, 8)}
     holder._rest()
     assert holder._taps[0]["on"]
     holder._guards = {}

@@ -432,9 +432,9 @@ def test_keys_that_waited_arrive_in_the_right_order(desktop, user):
     done = threading.Event()
 
     def guard():
-        held_keys.guard(1, mac.front_app(), False, wait=True)
+        held_keys.guard(1, mac.front_app(), False, 0, wait=True)
         while not done.wait(0.025):  # the keyboard is at the wrong window every now and then
-            held_keys.guard(1, mac.front_app(), (time.monotonic() - began) % 0.05 < 0.025)
+            held_keys.guard(1, mac.front_app(), (time.monotonic() - began) % 0.05 < 0.025, 0)
         held_keys.done(1)
 
     threading.Thread(target=guard, daemon=True).start()

@@ -22,6 +22,7 @@ from typing import Any
 MOST = 0.6
 QUIET = 1.0  # macOS can lose a key that is on its way just when nobody listens any more, so that waits for a pause
 LOST = 1.0  # a key that waited and did not come by here again after this long never will. A busy Mac needs some of it
+TRIES = 30  # at least 15 ms apart
 BETWEEN = 0.3  # and a key that macOS did not hand to an app after this long was for macOS itself, like a shortcut
 OURS = 0x50414E45  # a mark on what has waited already
 AGENTS = OURS + 1  # and on the keys that an agent gives to one app
@@ -47,11 +48,11 @@ class Keys:
             self._ready.set()
         program.wait()
 
-    def guard(self, number: int, users: int, taken: bool, wait: bool = False) -> None:
-        """``users``: the process of the user's window. ``taken``: an agent's window of the same app has the keyboard right now."""
+    def guard(self, number: int, users: int, taken: bool, agents: int, wait: bool = False) -> None:
+        """``users``: the process of the user's window. ``agents``: that of the agent's, if it is known. ``taken``: an agent's window of the same app has the keyboard right now."""
         self.start()
         self._ready.clear()
-        self._say(f"{number} {users} {int(taken)}")
+        self._say(f"{number} {users} {int(taken)} {agents}")
         if wait:
             self._ready.wait(1)
 
@@ -83,12 +84,13 @@ class _Holder:
 
         self._q, self._mac = Quartz, mac_system
         self._taps: list[Any] = []
-        self._guards: dict[str, tuple[int, bool]] = {}
+        self._guards: dict[str, tuple[int, bool, int]] = {}
         self._said: queue.SimpleQueue[str | None] = queue.SimpleQueue()
         self._held: list[Any] = []
         self._astray: list[Any] = []  # went by here in time, but would have reached the wrong app. All of them are older than those held
         self._between: deque[float] = deque()  # when the keys went by here that no app has got yet
         self._since = self._off_until = self._sent = 0.0
+        self._tries, self._caught = 0, 0.0  # how often in a row the oldest key would have gone elsewhere, and when that was the last time
         self._passing = 0  # how many keys that waited are on their way now
         self._on, self._last = False, 0.0  # whether keys come by here, and when the last one did
 
@@ -125,6 +127,8 @@ class _Holder:
             self._between.popleft()
         if not self._waiting():
             return
+        if self._astray and now < self._caught + MOST / TRIES * 0.75:
+            return  # macOS needs a moment
         if not (wrong := self._wrong()):
             self._since = now  # what counts is how long the keyboard is away, and not that of the queue
         if not self._between and not self._overtakes() and (now > self._since + MOST or now < self._off_until or not wrong):
@@ -144,8 +148,8 @@ class _Holder:
         if len(words) == 1:
             self._guards.pop(words[0], None)
             return
-        number, users, taken = words
-        self._guards[number] = int(users), taken == "1"
+        number, users, taken, agents = words
+        self._guards[number] = int(users), taken == "1", int(agents)
         if not self._on:
             q = self._q
             if not self._taps and (first := self._new_tap(q.kCGSessionEventTap, self._typed)):  # not before the user has allowed it
@@ -167,7 +171,7 @@ class _Holder:
         if not self._guards:
             return False
         front = self._mac.front_app()
-        return any(taken or front != users for users, taken in self._guards.values())
+        return any(taken or front != users for users, taken, _ in self._guards.values())
 
     def _typed(self, _proxy: Any, kind: int, event: Any, _more: Any) -> Any:
         """Called for every key. None means that nobody gets it now."""
@@ -208,11 +212,19 @@ class _Holder:
         if self._between:
             self._between.popleft()
         app, now = q.CGEventGetIntegerValueField(event, q.kCGEventTargetUnixProcessID), time.monotonic()
-        right = not app or now < self._off_until or all(app == users and not taken for users, taken in self._guards.values())
-        if not self._astray and (right or (mark == OURS and not self._wrong())):  # such as Spotlight, which is never the app in front
+        right = not app or all(app == users and not taken for users, taken, _ in self._guards.values())
+        others = mark == OURS and not self._wrong() and all(app != agents for _, _, agents in self._guards.values())  # Spotlight is never the app in front
+        if right or others:
+            self._tries = 0
+        elif not self._astray:
+            self._tries += 1
+            if self._tries > TRIES:
+                self._tries, self._off_until = 0, now + 2
+        if not self._astray and (right or others or now < self._off_until):
             return event
         if not self._waiting():
             self._since = now
+        self._caught = now
         self._astray.append(q.CGEventCreateCopy(event))
         return None
 
