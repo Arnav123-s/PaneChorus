@@ -1,12 +1,12 @@
 name: Mac app and demo
 
-# Builds PaneChorus.app, then uses it on a real Mac with real local models,
+# Builds and installs PaneChorus.app, then uses it on a real Mac with real local models,
 # checks the results independently, and records the screen.
 
 on:
   workflow_dispatch:
   pull_request:
-    paths: [backend/**, demo/linux_demo.py, demo/mac_demo.py, demo/requirements.txt, src/**, package-lock.json, .github/workflows/mac-demo.yml]
+    paths: [backend/**, installer/**, demo/linux_demo.py, demo/mac_demo.py, demo/requirements.txt, src/**, package-lock.json, .github/workflows/mac-demo.yml]
 
 permissions:
   contents: read
@@ -36,20 +36,12 @@ jobs:
           npm ci
           npm run build
           pip install -r backend/requirements-dev.txt -r demo/requirements.txt
-          (cd backend && python -m panechorus.companion ../icon.png)
-          pyinstaller --noconfirm --windowed --name PaneChorus --icon icon.png --osx-bundle-identifier io.github.arnav123-s.panechorus --paths backend \
-            --add-data "$PWD/dist:ui" --add-data "$PWD/backend/panechorus/pets.json:panechorus" --hidden-import keyring.backends.macOS \
-            --distpath release backend/app.py
-          app=release/PaneChorus.app
-          plutil -insert LSUIElement -bool true $app/Contents/Info.plist  # it shows itself at the top of the screen, not in the Dock
-          for folder in Desktop Documents Downloads; do
-            plutil -insert NS${folder}FolderUsageDescription -string "Agents work with files here when you ask them to." $app/Contents/Info.plist
-          done
-          codesign --force --deep --sign - $app
-          codesign --verify --deep --strict $app
-          ditto -c -k --keepParent $app release/PaneChorus-mac.zip
+          python installer/build.py
+          mkdir disk && hdiutil attach -nobrowse -readonly -mountpoint disk release/PaneChorus.dmg
+          ditto disk/PaneChorus.app /Applications/PaneChorus.app
+          hdiutil detach disk
       - uses: actions/upload-artifact@v4
-        with: { name: PaneChorus-mac, path: release/PaneChorus-mac.zip, retention-days: 14 }
+        with: { name: PaneChorus-mac, path: release/PaneChorus.dmg, retention-days: 14 }
 
       - name: Install the models
         run: |
@@ -69,7 +61,7 @@ jobs:
           sudo xattr -dr com.apple.quarantine '/Applications/Google Chrome.app'  # or macOS asks about it first
 
       - name: Use the app on the real desktop and record it
-        run: python demo/mac_demo.py --app release/PaneChorus.app/Contents/MacOS/PaneChorus --out demo-output
+        run: python demo/mac_demo.py --app /Applications/PaneChorus.app/Contents/MacOS/PaneChorus --out demo-output
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: mac-demo-video, path: demo-output, retention-days: 14 }

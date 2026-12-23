@@ -24,9 +24,17 @@ Several AI agents working on your Windows 10 or 11 PC, Mac or Linux desktop, eac
 
 ## Start
 
-**Packaged app:** get `PaneChorus.exe` from the "PaneChorus-windows" artifact of a [workflow run](../../actions/workflows/windows-demo.yml) and open it. It is not code-signed, so Windows SmartScreen warns the first time.
+Get the installer for your computer from the [newest release](../../releases/latest):
 
-On a Mac with an Apple chip, get `PaneChorus.app` from the "PaneChorus-mac" artifact of a [workflow run](../../actions/workflows/mac-demo.yml). See below for the first start.
+| | |
+| --- | --- |
+| Windows 10 or 11 | [PaneChorus-setup.exe](../../releases/latest/download/PaneChorus-setup.exe). It needs no administrator. SmartScreen warns the first time, as the app is not code-signed yet: *More info*, then *Run anyway* |
+| Mac with an Apple chip | [PaneChorus.dmg](../../releases/latest/download/PaneChorus.dmg). Open it and drag PaneChorus to Applications. See below for the first start |
+| Ubuntu, Debian and relatives | [panechorus.deb](../../releases/latest/download/panechorus.deb), for Ubuntu 22.04, Debian 12 or newer |
+
+**New versions**: PaneChorus looks once a day on GitHub and tells you when there is one. Press **Update now** and it fetches it, checks its fingerprint, installs it and starts again; your agents, chats and settings stay. It never installs anything by itself, and not while agents work. You can switch the looking off under **Help and status**, where you also find the version and **Quit**. On a Mac, macOS asks for the Accessibility permission again after each update, until the app is signed by a registered developer.
+
+Removing PaneChorus leaves your settings in the `.panechorus` folder of your user folder. Delete that, too, if you want nothing to stay.
 
 **From source** (Windows, Mac or Linux, Python 3.11+, Node 22+):
 
@@ -103,10 +111,13 @@ If a newer version works worse for you, the version of [53c35cd](https://github.
 
 ## Develop
 
+**Publish a version:** on GitHub, open *Actions*, *Installers and release*, press *Run workflow* on `main`, and type a number such as `1.1.0` and what is new. It builds the three installers, tries each one and makes the release; from then on every installed PaneChorus offers it. Whoever can do this decides what runs on the computers of your users, so protect that GitHub account with two-factor sign-in.
+
 ```
 backend/panechorus/   desktop service: engine, safety, providers, Windows, Mac and Linux control, overlay, server
 src/                  the UI (React), shows only what the service reports
-demo/                 uses the packaged app on a real Windows, Mac or Linux desktop, checks the results and records it
+installer/            builds the installers, and checks on a real system that an older version updates itself
+demo/                 uses the installed app on a real Windows, Mac or Linux desktop, checks the results and records it
 ```
 
 Run the service with `python -m panechorus --dev --no-window` (in `backend`), then `npm run dev`, and open the address the service prints.

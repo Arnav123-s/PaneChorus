@@ -1,0 +1,98 @@
+name: Installers and release
+
+# Builds the installers for Windows, Mac and Linux. Each one is tried for real: an older
+# PaneChorus is installed, updates itself to the new one, and is removed again.
+#
+# To publish a version: Actions, "Installers and release", "Run workflow". Every PaneChorus
+# out there then offers it to its user. Nothing else publishes anything.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Number of the new version, for example 1.1.0"
+        required: true
+      news:
+        description: "What is new, in a sentence or two. People read it in the app."
+        required: true
+  pull_request:
+    paths: [installer/**, backend/app.py, backend/panechorus/__init__.py, backend/panechorus/__main__.py, backend/panechorus/updates.py, backend/panechorus/server.py, backend/requirements*.txt, .github/workflows/release.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  VERSION: ${{ inputs.version || '1.0.0' }}
+
+jobs:
+  allowed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The number has to be a new one
+        if: github.event_name == 'workflow_dispatch'
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Only main can be published."; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::A version looks like 1.1.0."; exit 1; }
+          last=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name | ltrimstr("v")' | sort -V | tail -1)
+          if [ -n "$last" ] && [ "$(printf '%s\n%s\n' "$last" "$VERSION" | sort -V | tail -1)" != "$VERSION" -o "$last" = "$VERSION" ]; then
+            echo "::error::The last version is $last, so the new one needs a higher number."; exit 1
+          fi
+
+  installer:
+    needs: allowed
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, file: PaneChorus-setup.exe }
+          - { os: macos-latest, file: PaneChorus.dmg }
+          - { os: ubuntu-22.04, file: panechorus.deb } # an older Ubuntu, so that it runs on older and newer ones
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements*.txt }
+      - run: npm ci && npm run build
+      - run: pip install -r backend/requirements-dev.txt
+      - name: Get Inno Setup
+        if: runner.os == 'Windows'
+        run: test -e "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" || choco install innosetup --no-progress -y
+      - name: Build an older version for the test, and the new one
+        run: |
+          python installer/build.py --version 0.9.0 --test-server http://127.0.0.1:8791 --out old
+          python installer/build.py --version "$VERSION" --out release
+      - name: The older version installs, updates itself and is removed
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq xvfb dbus-x11 > /dev/null
+            start="xvfb-run -a dbus-run-session --"
+          fi
+          $start python installer/check_update.py --old "old/${{ matrix.file }}" --new "release/${{ matrix.file }}" --version "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with: { name: "installer-${{ matrix.file }}", path: "release/${{ matrix.file }}", retention-days: 14, if-no-files-found: error }
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: installer
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # to make the release, and nothing else
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: files, pattern: installer-*, merge-multiple: true }
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", NEWS: "${{ inputs.news }}" }
+        run: gh release create "v$VERSION" files/* --target "$GITHUB_SHA" --title "PaneChorus $VERSION" --notes "$NEWS" --latest

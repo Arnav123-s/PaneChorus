@@ -162,6 +162,7 @@ DEFAULT_STATE: dict[str, Any] = {
         "voiceHears": "app",  # voice.py on this computer, "browser", or the id of an agent whose service does it
         "voiceSpeaks": "computer",  # or the id of an agent whose service does it
         "voiceOnlyMe": False,
+        "lookForUpdates": True,  # once a day, see updates.py
         "askStyle": "pet",  # or "card", "pointer" or "hidden", see companion.py
     },
     "routing": {"visionAgentId": "", "terminalAgentId": "", "safetyReviewAgentId": ""},

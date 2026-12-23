@@ -171,7 +171,24 @@ export interface SafetyPolicy {
   voiceAutoSend: boolean;
 }
 
+export interface UpdateState {
+  /** False when it runs from its source. */
+  possible: boolean;
+  /** Empty while there is no newer one. */
+  version: string;
+  news: string;
+  page: string;
+  /** Whether it can install the new version itself. */
+  itself: boolean;
+  /** Of the download, 100 while it is being installed. */
+  percent: number | null;
+  looked: boolean;
+  error: string;
+}
+
 export interface StudioSettings {
+  /** Once a day. */
+  lookForUpdates: boolean;
   snapshotMode: 'ui_tree' | 'active_window' | 'full_frame';
   contextWindow: 'compact' | 'balanced';
   maxGroupAutoTurns: number;
@@ -240,6 +257,7 @@ export interface StudioState {
   /** Agents that the setup can wake up, and that the user never connected. Split off from the agents in App.tsx. */
   starters?: AgentProfile[];
   version: string;
+  update: UpdateState;
   mcpCommand: string[];
   desktopAvailable: boolean;
   /** What does not work on this computer, or empty. */

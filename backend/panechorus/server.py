@@ -9,7 +9,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from aiohttp import WSCloseCode, WSMsgType, web
 
@@ -20,12 +20,16 @@ from .providers import ProviderError
 from .voice import PARTS, VoiceError
 from .safety import RANKS, RISK_POLICY_KEYS
 from .store import DEFAULT_PERMISSIONS, PROVIDERS
+from .updates import UpdateError, Updates
 
 ENGINE = web.AppKey("engine", Engine)
 TOKEN = web.AppKey("token", str)
 BRIDGE_TOKEN = web.AppKey("bridge_token", str)
 PORTS = web.AppKey("ports", set)
 SOCKETS = web.AppKey("sockets", set)
+UPDATES = web.AppKey("updates", Updates)
+WINDOW: web.AppKey[Callable[[], None]] = web.AppKey("window")  # opens the window
+QUIT: web.AppKey[Callable[[], None]] = web.AppKey("quit")
 SEND_LIMIT = 5.0  # seconds for the window to take an update
 
 routes = web.RouteTableDef()
@@ -48,7 +52,7 @@ async def guard(request: web.Request, handler):
             return web.json_response({"error": "Open PaneChorus from its own window."}, status=401)
     try:
         response = await handler(request)
-    except (EngineError, DesktopError, ProviderError, VoiceError) as exc:
+    except (EngineError, DesktopError, ProviderError, VoiceError, UpdateError) as exc:
         return web.json_response({"error": str(exc)}, status=400)
     except json.JSONDecodeError:
         return web.json_response({"error": "Invalid request."}, status=400)
@@ -67,10 +71,10 @@ async def body(request: web.Request) -> dict[str, Any]:
     return data
 
 
-def about() -> dict[str, Any]:
-    """The version, and the command another AI app runs to reach PaneChorus."""
+def about(app: web.Application) -> dict[str, Any]:
+    """The version, a newer one if there is any, and the command another AI app runs to reach PaneChorus."""
     start = [] if getattr(sys, "frozen", False) else [str(Path(__file__).resolve().parents[1] / "app.py")]
-    return {"version": __version__, "mcpCommand": [sys.executable, *start, "--mcp"]}
+    return {"version": __version__, "update": app[UPDATES].state(), "mcpCommand": [sys.executable, *start, "--mcp"]}
 
 
 def ok() -> web.Response:
@@ -79,7 +83,7 @@ def ok() -> web.Response:
 
 @routes.get("/api/state")
 async def get_state(request):
-    return web.json_response({**request.app[ENGINE].state(), **about()})
+    return web.json_response({**request.app[ENGINE].state(), **about(request.app)})
 
 
 async def hang_up(socket: web.WebSocketResponse) -> None:
@@ -98,7 +102,7 @@ async def events(request):
     socket["transport"] = request.transport
     request.app[SOCKETS].add(socket)
     try:
-        await socket.send_json({**request.app[ENGINE].state(), **about()})
+        await socket.send_json({**request.app[ENGINE].state(), **about(request.app)})
         async for message in socket:
             if message.type == WSMsgType.ERROR:
                 break
@@ -235,6 +239,28 @@ async def clear_history(request):
     engine.store.data["sessions"] = []
     engine.store.save()
     engine.on_change()
+    return ok()
+
+
+@routes.post("/api/bridge/window")
+async def bridge_window(request):
+    """PaneChorus was started a second time. That one shows this window and ends."""
+    request.app[WINDOW]()
+    return web.json_response({"version": __version__})
+
+
+@routes.post("/api/update/{verb:look|install}")
+async def update_app(request):
+    updates = request.app[UPDATES]
+    if not updates.packaged:
+        raise EngineError("This PaneChorus runs from its source. Get the new version with git.")
+    await (updates.look() if request.match_info["verb"] == "look" else updates.install())
+    return ok()
+
+
+@routes.post("/api/quit")
+async def leave(request):
+    request.app[QUIT]()
     return ok()
 
 
@@ -590,6 +616,8 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
     app = web.Application(middlewares=[guard], client_max_size=4 * 1024 * 1024)
     app[ENGINE], app[TOKEN], app[PORTS], app[SOCKETS] = engine, token, ports, set()
     app[BRIDGE_TOKEN] = bridge_token
+    app[WINDOW] = app[QUIT] = lambda: None
+    app[UPDATES] = Updates(engine.store.directory, lambda: engine.store.data["settings"]["lookForUpdates"], lambda: bool(engine.running()), lambda: engine.on_change())
     app.add_routes(routes)
     if ui and (ui / "index.html").exists():
         async def index(_request):
@@ -617,12 +645,12 @@ def create_app(engine: Engine, token: str, ports: set[int], ui: Path | None, bri
         while True:
             await changed.wait()
             changed.clear()
-            payload = json.dumps({**engine.state(), **about()})
+            payload = json.dumps({**engine.state(), **about(app)})
             await asyncio.gather(*(update(socket, payload) for socket in list(app[SOCKETS])))
             await asyncio.sleep(0.08)  # merge bursts of small changes
 
     async def lifecycle(_app):
-        jobs = [asyncio.create_task(work) for work in (broadcast(), engine.check_all(), engine.find_desktop())]
+        jobs = [asyncio.create_task(work) for work in (broadcast(), engine.check_all(), engine.find_desktop(), app[UPDATES].watch())]
         yield
         for socket in list(app[SOCKETS]):
             await socket.close()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import secrets
@@ -37,7 +38,7 @@ from . import mcp_bridge
 from .desktop import get_desktop
 from .engine import Engine
 from .overlay import create_overlay, has_x11
-from .server import create_app
+from .server import QUIT, UPDATES, WINDOW, create_app
 from .store import Store
 
 DEFAULT_PORT = 4782
@@ -155,6 +156,8 @@ def main() -> None:
     try:
         server.bind(("127.0.0.1", options.port))
     except OSError:
+        if not options.no_window and mcp_bridge.show_window(options.port):
+            return
         sys.exit(f"Port {options.port} is in use. Is PaneChorus already running? Try --port {options.port + 1}.")
 
     overlay = create_overlay()
@@ -162,10 +165,17 @@ def main() -> None:
     ports = {options.port} | ({5173} if options.dev else set())
     bridge_token = secrets.token_urlsafe(32)
     app = create_app(engine, token, ports, ui_folder(), bridge_token)
+    if not options.no_window:
+        app[WINDOW] = lambda: open_window(url)
     link = mcp_bridge.connection_file(engine.store.directory)
 
+    def leave():
+        raise web.GracefulExit  # as with Ctrl+C
+
+    app[QUIT] = app[UPDATES].quit = lambda: asyncio.get_running_loop().call_later(0.3, leave)  # after the answer
+    app[UPDATES].arguments = sys.argv[1:]
+
     async def ready(_app):
-        import asyncio
 
         link.parent.mkdir(parents=True, exist_ok=True)
         link.unlink(missing_ok=True)

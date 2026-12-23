@@ -4,6 +4,7 @@ import { send, type Run } from '../api';
 import type { StudioState } from '../types';
 import { Command } from './Setup';
 import { Button, Card, Toggle } from './ui';
+import { VersionCard } from './UpdateCard';
 
 export function SystemView({ state, run }: { state: StudioState; run: Run }) {
   const [testing, setTesting] = useState(false);
@@ -47,6 +48,7 @@ export function SystemView({ state, run }: { state: StudioState; run: Run }) {
           ))}
         </ul>
       </Card>
+      <VersionCard state={state} run={run} />
       <Card
         title="Other AI apps"
         action={
@@ -74,9 +76,10 @@ export function SystemView({ state, run }: { state: StudioState; run: Run }) {
           )}
         </div>
       </Card>
-      <Card title="Stopping agents">
+      <Card title="Stopping" action={<Button onClick={() => window.confirm('Quit PaneChorus? Your agents stop, too.') && void run(send('POST', '/quit'))}>Quit PaneChorus</Button>}>
         <p className="text-sm text-slate-600 dark:text-slate-300">
           Press <kbd className="font-mono font-semibold">{stop}</kbd> anywhere to stop every agent, or use Stop all at the top of this window.
+          If you only close this window, PaneChorus goes on. Open it again to get the window back.
         </p>
       </Card>
       <Card title="Limits to know about">

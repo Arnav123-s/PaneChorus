@@ -1,5 +1,5 @@
 import { AlertCircle, Menu, Moon, OctagonX, Pause, Play, PlugZap, Sun } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { send, useStudio } from './api';
 import { AgentsView } from './components/AgentsView';
 import { ApprovalStack } from './components/ApprovalStack';
@@ -11,6 +11,7 @@ import { Team } from './components/Buddy';
 import { FinishedToasts } from './components/FinishedToasts';
 import { StudioView } from './components/StudioView';
 import { SystemView } from './components/SystemView';
+import { UpdateNews } from './components/UpdateCard';
 import { Button } from './components/ui';
 import { isActive } from './labels';
 import { useLook } from './looks';
@@ -40,15 +41,22 @@ export default function App() {
   const { look, dark, change } = useLook();
   useSpokenNews((state?.approvals ?? NONE) as Approval[], (state?.tasks ?? NONE) as AgentTask[], state?.settings);
 
+  // It ended to start again as the new version, which opens a window of its own.
+  const updating = connection === 'closed' && whole?.update.percent === 100;
+  useEffect(() => {
+    if (updating) window.close(); // works for a window that PaneChorus opened
+  }, [updating]);
+
   if (!state || connection !== 'open') {
     return (
       <main className="min-h-screen grid place-items-center p-6 bg-page dark:bg-slate-950 text-center">
         <div className="max-w-md" role="status">
           <PlugZap className="h-8 w-8 mx-auto text-slate-400" />
           <h1 className="mt-4 text-lg font-semibold text-slate-900 dark:text-slate-100">
-            {connection === 'connecting' ? 'Connecting to PaneChorus…' : 'PaneChorus is not connected'}
+            {updating ? 'PaneChorus is starting again…' : connection === 'connecting' ? 'Connecting to PaneChorus…' : 'PaneChorus is not connected'}
           </h1>
-          {connection === 'closed' && (
+          {updating && <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">The new version opens in a window of its own. You can close this one.</p>}
+          {connection === 'closed' && !updating && (
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
               Start PaneChorus on this computer and use the window it opens. An older window or a bookmark will not work, because the
               address changes on every start.
@@ -121,6 +129,7 @@ export default function App() {
               </button>
             </div>
           )}
+          <UpdateNews state={state} run={run} />
           <ApprovalStack approvals={state.approvals} tasks={state.tasks} run={run} />
           {section === 'studio' && <StudioView state={state} run={run} look={look} onOpenAgents={() => setSection('agents')} />}
           {section === 'chat' && <GroupChatView state={state} run={run} onOpenStudio={() => setSection('studio')} />}
