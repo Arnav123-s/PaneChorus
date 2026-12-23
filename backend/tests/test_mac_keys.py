@@ -21,6 +21,9 @@ class Computer:
     CGEventSetIntegerValueField = staticmethod(lambda event, _field, value: event.update(mark=value))
     CGEventCreateCopy = staticmethod(dict)
 
+    def CGEventTapEnable(self, tap, on):
+        tap["on"] = on
+
     def CGEventPost(self, _place, event):
         self.line.append(event)
 
@@ -36,7 +39,8 @@ def holder(monkeypatch):
     monkeypatch.setattr(mac_keys.time, "monotonic", lambda: clock[0])
     held = object.__new__(mac_keys._Holder)
     held._q, held._tap, held._guards, held._held, held._passing = Computer(), None, {"1": (7, False)}, [], 0
-    held._since = held._off_until = held._sent = 0.0
+    held._since = held._off_until = held._sent = held._last = 0.0
+    held._on = True
     held._said, held.clock, held.at_wrong_window = queue.SimpleQueue(), clock, False
     held._wrong = lambda: held.at_wrong_window
     return held
@@ -65,6 +69,24 @@ def test_no_key_is_lost_or_overtakes_another(holder, seed):
         elif not holder._overtakes():
             holder._go_on()
     assert computer.arrived == typed
+
+
+def test_it_listens_until_the_user_makes_a_pause(holder):
+    """On a real Mac, a letter was lost when the listening ended just as it came."""
+    holder._tap, holder._guards = {"on": True}, {}
+    for _ in range(50):
+        holder.clock[0] += 0.08
+        holder._q.line.append({"key": "a", "mark": 0})
+        holder._q.go(holder)
+        holder._rest()
+        assert holder._tap["on"]
+    holder.clock[0] += mac_keys.QUIET + 0.01
+    holder._guards = {"1": (7, False)}
+    holder._rest()
+    assert holder._tap["on"]
+    holder._guards = {}
+    holder._rest()
+    assert not holder._tap["on"] and len(holder._q.arrived) == 50
 
 
 def test_a_key_waits_only_for_a_moment(holder):

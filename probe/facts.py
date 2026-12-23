@@ -163,7 +163,25 @@ def lost_letters():
             import difflib
             gone = [(op, a, typed[max(a - 6, 0):b + 6], there[max(c - 6, 0):e + 6]) for op, a, b, c, e in difflib.SequenceMatcher(None, typed, there, autojunk=False).get_opcodes() if op != "equal"]
             print(f"{how}: typed {len(typed)}, arrived {len(there)}, steps {n}", gone[:8], "the other window:", other[:40], flush=True)
-JOBS = {"letters": [(lost_letters,)], "mouse": [(mouse_waits,)], "chrome address": [(address, "Google Chrome", "")], "safari address": [(address, "Safari", "")], "no page": [(no_page,)], "spans": [(spans,)]}
+def listening():
+    """Are letters lost when the listening for keys begins or ends? Bursts of 2 s with pauses of 1.5 s."""
+    from panechorus.desktop import mac_keys
+    me = a_user(); real, rule = subprocess.Popen, mac_keys.QUIET
+    try:
+        for quiet in (0, rule, 0, rule):
+            keys = mac_keys.Keys(); mac_keys.subprocess.Popen = lambda command, **more: real([sys.executable, "-c", f"from panechorus.desktop import mac_keys as k; k.QUIET = {quiet}; k.serve()"], **more)
+            on, sent, times = [True], [0], [0]
+            def toggles():
+                while on[0]: keys.guard(5, me.pid, False, wait=True); time.sleep(.03); keys.done(5); times[0] += 1; time.sleep(.04)
+            h = threading.Thread(target=toggles); had = len(open("/tmp/me.txt").read()); h.start(); end = time.time() + 26
+            while time.time() < end:
+                burst = time.time() + 2
+                while time.time() < burst: mac.type_text("x"); sent[0] += 1; time.sleep(.006)
+                time.sleep(1.5)
+            on[0] = False; h.join(); mac_keys.subprocess.Popen = real; time.sleep(.5)
+            print(f"ends after {quiet} s without a key: sent {sent[0]}, arrived {len(open('/tmp/me.txt').read()) - had}, guards {times[0]}", flush=True); keys._program.stdin.close(); time.sleep(.5)
+    finally: me.kill()
+JOBS = {"listening": [(listening,)], "letters": [(lost_letters,)], "chrome address": [(address, "Google Chrome", "")], "safari address": [(address, "Safari", "")], "no page": [(no_page,)], "spans": [(spans,)]}
 if len(sys.argv) < 2:
     for name in JOBS:
         try: print(f"\n######## {name}", "ended with", subprocess.run([sys.executable, __file__, name], timeout=150).returncode, flush=True)

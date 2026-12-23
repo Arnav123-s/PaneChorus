@@ -243,7 +243,7 @@ class Me:
         self.saved = folder / "my-own-work.txt"
         self.saved.unlink(missing_ok=True)
         self.process = COMPUTER.my_window(self.saved)
-        self.typed, self.pushed, self.places = "", 0, []
+        self.typed, self.pushed, self.places, self.stood = "", 0, [], 0.0
         self.resting = threading.Event()  # the keyboard is needed for something else
         self.busy_hand = threading.Event()  # the mouse is needed for something else, such as answering a card
         self.stop = threading.Event()
@@ -263,23 +263,31 @@ class Me:
         time.sleep(0.3)
 
     def _work(self) -> None:
-        at, before, tick = None, None, 0
+        path, tick = [], 0  # where I moved the mouse, and when. The first place is the one where I saw it last.
         while not self.stop.is_set():
             for letter in MY_TEXT[(tick // 60) % len(MY_TEXT)]:
                 while self.resting.is_set() and not self.stop.is_set():
-                    at = None
+                    path = []
                     time.sleep(0.05)
                 if self.stop.is_set():
                     return
                 tick += 1
                 if self.busy_hand.is_set():
-                    at = None
+                    path = []
                 else:
-                    now = COMPUTER.mouse()
-                    if at is not None and now not in (at, before):  # a busy computer still shows where I moved it before
-                        self.pushed += 1
-                        self.places.append((now, at))
-                    before, at = at, (round(COMPUTER.size[0] * 0.29 + 220 * math.sin(tick / 14)), COMPUTER.size[1] - 220 + round(60 * math.cos(tick / 9)))
+                    now, clock = COMPUTER.mouse(), time.monotonic()
+                    if path:
+                        # A busy computer follows my hand late. But it never goes back to where I saw it before, and never elsewhere.
+                        seen = next((n for n, (place, _) in enumerate(path) if place == now), None)
+                        late = 0.0 if seen in (None, len(path) - 1) else clock - path[seen + 1][1]
+                        self.stood = max(self.stood, late)
+                        if seen is None or late > 1:
+                            self.pushed += 1
+                            self.places.append((now, path[-1][0]))
+                            path = []
+                        path = path[seen or 0:]
+                    at = (round(COMPUTER.size[0] * 0.29 + 220 * math.sin(tick / 14)), COMPUTER.size[1] - 220 + round(60 * math.cos(tick / 9)))
+                    path.append((at, clock))
                     COMPUTER.move(*at)
                 COMPUTER.key(letter)
                 self.typed += letter
@@ -291,7 +299,7 @@ class Me:
         time.sleep(0.5)
         arrived = self.saved.read_text()
         same = arrived == self.typed
-        detail = f"Typed {len(self.typed)} characters, {len(arrived)} arrived in my window. Mouse moved by someone else: {self.pushed} times{f' {self.places[:5]}' if self.places else ''}."
+        detail = f"Typed {len(self.typed)} characters, {len(arrived)} arrived in my window. Mouse moved by someone else: {self.pushed} times{f' {self.places[:5]}' if self.places else ''}. It followed my hand after {self.stood:.1f} seconds at most."
         return len(self.typed) >= 60 and same and not self.pushed, detail + ("" if same else f"\nTyped:   {self.typed}\nArrived: {arrived}")
 
     def close(self) -> None:

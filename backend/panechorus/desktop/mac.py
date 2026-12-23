@@ -17,6 +17,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any, Callable, Iterator
 
 from ..safety import TERMINALS, is_search, is_search_button
@@ -861,6 +862,7 @@ class MacDesktop(Commands):
         """Type an address into the address bar of this window. True if it went there."""
         if not self.types_quietly(handle):
             return False
+        went = False
         with self._told_it_has_focus(handle) as pid:
             for _ in range(3):  # the browser can lose the focus meanwhile, because the user gets it back
                 mac.tell_focus(pid, handle, True)
@@ -875,9 +877,11 @@ class MacDesktop(Commands):
                 mac.keys(["enter"], pid)
                 self._loaded(handle, was, 3.0)
                 now = self._face(handle)
-                if now is None or now != was or now[0].rstrip("/") == url.rstrip("/"):
+                if was is None and now and urlsplit(now[0]).netloc != urlsplit(url).netloc:
+                    went = True  # or a page from last time, which Safari was still opening. Then it goes on to the address now.
+                elif now is None or now != was or now[0].rstrip("/") == url.rstrip("/"):
                     return True
-        return False
+        return went
 
     def press_keys(self, handle: int, keys: str, borrow: bool = False) -> str:
         self._window(handle)

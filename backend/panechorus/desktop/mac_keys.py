@@ -19,6 +19,7 @@ import time
 from typing import Any
 
 MOST = 0.6
+QUIET = 1.0  # macOS can lose a key that is on its way just when nobody listens any more, so that waits for a pause
 OURS = 0x50414E45  # a mark on what has waited already
 
 
@@ -82,6 +83,7 @@ class _Holder:
         self._held: list[Any] = []
         self._since = self._off_until = self._sent = 0.0
         self._passing = 0  # how many keys that waited are on their way now
+        self._on, self._last = False, 0.0  # whether keys come by here, and when the last one did
 
     def _listen(self) -> None:
         for line in sys.stdin:
@@ -91,7 +93,7 @@ class _Holder:
     def run(self) -> None:
         threading.Thread(target=self._listen, daemon=True).start()
         while True:
-            busy = self._guards or self._held or self._overtakes()
+            busy = self._guards or self._held or self._on
             try:
                 while True:
                     line = self._said.get(block=not busy)
@@ -103,23 +105,28 @@ class _Holder:
             except queue.Empty:
                 pass
             with self._mac.pool():
-                self._q.CFRunLoopRunInMode(self._q.kCFRunLoopDefaultMode, 0.003, True)
+                self._q.CFRunLoopRunInMode(self._q.kCFRunLoopDefaultMode, 0.003 if self._guards or self._held else 0.02, True)
                 if self._held and not self._overtakes() and (time.monotonic() > self._since + MOST or not self._wrong()):
                     self._go_on()
-                if self._tap and not (self._guards or self._held or self._overtakes()):
-                    self._q.CGEventTapEnable(self._tap, False)
+                self._rest()
+
+    def _rest(self) -> None:
+        """Stop listening when no agent needs it, and the user does not type just then."""
+        if self._on and not (self._guards or self._held) and time.monotonic() > self._last + QUIET:
+            self._q.CGEventTapEnable(self._tap, False)
+            self._on = False
 
     def _hear(self, words: list[str]) -> None:
         if len(words) == 1:
             self._guards.pop(words[0], None)
             return
         number, users, taken = words
-        first = not self._guards
         self._guards[number] = int(users), taken == "1"
-        if first:
+        if not self._on:
             self._tap = self._tap or self._new_tap()  # not before the user has allowed it
             if self._tap:
                 self._q.CGEventTapEnable(self._tap, True)
+                self._on, self._last = True, time.monotonic()
         print("ready", flush=True)
 
     def _new_tap(self) -> Any:
@@ -140,9 +147,10 @@ class _Holder:
         """Called for every key. None means that nobody gets it now."""
         q = self._q
         if kind in (q.kCGEventTapDisabledByTimeout, q.kCGEventTapDisabledByUserInput):
-            if self._guards:
+            if self._on:
                 q.CGEventTapEnable(self._tap, True)
             return event
+        self._last = time.monotonic()
         if q.CGEventGetIntegerValueField(event, q.kCGEventSourceUserData) == OURS:
             self._passing -= 1
             return event
