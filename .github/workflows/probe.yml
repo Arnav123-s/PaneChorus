@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 3 }
+        with: { fetch-depth: 8 }
       - uses: actions/setup-python@v5
         with: { python-version: "3.13", cache: pip, cache-dependency-path: "backend/requirements*.txt" }
       - run: pip install -q -r backend/requirements-dev.txt
@@ -18,7 +18,7 @@ jobs:
       - name: The test of a slow start, with the code from before
         run: |
           cp backend/panechorus/desktop/mac.py /tmp/new.py
-          git show HEAD~1:backend/panechorus/desktop/mac.py > backend/panechorus/desktop/mac.py
+          git show bc0cce2:backend/panechorus/desktop/mac.py > backend/panechorus/desktop/mac.py
           (cd backend && python -m pytest -q --tb=line tests/test_mac.py -k "starts_slowly") || echo "failed with the old code"
           cp /tmp/new.py backend/panechorus/desktop/mac.py
       - run: python probe/facts.py

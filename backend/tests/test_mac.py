@@ -252,23 +252,18 @@ def test_an_app_that_starts_slowly_gets_one_window(desktop, user):
 
     stopped = []
 
-    def stop():
-        pid = mac.running(mac_module._bundle(mac_module.APPS["notepad"]))
-        try:
-            return pid and (os.kill(pid, signal.SIGSTOP) or pid)
-        except PermissionError:  # it is not yet a process of this user, just when it starts
-            return 0
-
     def slow_down():
-        if pid := wait_for(stop, 20):
-            stopped.append(pid)
-            time.sleep(2.5)
-            os.kill(pid, signal.SIGCONT)
+        while not (pid := mac.running(mac_module._bundle(mac_module.APPS["notepad"]))):
+            time.sleep(0.01)
+        os.kill(pid, signal.SIGSTOP)
+        stopped.append(pid)
+        time.sleep(2.5)
+        os.kill(pid, signal.SIGCONT)
 
-    slow = threading.Thread(target=slow_down)
+    slow = threading.Thread(target=slow_down, daemon=True)
     slow.start()
     opened = desktop.open_app("notepad")
-    slow.join()
+    slow.join(10)
     time.sleep(3)
     assert stopped and editors() == {opened.handle}
 
