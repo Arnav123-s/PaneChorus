@@ -84,6 +84,20 @@ def _solid(picture):
     return whole
 
 
+def photo_class(tk, old: list[str]):
+    """Pictures that only leave their name in ``old`` when nobody needs them any more, and the thread of the overlay deletes them.
+
+    Python clears away such leftovers on whichever thread is running. The pictures of tkinter then wait for the overlay, a second each once
+    it has closed, and if that thread was the one that gives the user the keyboard back, nobody did that in the meantime."""
+
+    class Photo(tk.PhotoImage):
+        def __del__(self) -> None:
+            if name := getattr(self, "name", None):
+                old.append(name)
+
+    return Photo
+
+
 class Overlay(cursors.Pointers):
     def __init__(self) -> None:
         super().__init__()
@@ -103,7 +117,8 @@ class Overlay(cursors.Pointers):
     def _run(self) -> None:
         import tkinter as tk
 
-        self._tk = tk
+        self._tk, self._old_photos = tk, []
+        self._photo_class = photo_class(tk, self._old_photos)
         self._root = tk.Tk()
         self._root.withdraw()
         self._root.title("PaneChorus overlay")
@@ -184,7 +199,7 @@ class Overlay(cursors.Pointers):
 
         png = io.BytesIO()
         image.save(png, "PNG")
-        return self._tk.PhotoImage(master=window, data=base64.b64encode(png.getvalue()))
+        return self._photo_class(master=window, data=base64.b64encode(png.getvalue()))
 
     def _companion(self, frame: int, pose: tuple[str, int, int]):
         scale = card.scale_for(self._root.winfo_screenheight())
@@ -288,6 +303,8 @@ class Overlay(cursors.Pointers):
                     self._place(*command[1:])
         except queue.Empty:
             pass
+        while self._old_photos:
+            self._root.tk.call("image", "delete", self._old_photos.pop())
         self._follow()
         now = time.monotonic()
         look = now - self._looked > 0.15

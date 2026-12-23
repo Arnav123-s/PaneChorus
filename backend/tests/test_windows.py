@@ -1,6 +1,7 @@
 """Real desktop tests: real Notepad, real UI Automation, real PowerShell. Windows only."""
 
 import asyncio
+import gc
 import io
 import os
 import subprocess
@@ -497,6 +498,19 @@ def test_writing_does_not_activate_the_field_and_counts_as_a_change(desktop, not
     assert any(changed)  # so Notepad asks before closing
 
 
+def test_a_closed_overlay_holds_nobody_up():
+    overlay = Overlay()
+    overlay.show("a", "Tester", "#BE123C", (400, 400, 420, 420))
+    time.sleep(1)
+    assert len(overlay._cursors["a"]["photos"]) > 2
+    overlay.hide("a")
+    assert wait_for(lambda: not overlay._cursors, 5)
+    overlay.close()
+    began = time.monotonic()
+    gc.collect()  # Python does this by itself, on any thread, also on the one that gives the user the keyboard back
+    assert time.monotonic() - began < 0.9
+
+
 def test_agents_keep_working_behind_other_windows_and_minimized(desktop, notepad):
     user32 = ctypes.windll.user32
     user32.ShowWindow(wintypes.HWND(notepad.handle), 7)  # minimized, without changing what is in front
@@ -594,7 +608,7 @@ def test_a_window_that_comes_too_late_does_not_get_the_keyboard(desktop, tmp_pat
         assert users == int(user32.FindWindowW(None, "My own work") or -1)
         with pytest.raises(DesktopError, match="in time"):
             desktop.open_app("paint")
-        fronts, seen, until = [], 0.0, time.monotonic() + 45  # a busy computer can take long to start a program
+        fronts, seen, until = [], 0.0, time.monotonic() + 15
         while time.monotonic() < until and not (seen and time.monotonic() > seen + 1.5):
             if not seen and user32.FindWindowW(None, "Slow app"):
                 seen = time.monotonic()
